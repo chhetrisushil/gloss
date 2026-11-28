@@ -112,6 +112,12 @@ impl Checked {
     }
 }
 
+/// The message for a `T or nothing` used where a value is needed. It names the check that
+/// would make the use safe.
+pub(crate) fn needs_check(shown: &str) -> String {
+    format!("{shown} may be nothing here. Check it with if {shown} is not nothing first")
+}
+
 /// A read of `T or nothing` at a checked path has type `T`; it is recorded in `narrowed` so
 /// lowering reads through it.
 pub(crate) fn read(
@@ -270,6 +276,61 @@ mod tests {
         assert_eq!(and("value of m is 3 and m is not nothing").len(), 1);
         assert_eq!(and("m is not nothing or value of m is 3").len(), 1);
         assert_eq!(and("m is nothing and value of m is 3").len(), 1);
+    }
+
+    #[test]
+    fn reading_through_nothing_needs_a_check() {
+        let text = "record Cell\n  value as number\n  next as Cell or nothing\nfeature start\n  set c to Cell with value 1, next nothing\n  set d to Cell with value 2, next c\n  set c to d\n  show c\n  show value of next of c\n";
+        let got: Vec<String> = crate::check_source(text)
+            .iter()
+            .map(|d| d.render())
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "line 9: show value of next of c. next of c may be nothing here. Check it with if next of c is not nothing first."
+            ]
+        );
+    }
+
+    /// What a `T or nothing` may do outside a check: be stored, compared and shown, nothing else.
+    #[test]
+    fn a_maybe_is_not_a_value_in_an_expression() {
+        let start = "  set n to nothing as number\n  set t to nothing as text\n  set xs to nothing as list of number\n  show n, t, xs\n";
+        let at = |line: &str| {
+            let text = format!("feature start\n{start}{line}");
+            let got = crate::check_source(&text);
+            got.iter().map(|d| d.render()).collect::<Vec<_>>()
+        };
+        for ok in [
+            "show (n is 1), (n is not nothing), (nothing is t)",
+            "show n, t, xs",
+        ] {
+            assert!(at(&format!("  {ok}\n")).is_empty(), "{ok}");
+        }
+        let uses = [
+            ("(n + 1)", "n"),
+            ("(1 * n)", "n"),
+            ("-n", "n"),
+            ("whole of n", "n"),
+            ("remainder of 4 by n", "n"),
+            ("n as text", "n"),
+            ("(n is greater than 1)", "n"),
+            ("(not n)", "n"),
+            ("(yes and n)", "n"),
+            ("(n or yes)", "n"),
+            ("(t is number)", "t"),
+            ("count of xs", "xs"),
+            ("first of xs", "xs"),
+            ("item n of (list of 1)", "n"),
+            ("item 1 of xs", "xs"),
+        ];
+        for (expr, culprit) in uses {
+            let want = format!(
+                "line 6: show {expr}. {culprit} may be nothing here. Check it with if {culprit} is not nothing first."
+            );
+            assert_eq!(at(&format!("  show {expr}\n")), [want], "{expr}");
+        }
     }
 
     #[test]
