@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::{Ctx, Ty};
 use crate::ast::print;
+use crate::ast::stmt::Target;
 use crate::ast::{CompareOp, Expr, ExprKind};
 
 /// One step from a root: a field, or an item whose position is kept as `print::expr` writes it.
@@ -116,6 +117,28 @@ impl Checked {
 /// would make the use safe.
 pub(crate) fn needs_check(shown: &str) -> String {
     format!("{shown} may be nothing here. Check it with if {shown} is not nothing first")
+}
+
+/// The path a target names; `path_of` for a target.
+pub(crate) fn target_path(t: &Target) -> Option<PathKey> {
+    let extend = |of: &Target, step: Step| {
+        let mut key = target_path(of)?;
+        key.steps.push(step);
+        Some(key)
+    };
+    match t {
+        Target::Var(root) => Some(PathKey {
+            root: root.clone(),
+            steps: vec![],
+        }),
+        Target::Field { field, of } => extend(of, Step::Field(field.clone())),
+        Target::Item { position, of } => match position.kind {
+            ExprKind::Number(_) | ExprKind::Name(_) => {
+                extend(of, Step::Item(print::expr(position)))
+            }
+            _ => None,
+        },
+    }
 }
 
 /// A read of `T or nothing` at a checked path has type `T`; it is recorded in `narrowed` so
@@ -331,6 +354,53 @@ mod tests {
             );
             assert_eq!(at(&format!("  show {expr}\n")), [want], "{expr}");
         }
+    }
+
+    fn msg(line: u32, source: &str, culprit: &str) -> String {
+        format!(
+            "line {line}: {source}. {culprit} may be nothing here. Check it with if {culprit} is not nothing first."
+        )
+    }
+
+    #[test]
+    fn a_check_covers_a_path_to_change_it() {
+        let body = "  if right of c is not nothing\n    set value of right of c to 9\n    add 1 to value of right of c\n";
+        assert!(run(body).is_empty());
+        let other = run("  if right of c is not nothing\n    show value of left of c\n");
+        assert_eq!(other, [msg(10, "show value of left of c", "left of c")]);
+        let set = run("  set value of right of c to 9\n");
+        assert_eq!(set, [msg(9, "set value of right of c to 9", "right of c")]);
+        let add = run("  add 1 to value of m\n");
+        assert_eq!(add, [msg(9, "add 1 to value of m", "m")]);
+        let item = run("  set cs to list of c\n  set value of item 1 of cs to 2\n  show cs\n");
+        assert!(item.is_empty());
+    }
+
+    #[test]
+    fn a_maybe_is_not_a_value_in_a_statement() {
+        let start = "  set n to nothing as number\n  set xs to nothing as list of number\n  set k to 0\n  show n, xs, k\n";
+        let at = |lines: &str| {
+            let text = format!("feature start\n{start}{lines}");
+            let got = crate::check_source(&text);
+            got.iter().map(|d| d.render()).collect::<Vec<_>>()
+        };
+        let cases = [
+            ("if n\n    show 1", "if n", "n"),
+            ("add n to k", "add n to k", "n"),
+            ("multiply k by n", "multiply k by n", "n"),
+            ("for each x in xs\n    show x", "for each x in xs", "xs"),
+            (
+                "for each i from 1 to n\n    show i",
+                "for each i from 1 to n",
+                "n",
+            ),
+        ];
+        for (lines, source, culprit) in cases {
+            let want = [msg(6, source, culprit)];
+            assert_eq!(at(&format!("  {lines}\n")), want, "{lines}");
+        }
+        // Storing, comparing and showing are fine.
+        assert!(at("  set n to n\n  show (n is 1)\n").is_empty());
     }
 
     #[test]

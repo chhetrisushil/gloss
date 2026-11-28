@@ -122,6 +122,17 @@ impl Walk<'_, '_> {
         self.typed(e, false)
     }
 
+    /// Like `ty`, for a value that is needed: a `T or nothing` is an error to check first.
+    fn value(&mut self, e: &Expr) -> Ty {
+        match self.ty(e) {
+            Ty::Maybe(_) => {
+                let msg = narrow::needs_check(&print::expr(e));
+                self.report(e.line, msg, None)
+            }
+            t => t,
+        }
+    }
+
     /// Like `ty`, for a value that may be a bare `nothing` checked against a wanted type.
     fn ty_loose(&mut self, e: &Expr) -> Ty {
         self.typed(e, true)
@@ -172,7 +183,7 @@ impl Walk<'_, '_> {
                     .map(str::to_string);
                 self.report(line, format!("{name} has no value"), near.as_deref())
             }
-            Target::Field { field, of } => match self.target_ty(line, of) {
+            Target::Field { field, of } => match self.holder(line, of) {
                 Ty::Record(rec) => {
                     let decl = program.records().find(|r| r.name == rec);
                     let fields: Vec<_> = decl.into_iter().flat_map(|r| r.fields()).collect();
@@ -202,7 +213,7 @@ impl Walk<'_, '_> {
                     );
                     self.report(line, msg, None);
                 }
-                match self.target_ty(line, of) {
+                match self.holder(line, of) {
                     Ty::Error => Ty::Error,
                     t => t.item().unwrap_or_else(|| {
                         let msg = format!(
@@ -217,6 +228,21 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The type of a target that a field or item is taken from: a `T or nothing` is `T` under
+    /// a check and an error otherwise.
+    fn holder(&mut self, line: Line, of: &Target) -> Ty {
+        match self.target_ty(line, of) {
+            Ty::Maybe(inner) if narrow::target_path(of).is_some_and(|k| self.checked.holds(&k)) => {
+                *inner
+            }
+            Ty::Maybe(_) => {
+                let msg = narrow::needs_check(&target_text(of));
+                self.report(line, msg, None)
+            }
+            t => t,
+        }
+    }
+
     fn report(&mut self, line: Line, problem: String, suggest: Option<&str>) -> Ty {
         let mut d = Diagnostic::error(self.ctx.src, line, problem);
         if let Some(s) = suggest {
@@ -228,7 +254,7 @@ impl Walk<'_, '_> {
 
     /// `add`, `subtract`, `multiply` and `divide`: a number target and a number value.
     fn arithmetic(&mut self, line: Line, verb: &str, target: &Target, value: &Expr) {
-        let v = self.ty(value);
+        let v = self.value(value);
         if !matches!(v, Ty::Number | Ty::Error) {
             let msg = format!(
                 "{verb} works on numbers; {} is {}",
@@ -383,7 +409,7 @@ impl Walk<'_, '_> {
                 }
             }
             StmtKind::ForEachIn { var, list, body } => {
-                let t = self.ty(list);
+                let t = self.value(list);
                 let item = t.item().unwrap_or_else(|| {
                     if t != Ty::Error {
                         let what =
@@ -451,7 +477,7 @@ impl Walk<'_, '_> {
 
     /// Types `e` and reports unless it is `want` (or already an error).
     fn require(&mut self, line: Line, e: &Expr, want: &Ty, lead: &str) {
-        let t = self.ty(e);
+        let t = self.value(e);
         if t != *want && t != Ty::Error {
             let msg = format!("{lead}; {} is {}", print::expr(e), t.described());
             self.error(line, msg);
