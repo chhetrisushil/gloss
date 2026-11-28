@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::{Ctx, Ty};
 use crate::ast::print;
-use crate::ast::stmt::Target;
+use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{CompareOp, Expr, ExprKind};
 
 /// One step from a root: a field, or an item whose position is kept as `print::expr` writes it.
@@ -123,6 +123,114 @@ impl Checked {
         let mut all = self.clone();
         all.add(keys);
         all
+    }
+}
+
+impl Checked {
+    /// Ends every check a change to `changed` may end: the checks at the changed path, at a path
+    /// below it, and at a path that reads a name from it in an item position. A change below a
+    /// checked path leaves that check alone, since it cannot make the path nothing.
+    pub(crate) fn drop_overlapping(&mut self, changed: &Target) {
+        let at = changed_path(changed);
+        self.0.retain(|k| !overlaps(&at, k));
+    }
+
+    /// The checks after `stmt`, from the checks before it: its own change ends checks, a block
+    /// ends what any of its statements changes.
+    pub(crate) fn after(&mut self, stmt: &Stmt) {
+        body_changes(std::slice::from_ref(stmt), &mut |t| {
+            self.drop_overlapping(t)
+        });
+    }
+}
+
+/// The longest path of a target that has a key. An item position that is not a number or a
+/// name cuts the path short, so the change stands for everything below the cut.
+fn changed_path(t: &Target) -> PathKey {
+    let mut steps = Vec::new();
+    let mut at = t;
+    let root = loop {
+        match at {
+            Target::Var(name) => break name.clone(),
+            Target::Field { field, of } => {
+                steps.push(Some(Step::Field(field.clone())));
+                at = of;
+            }
+            Target::Item { position, of } => {
+                steps.push(item_step(position));
+                at = of;
+            }
+        }
+    };
+    let steps = steps.into_iter().rev().map_while(|s| s).collect();
+    PathKey { root, steps }
+}
+
+/// Whether two steps may name the same place: a name in a position may hold any number.
+fn may_equal(a: &Step, b: &Step) -> bool {
+    match (a, b) {
+        (Step::Field(x), Step::Field(y)) => x == y,
+        (Step::Item(x), Step::Item(y)) => {
+            let number = |p: &str| p.starts_with(|c: char| c.is_ascii_digit());
+            x == y || !number(x) || !number(y)
+        }
+        _ => false,
+    }
+}
+
+/// True when a change at `changed` ends the check of `key`.
+fn overlaps(changed: &PathKey, key: &PathKey) -> bool {
+    let reads_changed_name = || {
+        key.steps
+            .iter()
+            .any(|s| matches!(s, Step::Item(p) if *p == changed.root))
+    };
+    let prefix = key.root == changed.root
+        && changed.steps.len() <= key.steps.len()
+        && changed
+            .steps
+            .iter()
+            .zip(&key.steps)
+            .all(|(a, b)| may_equal(a, b));
+    prefix || reads_changed_name()
+}
+
+/// Calls `f` with each target `stmt` itself changes: not those of the statements inside it, and
+/// not a call, which cannot change its caller's variables.
+pub(crate) fn changes(stmt: &Stmt, f: &mut dyn FnMut(&Target)) {
+    match &stmt.kind {
+        StmtKind::Set { target, .. }
+        | StmtKind::Add { target, .. }
+        | StmtKind::Subtract { target, .. }
+        | StmtKind::Multiply { target, .. }
+        | StmtKind::Divide { target, .. }
+        | StmtKind::Append { target, .. } => f(target),
+        StmtKind::Ask { into: name, .. } | StmtKind::Load(name) | StmtKind::Clear(name) => {
+            f(&Target::Var(name.clone()));
+        }
+        _ => {}
+    }
+}
+
+/// Calls `f` with each target changed by a statement of `body`, however deep.
+pub(crate) fn body_changes(body: &[Stmt], f: &mut dyn FnMut(&Target)) {
+    for stmt in body {
+        changes(stmt, f);
+        match &stmt.kind {
+            StmtKind::If {
+                branches,
+                otherwise,
+            } => {
+                branches.iter().for_each(|(_, b)| body_changes(b, f));
+                body_changes(otherwise.as_deref().unwrap_or_default(), f);
+            }
+            StmtKind::RepeatWhile { body, .. } => body_changes(body, f),
+            StmtKind::ForEachIn { var, body, .. } | StmtKind::ForEachRange { var, body, .. } => {
+                f(&Target::Var(var.clone()));
+                body_changes(body, f);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -631,5 +739,94 @@ mod tests {
         let at = |i: usize| info.expr_types[reads[i].0 as usize].clone();
         assert_eq!((at(1), at(2)), (Some(cell.clone()), Some(cell.clone())));
         assert_eq!(at(0), Some(Ty::Maybe(Box::new(cell))));
+    }
+
+    /// Cells `c` and `m`, a list `cs` of cells and a position `i`; the body starts on line 11.
+    fn ends(lines: &str) -> Vec<String> {
+        let start = "  set c to Cell with value 1, left nothing, right nothing\n  set m to nothing as Cell\n  set cs to list of c\n  set i to 1\n  show c, m, cs, i\n";
+        let text = format!("{CELL}feature start\n{start}{lines}");
+        crate::check_source(&text)
+            .iter()
+            .map(|d| d.render())
+            .collect()
+    }
+
+    #[test]
+    fn setting_ends_a_check() {
+        let body = "  if m is not nothing\n    set m to left of m\n    show value of m\n";
+        assert_eq!(ends(body), [msg(13, "show value of m", "m")]);
+        // Setting something else, or setting the path below, leaves the check alone.
+        let other = "  if m is not nothing\n    set c to m\n    show value of m\n";
+        assert!(ends(other).is_empty());
+        // Every change form ends a check on its target.
+        for change in [
+            "add 1 to k",
+            "subtract 1 from k",
+            "multiply k by 2",
+            "divide k by 2",
+        ] {
+            let body = format!(
+                "  set k to nothing as number\n  if k is not nothing\n    {change}\n    show k + 1\n"
+            );
+            let want = "k may be nothing here. Check it with if k is not nothing first.";
+            assert_eq!(
+                ends(&body),
+                [format!("line 14: show k + 1. {want}")],
+                "{change}"
+            );
+        }
+        let append = "  set xs to nothing as list of number\n  if xs is not nothing\n    append 1 to xs\n    show count of xs\n";
+        let want = "line 14: show count of xs. xs may be nothing here. Check it with if xs is not nothing first.";
+        assert_eq!(ends(append), [want]);
+    }
+
+    #[test]
+    fn a_deep_set_ends_a_deeper_check() {
+        let under = |change: &str| {
+            let body = format!(
+                "  if left of c is not nothing\n    {change}\n    show value of left of c\n"
+            );
+            ends(&body)
+        };
+        let want = [msg(13, "show value of left of c", "left of c")];
+        assert_eq!(
+            under("set c to Cell with value 2, left nothing, right nothing"),
+            want
+        );
+        assert_eq!(under("set left of c to nothing"), want);
+        // A change beside the checked path, or below it, leaves the check alone.
+        assert!(under("set right of c to nothing").is_empty());
+        assert!(under("set value of left of c to 3").is_empty());
+    }
+
+    #[test]
+    fn a_position_change_ends_a_check() {
+        let under = |change: &str| {
+            let body = format!(
+                "  if left of item i of cs is not nothing\n    {change}\n    show value of left of item i of cs\n"
+            );
+            ends(&body)
+        };
+        let want = [msg(
+            13,
+            "show value of left of item i of cs",
+            "left of item i of cs",
+        )];
+        assert_eq!(under("set i to 2"), want);
+        assert_eq!(under("add 1 to i"), want);
+        // A change to the list ends it, at the item that may be item i or not.
+        assert_eq!(under("set item 1 of cs to c"), want);
+        assert_eq!(under("set cs to list of c"), want);
+        assert!(under("set value of c to 3").is_empty());
+        // Two numbers that differ are two places.
+        let numbers = "  if left of item 2 of cs is not nothing\n    set item 1 of cs to c\n    show value of left of item 2 of cs\n";
+        assert!(ends(numbers).is_empty());
+    }
+
+    #[test]
+    fn an_if_ends_what_its_blocks_change() {
+        let body =
+            "  if m is not nothing\n    if i is 1\n      set m to left of m\n    show value of m\n";
+        assert_eq!(ends(body), [msg(14, "show value of m", "m")]);
     }
 }

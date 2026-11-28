@@ -282,6 +282,7 @@ impl Walk<'_, '_> {
     fn stmts(&mut self, body: &[Stmt]) {
         for stmt in body {
             self.stmt(stmt);
+            self.checked.after(stmt);
         }
     }
 
