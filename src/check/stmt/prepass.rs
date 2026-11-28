@@ -88,6 +88,7 @@ impl Walk<'_, '_> {
         out: &mut Vec<Def<'a>>,
         checked: &Checked,
     ) {
+        let mut checked = checked.clone();
         for stmt in body {
             let mut add = |name: &'a str, value| {
                 let known = self.ctx.declared_as(name).is_some() || self.vars.contains_key(name);
@@ -116,7 +117,7 @@ impl Walk<'_, '_> {
                     let conds: Vec<&Expr> = branches.iter().map(|(c, _)| c).collect();
                     let blocks = branches.iter().map(|(_, b)| b).chain(otherwise);
                     for (i, b) in blocks.enumerate() {
-                        let inside = narrow::chain(checked, &conds, i, true);
+                        let inside = narrow::chain(&checked, &conds, i, true);
                         self.defs(b, frames, seen, out, &inside);
                     }
                 }
@@ -126,16 +127,17 @@ impl Walk<'_, '_> {
                 }
                 StmtKind::ForEachIn { var, list, body } => {
                     frames.push((var, Some(list)));
-                    self.defs(body, frames, seen, out, checked);
+                    self.defs(body, frames, seen, out, &checked);
                     frames.pop();
                 }
                 StmtKind::ForEachRange { var, body, .. } => {
                     frames.push((var, None));
-                    self.defs(body, frames, seen, out, checked);
+                    self.defs(body, frames, seen, out, &checked);
                     frames.pop();
                 }
                 _ => {}
             }
+            checked.after(stmt);
         }
     }
 

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::uses::{self, Exits};
 use super::{Ctx, Ty};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
@@ -136,8 +137,20 @@ impl Checked {
     }
 
     /// The checks after `stmt`, from the checks before it: its own change ends checks, a block
-    /// ends what any of its statements changes.
+    /// ends what any of its statements changes, and an `if` with one branch that always leaves
+    /// proves the false facts of its condition for the rest of the block.
     pub(crate) fn after(&mut self, stmt: &Stmt) {
+        if let StmtKind::If {
+            branches,
+            otherwise,
+        } = &stmt.kind
+        {
+            if let ([(cond, body)], None) = (branches.as_slice(), otherwise) {
+                if uses::diverges(body, Exits::Any) {
+                    return self.add(&facts(cond).when_false);
+                }
+            }
+        }
         body_changes(std::slice::from_ref(stmt), &mut |t| {
             self.drop_overlapping(t)
         });
@@ -828,5 +841,57 @@ mod tests {
         let body =
             "  if m is not nothing\n    if i is 1\n      set m to left of m\n    show value of m\n";
         assert_eq!(ends(body), [msg(14, "show value of m", "m")]);
+    }
+
+    const GRADE: &str = "record Student\n  marks as number\nfeature find\n  needs wanted as number\n  if wanted is 1\n    give Student with marks 5\n  give nothing\nfeature grade\n  needs wanted as number\n  set hit to find with wanted\n";
+    fn grade(lines: &str) -> Vec<String> {
+        let text = format!("{GRADE}{lines}feature start\n  set g to grade with 1\n  show g\n");
+        crate::check_source(&text)
+            .iter()
+            .map(|d| d.render())
+            .collect()
+    }
+
+    #[test]
+    fn after_a_give_the_check_holds() {
+        assert!(grade("  if hit is nothing\n    give 0\n  give marks of hit\n").is_empty());
+        let after = |head: &str| grade(&format!("{head}  give marks of hit\n"));
+        // Lines 1 to 10 are the features above; the give is the last line of each program.
+        let denied = |line: u32| msg(line, "give marks of hit", "hit");
+        // A block that may not leave, an otherwise, or a second branch proves nothing.
+        assert_eq!(after("  if hit is nothing\n    show 1\n"), [denied(13)]);
+        let other = "  if hit is nothing\n    give 0\n  otherwise\n    show 1\n";
+        assert_eq!(after(other), [denied(15)]);
+        let two = "  if wanted is 2\n    give 1\n  otherwise if hit is nothing\n    give 0\n";
+        assert_eq!(after(two), [denied(15)]);
+        // The check ends where hit changes after it.
+        let changed = "  if hit is nothing\n    give 0\n  set hit to find with 2\n";
+        assert_eq!(after(changed), [denied(14)]);
+        // A stop or skip leaves the pass of a loop, and a nested if with an otherwise that
+        // always leaves counts too.
+        let skip = "  for each n from 1 to 3\n    if hit is nothing\n      skip\n    show marks of hit\n  give 0\n";
+        assert!(grade(skip).is_empty());
+        let both = "  if hit is nothing\n    if wanted is 1\n      give 1\n    otherwise\n      give 2\n  give marks of hit\n";
+        assert!(grade(both).is_empty());
+        let not = "  if not (hit is not nothing)\n    give 0\n  give marks of hit\n";
+        assert!(grade(not).is_empty());
+    }
+
+    const TREE: &str = "record Node\n  value as number\n  left as Node or nothing\n  right as Node or nothing\n\nfeature insert\n  needs tree as Node or nothing, v as number\n  if tree is nothing\n    give Node with value v, left nothing, right nothing\n  set t to tree\n  if v is less than value of t\n    set left of t to insert with left of t, v\n  otherwise\n    set right of t to insert with right of t, v\n  give t\n\nfeature show_in_order\n  needs tree as Node or nothing\n  if tree is not nothing\n    run show_in_order with left of tree\n    show value of tree\n    run show_in_order with right of tree\n\nfeature start\n  set numbers to list of 5, 2, 8, 1, 9\n  set tree to nothing as Node\n  for each n in numbers\n    set tree to insert with tree, n\n  run show_in_order with tree\n";
+
+    #[test]
+    fn the_spec_tree_checks() {
+        // `set t to tree` is typed in the pre-pass after a give, so `t` must be a Node.
+        assert_eq!(crate::check_source(TREE), []);
+    }
+
+    #[test]
+    fn the_prepass_ends_a_check_at_a_change() {
+        // `v` is first set after `m` is set again, so it holds a maybe, not a cell.
+        let body =
+            "  if m is not nothing\n    set m to left of m\n    set v to m\n    show value of v\n";
+        assert_eq!(ends(body), [msg(14, "show value of v", "v")]);
+        let holds = "  if m is not nothing\n    set v to m\n    show value of v\n";
+        assert!(ends(holds).is_empty());
     }
 }
