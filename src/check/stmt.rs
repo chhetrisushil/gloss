@@ -36,6 +36,9 @@ struct Walk<'a, 'b> {
     loops_seen: Vec<LoopVar>,
     /// The paths a check covers at this point of the walk.
     checked: Checked,
+    /// The loops being walked over a path, so a change through a loop variable is a change to
+    /// the list.
+    walking: narrow::Walking,
 }
 
 /// What a feature gives, from the types of its gives: the one type `T`, or `T or nothing` when
@@ -95,6 +98,7 @@ pub fn check_body(
         input_names: inputs.iter().map(|(n, _)| n.clone()).collect(),
         loops_seen: Vec::new(),
         checked: Checked::default(),
+        walking: Vec::new(),
     };
     walk.type_variables(body);
     walk.stmts(body);
@@ -282,7 +286,7 @@ impl Walk<'_, '_> {
     fn stmts(&mut self, body: &[Stmt]) {
         for stmt in body {
             self.stmt(stmt);
-            self.checked.after(stmt);
+            self.checked.after(stmt, &mut self.walking);
         }
     }
 
@@ -399,9 +403,11 @@ impl Walk<'_, '_> {
                 self.checked = outer;
             }
             StmtKind::RepeatWhile { cond, body } => {
-                self.condition(stmt.line, cond, "repeat while");
+                // The condition is read at the start of every turn, after the body's changes.
                 let outer = self.checked.clone();
-                self.checked = outer.with(&narrow::facts(cond).when_true);
+                self.checked = outer.entering(None, body, &mut self.walking);
+                self.condition(stmt.line, cond, "repeat while");
+                self.checked.add(&narrow::facts(cond).when_true);
                 self.in_loop(body);
                 self.checked = outer;
             }
@@ -428,7 +434,7 @@ impl Walk<'_, '_> {
                     }
                     Ty::Error
                 });
-                self.looped(stmt.line, var, item, body);
+                self.looped(stmt.line, var, item, Some(list), body);
             }
             StmtKind::ForEachRange {
                 var,
@@ -444,7 +450,7 @@ impl Walk<'_, '_> {
                         "for each … from walks numbers",
                     );
                 }
-                self.looped(stmt.line, var, Ty::Number, body);
+                self.looped(stmt.line, var, Ty::Number, None, body);
             }
             StmtKind::Skip | StmtKind::Stop if self.loops == 0 => {
                 let word = if stmt.kind == StmtKind::Skip {
@@ -500,7 +506,7 @@ impl Walk<'_, '_> {
     }
 
     /// Walks a loop body with its variable in scope, then puts back what it hid.
-    fn looped(&mut self, line: Line, var: &str, ty: Ty, body: &[Stmt]) {
+    fn looped(&mut self, line: Line, var: &str, ty: Ty, list: Option<&Expr>, body: &[Stmt]) {
         let reused = self.ctx.declared_as(var);
         if let Some(noun) = reused {
             let msg = format!("{var} is {noun}; a variable cannot reuse its name");
@@ -525,7 +531,14 @@ impl Walk<'_, '_> {
         });
         let hidden = self.vars.insert(var.into(), ty);
         self.loop_vars.push(var.into());
+        let outer = self.checked.clone();
+        self.checked = outer.entering(Some((var, list)), body, &mut self.walking);
+        let kept = self.walking.len();
+        self.walking
+            .extend(list.and_then(|l| narrow::alias(var, l)));
         self.in_loop(body);
+        self.checked = outer;
+        self.walking.truncate(kept);
         self.loop_vars.pop();
         match hidden {
             Some(old) => self.vars.insert(var.into(), old),

@@ -23,6 +23,12 @@ struct Def<'a> {
     checked: Checked,
 }
 
+/// The loops around a statement that walk a path.
+fn walking_of(frames: &[Frame]) -> narrow::Walking {
+    let over = |&(var, list): &Frame| narrow::alias(var, list?);
+    frames.iter().filter_map(over).collect()
+}
+
 impl Walk<'_, '_> {
     pub(super) fn type_variables(&mut self, body: &[Stmt]) {
         let mut defs = Vec::new();
@@ -89,6 +95,7 @@ impl Walk<'_, '_> {
         checked: &Checked,
     ) {
         let mut checked = checked.clone();
+        let mut walking = walking_of(frames);
         for stmt in body {
             let mut add = |name: &'a str, value| {
                 let known = self.ctx.declared_as(name).is_some() || self.vars.contains_key(name);
@@ -122,22 +129,25 @@ impl Walk<'_, '_> {
                     }
                 }
                 StmtKind::RepeatWhile { cond, body } => {
-                    let inside = checked.with(&narrow::facts(cond).when_true);
+                    let mut inside = checked.entering(None, body, &mut walking);
+                    inside.add(&narrow::facts(cond).when_true);
                     self.defs(body, frames, seen, out, &inside);
                 }
                 StmtKind::ForEachIn { var, list, body } => {
                     frames.push((var, Some(list)));
-                    self.defs(body, frames, seen, out, &checked);
+                    let inside = checked.entering(Some((var, Some(list))), body, &mut walking);
+                    self.defs(body, frames, seen, out, &inside);
                     frames.pop();
                 }
                 StmtKind::ForEachRange { var, body, .. } => {
                     frames.push((var, None));
-                    self.defs(body, frames, seen, out, &checked);
+                    let inside = checked.entering(Some((var, None)), body, &mut walking);
+                    self.defs(body, frames, seen, out, &inside);
                     frames.pop();
                 }
                 _ => {}
             }
-            checked.after(stmt);
+            checked.after(stmt, &mut walking);
         }
     }
 
