@@ -58,35 +58,11 @@ impl Lowerer<'_> {
                 self.emit(Inst::StoreSlot(self.slots[name], Reg::A));
                 Ok(())
             }
-            StmtKind::Set {
-                target: target @ Target::Field { .. },
-                value,
-            } if self.field_place(target).is_some() => {
-                self.mark_line(s.line);
-                self.expr(value)?;
-                let place = self.field_place(target).expect("just checked");
-                if self.mode == Mode::Trace {
-                    self.field_set_event(target, &place, &self.expr_ty(value));
-                }
-                self.store_place(&place);
-                Ok(())
-            }
             StmtKind::Append { value, target } => {
                 self.mark_line(s.line);
                 // The checker refuses an append to anything but a bare name until Task 10.
                 self.append(value, target.root())
             }
-            StmtKind::Set { target, value } if item_target(target).is_some() => {
-                let (position, _) = item_target(target).expect("just checked");
-                self.mark_line(s.line);
-                self.set_item(target, position, None, value)
-            }
-            StmtKind::Set { target, value } if self.item_field(target).is_some() => {
-                let (position, _, offset) = self.item_field(target).expect("just checked");
-                self.mark_line(s.line);
-                self.set_item(target, position, Some(offset), value)
-            }
-            // A path the arms above do not know: deeper than a variable's field or an item.
             StmtKind::Set { target, value } if !matches!(target, Target::Var(_)) => {
                 self.mark_line(s.line);
                 self.set_path(target, value)

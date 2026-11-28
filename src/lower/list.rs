@@ -1,6 +1,5 @@
 //! Lowering lists. A list is the address of a header `[count, capacity, items]`; `items` is
 //! the address of `capacity` 8-byte slots (see `ir::Desc`).
-use super::trace::Cell;
 use super::{Lowerer, Mode};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, Target};
@@ -298,60 +297,6 @@ impl Lowerer<'_> {
             offset: 0,
             from: Reg::B,
         });
-    }
-
-    /// `set item p of xs to v` (or a field of the item, at byte offset `field`): the value is
-    /// worked out first, then the position is checked. A trace build writes the `set` event
-    /// after the checks, before the store.
-    pub fn set_item(
-        &mut self,
-        target: &Target,
-        position: &Expr,
-        field: Option<i32>,
-        value: &Expr,
-    ) -> Result<(), Diagnostic> {
-        let (held, list) = (self.new_temp(), target.root());
-        self.store_value(value)?;
-        self.emit(Inst::StoreSlot(held, Reg::A));
-        let slot = self.list_slot(list);
-        let index = self.item_address(slot, list, position)?;
-        if self.mode == Mode::Trace {
-            let (raw, at) = (self.new_temp(), self.new_temp());
-            self.emit(Inst::StoreSlot(raw, Reg::A));
-            if let Some(offset) = field {
-                self.load_a();
-                self.emit(Inst::AddImm(Reg::A, offset));
-            }
-            self.emit(Inst::StoreSlot(at, Reg::A));
-            self.emit(Inst::LoadSlot(Reg::A, held));
-            let ty = self.expr_ty(value);
-            self.cell_set_event(&Cell::of(target, Some(index), at), &ty);
-            self.emit(Inst::LoadSlot(Reg::A, raw));
-        }
-        self.emit(Inst::Move {
-            to: Reg::B,
-            from: Reg::A,
-        });
-        self.emit(Inst::LoadSlot(Reg::A, held));
-        if let Some(offset) = field {
-            self.emit(Inst::Load {
-                to: Reg::B,
-                base: Reg::B,
-                offset: 0,
-            });
-            self.emit(Inst::Store {
-                base: Reg::B,
-                offset,
-                from: Reg::A,
-            });
-            return Ok(());
-        }
-        self.emit(Inst::Store {
-            base: Reg::B,
-            offset: 0,
-            from: Reg::A,
-        });
-        Ok(())
     }
 
     /// `for each x in xs`: the list and the position live in hidden slots; each turn puts the

@@ -1,5 +1,6 @@
 //! Lowering a path (a change target) to the address of its slot (D71).
-use super::Lowerer;
+use super::trace::Cell;
+use super::{Lowerer, Mode};
 use crate::ast::Expr;
 use crate::ast::stmt::Target;
 use crate::check::Ty;
@@ -97,11 +98,20 @@ impl Lowerer<'_> {
         let held = self.new_temp();
         self.store_value(value)?;
         self.emit(Inst::StoreSlot(held, Reg::A));
-        self.place(target)?;
-        self.emit(Inst::Move {
-            to: Reg::B,
-            from: Reg::A,
-        });
+        let (_, index) = self.place(target)?;
+        if self.mode == Mode::Trace && is_v0_shape(target) {
+            let at = self.new_temp();
+            self.emit(Inst::StoreSlot(at, Reg::A));
+            self.emit(Inst::LoadSlot(Reg::A, held));
+            let ty = self.expr_ty(value);
+            self.cell_set_event(&Cell::of(target, index, at), &ty);
+            self.emit(Inst::LoadSlot(Reg::B, at));
+        } else {
+            self.emit(Inst::Move {
+                to: Reg::B,
+                from: Reg::A,
+            });
+        }
         self.emit(Inst::LoadSlot(Reg::A, held));
         self.emit(Inst::Store {
             base: Reg::B,
@@ -109,6 +119,20 @@ impl Lowerer<'_> {
             from: Reg::A,
         });
         Ok(())
+    }
+}
+
+/// Whether `target` is a field of a variable, an item of a list or a field of an item: the
+/// only paths v0 has, which a trace build's `set` event can name (nested ones are Task 16's).
+fn is_v0_shape(target: &Target) -> bool {
+    match target {
+        Target::Var(_) => false,
+        Target::Field { of, .. } => match &**of {
+            Target::Var(_) => true,
+            Target::Item { of, .. } => matches!(**of, Target::Var(_)),
+            Target::Field { .. } => false,
+        },
+        Target::Item { of, .. } => matches!(**of, Target::Var(_)),
     }
 }
 
