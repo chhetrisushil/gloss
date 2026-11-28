@@ -1,6 +1,5 @@
 //! Lowering statements.
-use super::list::item_target;
-use super::record::Place;
+use super::path::is_v0_shape;
 use super::trace::Cell;
 use super::{Lowerer, Mode};
 use crate::ast::print;
@@ -168,36 +167,30 @@ impl Lowerer<'_> {
         operand: &Expr,
         op: VerbOp,
     ) -> Result<(), Diagnostic> {
-        let item = match (item_target(target), self.item_field(target)) {
-            (Some((position, list)), _) => Some((position, list, None)),
-            (None, Some((position, list, offset))) => Some((position, list, Some(offset))),
-            (None, None) => None,
-        };
-        let place = self.field_place(target);
-        if place.is_none() && item.is_none() {
-            return Err(self.cannot_build(s));
-        }
+        // The operand is worked out before the path is followed (D44).
         self.mark_line(s.line);
         self.expr(operand)?;
-        let at = match (&place, item) {
-            (_, Some((position, list, field))) => Some(self.load_item(position, list, field)?),
-            (Some(place), None) => {
-                self.emit(Inst::Move {
-                    to: Reg::B,
-                    from: Reg::A,
-                });
-                self.emit(Inst::LoadSlot(Reg::A, place.slot));
-                if let Some(offset) = place.field {
-                    self.emit(Inst::Load {
-                        to: Reg::A,
-                        base: Reg::A,
-                        offset,
-                    });
-                }
-                None
-            }
-            (None, None) => unreachable!("checked above"),
-        };
+        // A variable needs no address; any other path leaves its slot's address in `at`.
+        let mut cell = None;
+        if let Target::Var(name) = target {
+            self.emit(Inst::Move {
+                to: Reg::B,
+                from: Reg::A,
+            });
+            self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
+        } else {
+            let (held, at) = (self.new_temp(), self.new_temp());
+            self.emit(Inst::StoreSlot(held, Reg::A));
+            let (_, index) = self.place(target)?;
+            self.emit(Inst::StoreSlot(at, Reg::A));
+            self.emit(Inst::Load {
+                to: Reg::A,
+                base: Reg::A,
+                offset: 0,
+            });
+            self.emit(Inst::LoadSlot(Reg::B, held));
+            cell = Some((at, index));
+        }
         // One line: a wrapped statement's continuation lines lose their indentation.
         let lines = format::print::stmt(s, 0);
         let text = lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
@@ -213,32 +206,29 @@ impl Lowerer<'_> {
         };
         self.emit(inst);
         if self.mode == Mode::Trace {
-            match (target, at, &place) {
-                (Target::Var(name), ..) => self.set_event(s.line, name, true),
-                (_, Some((at, index)), _) => {
-                    let cell = Cell::of(target, Some(index), at);
-                    self.cell_set_event(&cell, &Ty::Number);
+            match (target, cell) {
+                (Target::Var(name), _) => self.set_event(s.line, name, true),
+                (_, Some((at, index))) if is_v0_shape(target) => {
+                    self.cell_set_event(&Cell::of(target, index, at), &Ty::Number);
                 }
-                (_, None, Some(place)) => self.field_set_event(target, place, &Ty::Number),
-                (_, None, None) => unreachable!("checked above"),
+                _ => {}
             }
         }
-        match (at, &place) {
-            (Some((at, _)), _) => self.store_item(at),
-            (None, Some(place)) => self.store_place(place),
-            (None, None) => unreachable!("checked above"),
-        }
+        let Some((at, _)) = cell else {
+            self.emit(Inst::StoreSlot(self.slots[target.root()], Reg::A));
+            return Ok(());
+        };
+        self.emit(Inst::Move {
+            to: Reg::B,
+            from: Reg::A,
+        });
+        self.emit(Inst::LoadSlot(Reg::A, at));
+        self.emit(Inst::Store {
+            base: Reg::A,
+            offset: 0,
+            from: Reg::B,
+        });
         Ok(())
-    }
-
-    /// The `set` event of the field a record variable's `place` names, whose new value of type
-    /// `ty` is in `a` (`a` survives).
-    fn field_set_event(&mut self, target: &Target, place: &Place, ty: &Ty) {
-        let at = self.new_temp();
-        self.emit(Inst::LoadSlot(Reg::B, place.slot));
-        self.emit(Inst::AddImm(Reg::B, place.field.expect("a field place")));
-        self.emit(Inst::StoreSlot(at, Reg::B));
-        self.cell_set_event(&Cell::of(target, None, at), ty);
     }
 
     fn cannot_build(&self, s: &Stmt) -> Diagnostic {

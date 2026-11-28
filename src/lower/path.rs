@@ -21,7 +21,7 @@ impl Lowerer<'_> {
     /// last, leaving the address of the last step's slot in `a`. A checked step needs no test
     /// for `nothing`: the checker has proved it is not. Also gives the slot that holds the whole
     /// item number of the last item step on the path, which a trace build's `set` event reads.
-    fn place(&mut self, target: &Target) -> Result<(Place, Option<u32>), Diagnostic> {
+    pub(super) fn place(&mut self, target: &Target) -> Result<(Place, Option<u32>), Diagnostic> {
         match target {
             Target::Var(name) if self.table_index(name).is_some() => {
                 Ok((Place::Table(name.clone()), None))
@@ -124,7 +124,7 @@ impl Lowerer<'_> {
 
 /// Whether `target` is a field of a variable, an item of a list or a field of an item: the
 /// only paths v0 has, which a trace build's `set` event can name (nested ones are Task 16's).
-fn is_v0_shape(target: &Target) -> bool {
+pub(super) fn is_v0_shape(target: &Target) -> bool {
     match target {
         Target::Var(_) => false,
         Target::Field { of, .. } => match &**of {
@@ -174,6 +174,26 @@ mod tests {
             call < whole,
             "the call to nine runs before the position is checked"
         );
+    }
+
+    #[test]
+    fn add_deep_in_records() {
+        let text = "record Student\n  name as text\n  marks as number\n\nrecord Class\n  \
+                    students as list of Student\n\nfeature start\n  \
+                    set class to Class with students (list of (Student with name \"a\", marks 1), \
+                    (Student with name \"b\", marks 2))\n  \
+                    add 1 to marks of item 2 of students of class\n  \
+                    multiply marks of item 2 of students of class by 4\n  \
+                    show marks of item 1 of students of class, \" \", marks of item 2 of students of class\n";
+        assert_eq!(shown(text), "1 12\n");
+    }
+
+    #[test]
+    fn every_verb_works_deep_in_a_grid() {
+        let text = "feature start\n  set grid to list of (list of 10, 20), (list of 30, 40)\n  \
+                    add 1 to item 2 of item 1 of grid\n  subtract 5 from item 1 of item 2 of grid\n  \
+                    divide item 2 of item 2 of grid by 8\n  multiply item 1 of item 1 of grid by 2\n  show grid\n";
+        assert_eq!(shown(text), "list of (list of 20, 21), (list of 25, 5)\n");
     }
 
     #[test]
