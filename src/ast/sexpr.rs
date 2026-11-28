@@ -9,6 +9,8 @@ pub fn sexpr(e: &Expr) -> String {
         K::Name(n) => n.clone(),
         K::Shown => "shown".into(),
         K::EmptyList(t) => format!("(empty-list {})", item_type_text(t)),
+        K::Nothing(None) => "nothing".into(),
+        K::Nothing(Some(t)) => format!("(nothing {})", item_type_text(t)),
         K::Paren(x) => form("paren", &[x]),
         K::FieldOf { field, of } => form(&format!("of {field}"), &[of]),
         K::Fact { fact, of } => form(fact_name(*fact), &[of]),
@@ -176,6 +178,9 @@ mod tests {
         );
         check(e(K::And(pair())), "(and a b)");
         check(e(K::Or(pair())), "(or a b)");
+        check(e(K::Nothing(None)), "nothing");
+        let cell = ItemType::Record("Cell".into());
+        check(e(K::Nothing(Some(cell))), "(nothing Cell)");
         for (negated, want) in [(true, "(is-not-number c)"), (false, "(is-number c)")] {
             check(
                 e(K::IsNumber {

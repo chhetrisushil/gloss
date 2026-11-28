@@ -128,6 +128,8 @@ pub enum ExprKind {
     Name(String),
     Shown,
     EmptyList(ItemType),
+    /// `nothing`, or `nothing as T` when the type is written.
+    Nothing(Option<ItemType>),
     Paren(Box<Expr>),
     FieldOf {
         field: String,
