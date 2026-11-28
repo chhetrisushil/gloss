@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use super::Walk;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{Expr, Line};
+use crate::check::narrow::{self, Checked};
 use crate::check::{Ty, uses};
 
 /// A loop around a first set: its variable and its list (none for a range, which makes numbers).
@@ -18,12 +19,20 @@ struct Def<'a> {
     line: Line,
     value: Option<&'a Expr>,
     frames: Vec<Frame<'a>>,
+    /// The checks that hold at the statement, for its value and for the lists of its loops.
+    checked: Checked,
 }
 
 impl Walk<'_, '_> {
     pub(super) fn type_variables(&mut self, body: &[Stmt]) {
         let mut defs = Vec::new();
-        self.defs(body, &mut Vec::new(), &mut HashSet::new(), &mut defs);
+        self.defs(
+            body,
+            &mut Vec::new(),
+            &mut HashSet::new(),
+            &mut defs,
+            &self.checked,
+        );
         for d in &defs {
             self.made_at.insert(d.name.into(), self.made.len());
             self.made.push((d.name.into(), Ty::Error, d.line));
@@ -77,17 +86,20 @@ impl Walk<'_, '_> {
         frames: &mut Vec<Frame<'a>>,
         seen: &mut HashSet<&'a str>,
         out: &mut Vec<Def<'a>>,
+        checked: &Checked,
     ) {
         for stmt in body {
             let mut add = |name: &'a str, value| {
                 let known = self.ctx.declared_as(name).is_some() || self.vars.contains_key(name);
                 if !known && !frames.iter().any(|f| f.0 == name) && seen.insert(name) {
                     let (line, frames) = (stmt.line, frames.clone());
+                    let checked = checked.clone();
                     out.push(Def {
                         name,
                         line,
                         value,
                         frames,
+                        checked,
                     });
                 }
             };
@@ -101,19 +113,25 @@ impl Walk<'_, '_> {
                     branches,
                     otherwise,
                 } => {
-                    for b in branches.iter().map(|(_, b)| b).chain(otherwise) {
-                        self.defs(b, frames, seen, out);
+                    let conds: Vec<&Expr> = branches.iter().map(|(c, _)| c).collect();
+                    let blocks = branches.iter().map(|(_, b)| b).chain(otherwise);
+                    for (i, b) in blocks.enumerate() {
+                        let inside = narrow::chain(checked, &conds, i, true);
+                        self.defs(b, frames, seen, out, &inside);
                     }
                 }
-                StmtKind::RepeatWhile { body, .. } => self.defs(body, frames, seen, out),
+                StmtKind::RepeatWhile { cond, body } => {
+                    let inside = checked.with(&narrow::facts(cond).when_true);
+                    self.defs(body, frames, seen, out, &inside);
+                }
                 StmtKind::ForEachIn { var, list, body } => {
                     frames.push((var, Some(list)));
-                    self.defs(body, frames, seen, out);
+                    self.defs(body, frames, seen, out, checked);
                     frames.pop();
                 }
                 StmtKind::ForEachRange { var, body, .. } => {
                     frames.push((var, None));
-                    self.defs(body, frames, seen, out);
+                    self.defs(body, frames, seen, out, checked);
                     frames.pop();
                 }
                 _ => {}
@@ -123,6 +141,7 @@ impl Walk<'_, '_> {
 
     /// Types one def with its loop variables in scope and records the variable's type.
     fn resolve(&mut self, d: &Def) {
+        let outer = std::mem::replace(&mut self.checked, d.checked.clone());
         let mut hidden = Vec::new();
         for &(var, list) in &d.frames {
             let ty = list.map_or(Ty::Number, |l| self.quiet(l).item().unwrap_or(Ty::Error));
@@ -135,6 +154,7 @@ impl Walk<'_, '_> {
                 None => self.vars.remove(var),
             };
         }
+        self.checked = outer;
         self.made[self.made_at[d.name]].1 = ty.clone();
         self.vars.insert(d.name.into(), ty);
     }
