@@ -149,6 +149,7 @@ pub fn call_type(
     line: Line,
     feature: &str,
     args: &[(&Expr, Ty)],
+    vars: &BTreeMap<String, Ty>,
 ) -> Ty {
     let program = ctx.program;
     let Some(decl) = ctx.feature(feature) else {
@@ -174,6 +175,8 @@ pub fn call_type(
                     "The input {name} of {feature} is {}, so it cannot be nothing",
                     want.described()
                 )
+            } else if let Some(check) = narrow::unchecked(arg, got, &want, vars) {
+                check
             } else {
                 format!(
                     "The input {} of {feature} is {}; {} is {}",
@@ -198,7 +201,13 @@ pub fn call_type(
     }
 }
 
-pub fn record_type(ctx: &mut Ctx, e: &Expr, record: &str, given: &[(&str, &Expr, Ty)]) -> Ty {
+pub fn record_type(
+    ctx: &mut Ctx,
+    e: &Expr,
+    record: &str,
+    given: &[(&str, &Expr, Ty)],
+    vars: &BTreeMap<String, Ty>,
+) -> Ty {
     let program = ctx.program;
     let Some(decl) = program.records().find(|r| r.name == record) else {
         return no_record(ctx, e, record);
@@ -224,6 +233,8 @@ pub fn record_type(ctx: &mut Ctx, e: &Expr, record: &str, given: &[(&str, &Expr,
             let msg = if *got == Ty::NothingLit {
                 let want = want.described();
                 format!("The field {field} of {record} is {want}, so it cannot be nothing")
+            } else if let Some(check) = narrow::unchecked(arg, got, &want, vars) {
+                check
             } else {
                 format!(
                     "The field {field} of {record} is {}; {} is {}",

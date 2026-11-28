@@ -308,8 +308,15 @@ impl Walk<'_, '_> {
                             return self.error(stmt.line, msg);
                         }
                     }
+                    let have = self.vars.get(name).cloned();
+                    let check = have
+                        .as_ref()
+                        .and_then(|h| narrow::unchecked(value, &ty, h, &self.vars));
+                    if let Some(msg) = check {
+                        return self.error(stmt.line, msg);
+                    }
                     let action = format!("be set to {}", ty.described());
-                    if let Some(have) = self.vars.get(name).cloned() {
+                    if let Some(have) = have {
                         self.ctx.mark_boxed(value, &ty, &have);
                     }
                     self.bind(stmt.line, name, ty, &action);
@@ -317,6 +324,9 @@ impl Walk<'_, '_> {
                     let have = self.target_ty(stmt.line, target);
                     self.ctx.mark_boxed(value, &ty, &have);
                     if have != Ty::Error && ty != Ty::Error && !fits(&ty, &have) {
+                        if let Some(msg) = narrow::unchecked(value, &ty, &have, &self.vars) {
+                            return self.error(stmt.line, msg);
+                        }
                         let cannot = match ty {
                             Ty::NothingLit => "be nothing".to_string(),
                             _ => format!("be set to {}", ty.described()),
@@ -361,8 +371,15 @@ impl Walk<'_, '_> {
             StmtKind::Run { feature, inputs } => {
                 let args: Vec<(&Expr, Ty)> = inputs.iter().map(|i| (i, self.ty_loose(i))).collect();
                 let kept = self.ctx.diags.len();
-                let ty =
-                    super::combine::call_type(self.ctx, self.results, stmt.line, feature, &args);
+                let vars = &self.vars;
+                let ty = super::combine::call_type(
+                    self.ctx,
+                    self.results,
+                    stmt.line,
+                    feature,
+                    &args,
+                    vars,
+                );
                 if self.ctx.diags.len() == kept {
                     super::features::check_run(self.ctx, stmt.line, feature, inputs, &ty);
                 }
@@ -535,6 +552,7 @@ impl Walk<'_, '_> {
         }
         let v = self.ty(value);
         let t = self.target_ty(line, &Target::Var(list.into()));
+        let unchecked = narrow::unchecked(value, &v, &t.item().unwrap_or(Ty::Error), &self.vars);
         let Some(item) = t.item() else {
             if t != Ty::Error {
                 let msg = format!(
@@ -545,7 +563,9 @@ impl Walk<'_, '_> {
             }
             return;
         };
-        if v != Ty::Error && !fits(&v, &item) {
+        if let Some(msg) = unchecked {
+            self.error(line, msg);
+        } else if v != Ty::Error && !fits(&v, &item) {
             let msg = format!(
                 "{list} holds {}; {} is {}",
                 item.describe(),
@@ -871,13 +891,13 @@ mod tests {
         assert_eq!(
             nested("  set a of p to s of b\n"),
             [
-                "line 19: set a of p to s of b. a of p is Student, so it cannot be set to Student or nothing."
+                "line 19: set a of p to s of b. s of b may be nothing here. Check it with if s of b is not nothing first."
             ]
         );
         assert_eq!(
             nested("  run need with s of b\n"),
             [
-                "line 19: run need with s of b. The input x of need is Student; s of b is Student or nothing."
+                "line 19: run need with s of b. s of b may be nothing here. Check it with if s of b is not nothing first."
             ]
         );
     }
