@@ -5,7 +5,7 @@ use super::copy::load;
 use super::{
     CLOSE, COMMA_SPACE, EMPTY_LIST, LIST_OF, NO, NUMBER, OPEN, QUOTE, SPACE, TEXT, TRUTH, WITH, YES,
 };
-use crate::ir::Cond::{Eq, Ge, Le, Ne};
+use crate::ir::Cond::{Eq, Ge, Le, Lt, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{DESC_LIST, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, Inst::*, IntOp, Shift};
@@ -303,6 +303,8 @@ fn show_list() -> Function {
 
 /// The tag of a work entry that shows a value.
 const ENTRY_SHOW: i64 = 0;
+/// The tag of a work entry that writes a text.
+const ENTRY_WRITE: i64 = 1;
 
 /// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
 fn push_work(s: &mut Asm) {
@@ -320,6 +322,13 @@ fn pop_work(s: &mut Asm, slot: u32) {
     s.i(StoreSlot(slot, A));
 }
 
+/// Pushes the entry "write the text whose address is in `A`": the address, then the tag.
+fn push_write(s: &mut Asm) {
+    push_work(s);
+    s.i(Const(A, ENTRY_WRITE));
+    push_work(s);
+}
+
 /// Pushes the entry "show the value in slot `value` of the type in slot `desc`" with the
 /// nesting `nested`. The words go on in reverse, so they come out as the tag, the value, the
 /// descriptor, the nesting.
@@ -334,18 +343,58 @@ fn push_show(s: &mut Asm, nested: i64, value: u32, desc: u32) {
     push_work(s);
 }
 
-/// `show_value(value, desc, line)`: a record, a list, or a scalar. The pending work is a stack
-/// of entries on a work list on the heap, so nothing recurses. An entry is `show (value, desc,
-/// nested)`, behind a tag word. A scalar is written at once, with no entry beyond the first. A
-/// text is in quotes unless it is the whole value shown.
+/// Loads field `index` (a slot) of the record in slots 4 (value) and 3 (descriptor): its value
+/// into slot 8 and its descriptor into slot 10, which sits at `desc + 32 + 16 * i`.
+fn field(s: &mut Asm, index: u32) {
+    s.i(LoadSlot(A, index));
+    s.i(Shift(Shift::Left, 4));
+    s.i(LoadSlot(B, 3));
+    s.i(Int(IntOp::Add));
+    load(s, A, A, 32);
+    s.i(StoreSlot(10, A));
+    s.i(LoadSlot(A, index));
+    s.i(Shift(Shift::Left, 3));
+    s.i(LoadSlot(B, 4));
+    s.i(Int(IntOp::Add));
+    load(s, A, A, 0);
+    s.i(StoreSlot(8, A));
+}
+
+/// Puts the name of field `index` (a slot) of the record in slot 3 in `A`.
+fn field_name(s: &mut Asm, index: u32) {
+    s.i(LoadSlot(A, index));
+    s.i(Shift(Shift::Left, 4));
+    s.i(LoadSlot(B, 3));
+    s.i(Int(IntOp::Add));
+    load(s, A, A, 24);
+}
+
+/// `show_value(value, desc, line)`: a record, a list, or a scalar, of any depth. The pending
+/// work is a stack of entries on a work list on the heap, so nothing recurses. An entry is
+/// either `show (value, desc, nested)` or `write text`, told apart by a tag word. A scalar is
+/// written at once. A record writes its leading scalar fields at once, then pushes the rest in
+/// reverse so they come out in order. A nested record is in parentheses, and a text is in
+/// quotes unless it is the whole value shown.
 /// All shows share one work list, made by the first and emptied by each one; that is safe only
 /// because `show_value` never calls itself. It is separate from the copies' and compares'.
 /// `line` is the source line an out-of-memory failure names.
 /// Slots: 1 the work list, 2 the address of `Global::ShowWork`, 3 the descriptor, 4 the value,
-/// 5 nested (and the tag), 9 the word to push.
+/// 5 nested (and the tag), 6 the field index, 7 the field count, 8 a field's value, 9 the word
+/// to push, 10 a field's descriptor, 11 the index while pushing.
 fn show_value() -> Function {
     let mut s = Asm::default();
-    let (again, done, reuse, made, record, list, quoted) = (
+    let (again, done, plain, reuse, made, record, list, quoted) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+    );
+    let (open, fields, first, defer, last, backward, no_comma, close) = (
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -388,9 +437,16 @@ fn show_value() -> Function {
     load(&mut s, A, A, 0);
     s.i(Const(B, 0));
     s.jump_if(Eq, done);
-    // The tag (it only says "show" for now, and slot 5 is then overwritten), the value, the
-    // descriptor, the nesting.
-    for slot in [5, 4, 3, 5] {
+    pop_work(&mut s, 5);
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, ENTRY_WRITE));
+    s.jump_if(Ne, plain);
+    pop_work(&mut s, 4);
+    s.push_slot(4);
+    s.call("out_text");
+    s.i(Jump(again));
+    s.i(Mark(plain));
+    for slot in [4, 3, 5] {
         pop_work(&mut s, slot);
     }
     kind_of(&mut s, 3);
@@ -419,12 +475,87 @@ fn show_value() -> Function {
     s.call("show_list");
     s.i(Jump(again));
     s.i(Mark(record));
-    s.push_slot(4);
-    s.push_slot(3);
-    s.call("show_fields");
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, open);
+    out_const(&mut s, OPEN);
+    s.i(Mark(open));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(Push(A));
+    s.call("out_text");
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(7, A));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, close);
+    out_const(&mut s, WITH);
+    s.i(Const(A, 0));
+    s.i(StoreSlot(6, A));
+    s.i(Mark(fields));
+    s.i(LoadSlot(A, 6));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, close);
+    field(&mut s, 6);
+    kind_of(&mut s, 10);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Ge, defer);
+    s.i(LoadSlot(A, 6));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, first);
+    out_const(&mut s, COMMA_SPACE);
+    s.i(Mark(first));
+    field_name(&mut s, 6);
+    s.i(Push(A));
+    s.call("out_text");
+    out_const(&mut s, SPACE);
+    s.push_slot(8);
+    s.push_slot(10);
+    s.call("show_in_record");
+    s.i(LoadSlot(A, 6));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(6, A));
+    s.i(Jump(fields));
+    // A field that is not a scalar: it and every field after it go on the work list, last
+    // first, each with the text before it.
+    s.i(Mark(defer));
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, last);
+    s.i(AddressOf(A, Data::Text(CLOSE)));
+    push_write(&mut s);
+    s.i(Mark(last));
+    s.i(LoadSlot(A, 7));
+    s.i(AddImm(A, -1));
+    s.i(StoreSlot(11, A));
+    s.i(Mark(backward));
+    s.i(LoadSlot(A, 11));
+    s.i(LoadSlot(B, 6));
+    s.jump_if(Lt, again);
+    field(&mut s, 11);
+    push_show(&mut s, 1, 8, 10);
+    s.i(AddressOf(A, Data::Text(SPACE)));
+    push_write(&mut s);
+    field_name(&mut s, 11);
+    push_write(&mut s);
+    s.i(LoadSlot(A, 11));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, no_comma);
+    s.i(AddressOf(A, Data::Text(COMMA_SPACE)));
+    push_write(&mut s);
+    s.i(Mark(no_comma));
+    s.i(LoadSlot(A, 11));
+    s.i(AddImm(A, -1));
+    s.i(StoreSlot(11, A));
+    s.i(Jump(backward));
+    s.i(Mark(close));
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, again);
+    out_const(&mut s, CLOSE);
     s.i(Jump(again));
     s.i(Mark(done));
-    s.finish("show_value", 3, 9)
+    s.finish("show_value", 3, 11)
 }
 
 pub(super) fn routines() -> Vec<Function> {

@@ -211,9 +211,14 @@ impl Heap {
     }
 
     /// Runs what was built, then flushes; the output.
-    pub fn finish(mut self, d: Module) -> Vec<u8> {
+    pub fn finish(self, d: Module) -> Vec<u8> {
+        self.finish_with(&[], d)
+    }
+
+    /// `finish`, with `texts` as the module's texts.
+    pub fn finish_with(mut self, texts: &[&[u8]], d: Module) -> Vec<u8> {
         self.body.push(Call("flush".into()));
-        let mut m = program(self.body, &[]);
+        let mut m = program(self.body, texts);
         m.functions[0].slots = self.slots;
         m.functions[0].body[0] = Enter(self.slots);
         m.descs = d.descs;

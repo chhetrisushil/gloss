@@ -8,7 +8,34 @@ fn shows(build: impl FnOnce(&mut Heap, &mut Module) -> (u32, u32)) -> String {
     let (mut h, mut d) = (Heap::default(), Module::default());
     let (value, desc) = build(&mut h, &mut d);
     h.show(value, desc);
-    String::from_utf8(h.finish(d)).unwrap()
+    String::from_utf8(h.finish_with(TEXTS, d)).unwrap()
+}
+
+/// The texts the values use: `x` is index 2 and `y` index 3.
+const TEXTS: &[&[u8]] = &[b"a\"b", b"", b"x", b"y"];
+
+/// A record type `name` with the fields, as a descriptor.
+fn record(d: &mut Module, name: &str, fields: &[(&str, u32)]) -> u32 {
+    let fields = fields.iter().map(|(n, t)| (n.to_string(), *t)).collect();
+    d.desc(Desc::Record {
+        name: name.into(),
+        fields,
+    })
+}
+
+#[test]
+fn a_record_inside_a_record_is_in_parentheses_and_the_fields_after_it_follow_in_order() {
+    let out = shows(|h, d| {
+        let (number, text) = (d.desc(Desc::Number), d.desc(Desc::Text));
+        let inner = record(d, "Inner", &[("n", number), ("t", text)]);
+        let fields = [("a", number), ("inner", inner), ("b", number), ("c", text)];
+        let outer = record(d, "Outer", &fields);
+        let inside = h.block(&[W::N(20_000), W::T(2)]);
+        let words = [W::N(10_000), W::S(inside), W::N(30_000), W::T(3)];
+        (h.block(&words), outer)
+    });
+    let want = "Outer with a 1, inner (Inner with n 2, t \"x\"), b 3, c \"y\"";
+    assert_eq!(out, want);
 }
 
 #[test]
