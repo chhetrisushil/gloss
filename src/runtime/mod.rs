@@ -8,6 +8,8 @@
 mod args;
 mod asm;
 mod copy;
+#[cfg(test)]
+mod copy_tests;
 mod core;
 mod csv_cells;
 mod csv_header;

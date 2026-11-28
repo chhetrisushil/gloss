@@ -1,6 +1,7 @@
 //! Copying a value by its descriptor (see `ir::Desc`): a record gets a new block, a list a new
 //! header and items with each record item copied too. A text is never copied (it is
-//! immutable) and a number or truth is its own copy. Nothing here recurses.
+//! immutable) and a number or truth is its own copy. Nothing here recurses: `copy_value` keeps
+//! its pending work on a work list (`work.rs`).
 
 use super::asm::Asm;
 use crate::ir::Cond::{Eq, Ge, Ne};
@@ -119,33 +120,117 @@ fn copy_list() -> Function {
     s.finish("copy_list", 3, 6)
 }
 
-/// `copy_value(value, desc, line)`: a copy of the value of the type `desc` describes.
+/// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
+fn push_work(s: &mut Asm) {
+    s.i(StoreSlot(9, A));
+    s.push_slot(1);
+    s.push_slot(9);
+    s.push_arg(3);
+    s.call("list_push");
+}
+
+/// Pops the last word of the work list into `slot`.
+fn pop_work(s: &mut Asm, slot: u32) {
+    s.push_slot(1);
+    s.call("work_pop");
+    s.i(StoreSlot(slot, A));
+}
+
+/// Puts the address of element `index` (slot 8) of the block in `base_slot` in `A`; `shift` is
+/// the log of the element size.
+fn element(s: &mut Asm, base_slot: u32, shift: u8) {
+    s.i(LoadSlot(A, 8));
+    s.i(Shift(Shift::Left, shift));
+    s.i(LoadSlot(B, base_slot));
+    s.i(Int(IntOp::Add));
+}
+
+/// `copy_value(value, desc, line)`: a copy of the value of the type `desc` describes, of any
+/// depth. The pending work is a stack of triples (source, descriptor, address of the word that
+/// is to hold the copy) on a work list on the heap, so nothing recurses. A record gets a new
+/// block and a triple per field; a list is copied by `copy_list`. Slots: 1 the work list, 2 the
+/// word that holds the result, 3 the destination, 4 the descriptor, 5 the source, 6 the new
+/// block, 7 the field count, 8 the field index, 9 the word to push.
 fn copy_value() -> Function {
     let mut s = Asm::default();
-    let (record, list) = (s.label(), s.label());
-    s.i(LoadArg(A, 2));
+    let (again, done, record, list, fields) =
+        (s.label(), s.label(), s.label(), s.label(), s.label());
+    s.push_const(8);
+    s.push_arg(3);
+    s.call("alloc");
+    s.i(StoreSlot(2, A));
+    s.push_const(16);
+    s.push_arg(3);
+    s.call("list_new");
+    s.i(StoreSlot(1, A));
+    for arg in [1, 2] {
+        s.i(LoadArg(A, arg));
+        push_work(&mut s);
+    }
+    s.i(LoadSlot(A, 2));
+    push_work(&mut s);
+    s.i(Mark(again));
+    s.i(LoadSlot(A, 1));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 0));
+    s.jump_if(Eq, done);
+    for slot in [3, 4, 5] {
+        pop_work(&mut s, slot);
+    }
+    s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 0);
     s.i(Const(B, 3));
     s.jump_if(Eq, record);
     s.i(Const(B, 4));
     s.jump_if(Eq, list);
-    s.i(LoadArg(A, 1));
-    s.i(Return);
+    // A number, text or truth is its own copy.
+    s.i(LoadSlot(A, 5));
+    s.i(LoadSlot(B, 3));
+    store(&mut s, B, 0, A);
+    s.i(Jump(again));
+    s.i(Mark(list));
+    s.push_slot(5);
+    s.push_slot(4);
+    s.push_arg(3);
+    s.call("copy_list");
+    s.i(LoadSlot(B, 3));
+    store(&mut s, B, 0, A);
+    s.i(Jump(again));
     s.i(Mark(record));
-    s.push_arg(1);
-    s.i(LoadArg(A, 2));
+    s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 16);
+    s.i(StoreSlot(7, A));
+    s.i(Shift(Shift::Left, 3));
     s.i(Push(A));
     s.push_arg(3);
-    s.call("copy_record");
+    s.call("alloc");
+    s.i(StoreSlot(6, A));
+    s.i(LoadSlot(B, 3));
+    store(&mut s, B, 0, A);
+    s.i(Const(A, 0));
+    s.i(StoreSlot(8, A));
+    s.i(Mark(fields));
+    s.i(LoadSlot(A, 8));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, again);
+    element(&mut s, 5, 3);
+    load(&mut s, A, A, 0);
+    push_work(&mut s);
+    // The field's descriptor sits at `desc + 32 + 16 * i`.
+    element(&mut s, 4, 4);
+    load(&mut s, A, A, 32);
+    push_work(&mut s);
+    element(&mut s, 6, 3);
+    push_work(&mut s);
+    s.i(LoadSlot(A, 8));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(8, A));
+    s.i(Jump(fields));
+    s.i(Mark(done));
+    s.i(LoadSlot(A, 2));
+    load(&mut s, A, A, 0);
     s.i(Return);
-    s.i(Mark(list));
-    for arg in [1, 2, 3] {
-        s.push_arg(arg);
-    }
-    s.call("copy_list");
-    s.i(Return);
-    s.finish("copy_value", 3, 0)
+    s.finish("copy_value", 3, 9)
 }
 
 pub(super) fn routines() -> Vec<Function> {

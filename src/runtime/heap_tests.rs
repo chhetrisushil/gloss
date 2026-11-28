@@ -85,6 +85,47 @@ impl Heap {
         self.call("flush", &[], desc, d)
     }
 
+    /// Copies the value in slot `value` (type `desc`); the slot that holds the copy.
+    pub fn copy(&mut self, value: u32, desc: u32) -> u32 {
+        self.slots += 1;
+        let copy = self.slots;
+        self.body.extend([
+            LoadSlot(A, value),
+            Push(A),
+            AddressOf(A, Data::Desc(desc)),
+            Push(A),
+            Const(A, 0),
+            Push(A),
+            Call("copy_value".into()),
+            StoreSlot(copy, A),
+        ]);
+        copy
+    }
+
+    /// Sets word `offset` of the block in slot `block` to the number `n`.
+    pub fn poke(&mut self, block: u32, offset: i32, n: i64) {
+        let store = Store {
+            base: A,
+            offset,
+            from: B,
+        };
+        self.body.extend([Const(B, n), LoadSlot(A, block), store]);
+    }
+
+    /// Prints the number reached from the block in slot `from` by loading each offset of `path`
+    /// in turn.
+    pub fn print(&mut self, from: u32, path: &[i32]) {
+        self.body.push(LoadSlot(A, from));
+        for offset in path {
+            self.body.push(Load {
+                to: A,
+                base: A,
+                offset: *offset,
+            });
+        }
+        self.body.extend([Push(A), Call("out_number".into())]);
+    }
+
     /// Calls `routine` on the block in slot `block` and prints its result as a number.
     pub fn print_call(&mut self, routine: &str, block: u32) {
         self.body.extend([
