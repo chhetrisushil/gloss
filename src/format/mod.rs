@@ -189,6 +189,12 @@ mod tests {
     }
 
     #[test]
+    fn append_to_a_path_round_trips() {
+        let text = "feature start\n  append 0 to item 2 of grid\n  append 1 to kids of node\n  append 2 to xs\n";
+        assert_eq!(fmt(text), text);
+    }
+
+    #[test]
     fn rewrites() {
         assert_eq!(
             fmt("feature start\n  set t to 1\n  set t to t + 2\n  set t to 3 * t\n  show t\n"),

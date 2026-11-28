@@ -62,8 +62,8 @@ fn unloaded_saves<'a>(
 fn load_after_append<'a>(ctx: &mut Ctx, body: &'a [Stmt], appended: &mut BTreeMap<&'a str, Line>) {
     for stmt in body {
         match &stmt.kind {
-            StmtKind::Append { list, .. } => {
-                appended.entry(list).or_insert(stmt.line);
+            StmtKind::Append { target, .. } => {
+                appended.entry(target.root()).or_insert(stmt.line);
             }
             StmtKind::Load(t) => {
                 let known = ctx.program.tables().any(|d| &d.name == t);

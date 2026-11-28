@@ -46,7 +46,7 @@ fn changed(kind: &StmtKind) -> Option<(&str, bool)> {
         | StmtKind::Divide { target, .. } => {
             Some((target.root(), matches!(target, Target::Var(_))))
         }
-        StmtKind::Append { list, .. } => Some((list, true)),
+        StmtKind::Append { target, .. } => Some((target.root(), matches!(target, Target::Var(_)))),
         StmtKind::Ask { into, .. } => Some((into, true)),
         _ => None,
     }
@@ -147,6 +147,14 @@ mod tests {
             "line 4: append 2 to n. n stands for an item of ns, so nothing can be appended to it.";
         assert!(all.contains(&msg.to_string()), "{all:?}");
         assert!(!all.iter().any(|d| d.contains("cannot be set")), "{all:?}");
+    }
+
+    #[test]
+    fn appending_to_a_path_waits_for_milestone_8a() {
+        assert_eq!(
+            diags("feature start\n  set g to list of 1\n  append 2 to item 1 of g\n"),
+            ["line 3: append 2 to item 1 of g. nested values arrive in milestone 8a."]
+        );
     }
 
     #[test]

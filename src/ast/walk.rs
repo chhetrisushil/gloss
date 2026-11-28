@@ -16,7 +16,11 @@ pub fn parts<'a>(kind: &'a StmtKind, exprs: &mut Vec<&'a Expr>, nested: &mut Vec
             target_exprs(target, exprs);
             exprs.push(value);
         }
-        StmtKind::Append { value: x, .. } | StmtKind::Ask { question: x, .. } => exprs.push(x),
+        StmtKind::Append { value, target } => {
+            exprs.push(value);
+            target_exprs(target, exprs);
+        }
+        StmtKind::Ask { question: x, .. } => exprs.push(x),
         StmtKind::Show(xs) | StmtKind::Input(xs) | StmtKind::Run { inputs: xs, .. } => {
             exprs.extend(xs);
         }
@@ -99,10 +103,13 @@ pub fn parts_mut<'a>(
             target_exprs_mut(target, exprs);
             exprs.push(value);
         }
-        StmtKind::Append { value: x, .. }
-        | StmtKind::Ask { question: x, .. }
-        | StmtKind::Give(x)
-        | StmtKind::Expect(x) => exprs.push(x),
+        StmtKind::Append { value, target } => {
+            exprs.push(value);
+            target_exprs_mut(target, exprs);
+        }
+        StmtKind::Ask { question: x, .. } | StmtKind::Give(x) | StmtKind::Expect(x) => {
+            exprs.push(x)
+        }
         StmtKind::Show(xs) | StmtKind::Input(xs) | StmtKind::Run { inputs: xs, .. } => {
             exprs.extend(xs);
         }

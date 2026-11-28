@@ -272,7 +272,7 @@ impl Walk<'_, '_> {
                 self.condition(stmt.line, cond, "repeat while");
                 self.in_loop(body);
             }
-            StmtKind::Append { value, list } => self.append(stmt.line, value, list),
+            StmtKind::Append { value, target } => self.append(stmt.line, value, target),
             StmtKind::Load(name) | StmtKind::Save(name) | StmtKind::Clear(name) => {
                 let verb = match &stmt.kind {
                     StmtKind::Load(_) => "load",
@@ -400,7 +400,13 @@ impl Walk<'_, '_> {
         };
     }
 
-    fn append(&mut self, line: Line, value: &Expr, list: &str) {
+    fn append(&mut self, line: Line, value: &Expr, target: &Target) {
+        let Target::Var(list) = target else {
+            // Task 10 lifts this.
+            self.ty(value);
+            self.error(line, "nested values arrive in milestone 8a".into());
+            return;
+        };
         if self.loop_vars.iter().any(|v| v == list) {
             return;
         }

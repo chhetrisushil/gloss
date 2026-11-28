@@ -97,8 +97,8 @@ impl Parser<'_> {
             Kw::Append => {
                 let value = self.parse_value()?;
                 self.expect_word(verb, Kw::To)?;
-                let list = self.parse_name(verb)?;
-                Ok(S::Append { value, list })
+                let target = self.parse_target(verb)?;
+                Ok(S::Append { value, target })
             }
             Kw::Show => Ok(S::Show(self.comma_list()?)),
             Kw::Input => Ok(S::Input(self.comma_list()?)),
@@ -291,6 +291,19 @@ mod tests {
 
     fn perr(t: &str) -> String {
         parse_stmts_str(t).unwrap_err().render()
+    }
+
+    #[test]
+    fn append_takes_a_path() {
+        assert_eq!(
+            ss("append 7 to item 2 of grid"),
+            ["(append 7 (item 2 grid))"]
+        );
+        assert_eq!(
+            ss("append 7 to kids of node"),
+            ["(append 7 (of kids node))"]
+        );
+        assert_eq!(ss("append 7 to xs"), ["(append 7 xs)"]);
     }
 
     #[test]

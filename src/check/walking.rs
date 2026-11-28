@@ -39,7 +39,10 @@ fn restructures(kind: &StmtKind) -> Option<&str> {
         {
             item_list(target)
         }
-        StmtKind::Append { list: name, .. }
+        StmtKind::Append {
+            target: Target::Var(name),
+            ..
+        }
         | StmtKind::Clear(name)
         | StmtKind::Load(name)
         | StmtKind::Set {
