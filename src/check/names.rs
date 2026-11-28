@@ -28,6 +28,8 @@ pub fn check_program(ctx: &mut Ctx) {
     test_titles(ctx);
     table_files(ctx);
     unknown_records(ctx);
+    self_holding(ctx);
+    flat_tables(ctx);
 }
 
 fn start_rules(ctx: &mut Ctx) {
@@ -250,6 +252,99 @@ fn unknown_records(ctx: &mut Ctx) {
             d = d.suggest(s);
         }
         ctx.diags.push(d);
+    }
+}
+
+/// The records a record holds directly: a field of exactly that record, not `or nothing`
+/// and not inside a list.
+fn held<'a>(ctx: &Ctx<'a>, name: &str) -> Vec<&'a str> {
+    let program = ctx.program;
+    let Some(r) = program.records().find(|r| r.name == name) else {
+        return Vec::new();
+    };
+    r.fields().filter_map(|f| plain_record(&f.ty)).collect()
+}
+
+fn plain_record(ty: &crate::ast::Type) -> Option<&str> {
+    match &ty.item {
+        crate::ast::ItemType::Record(s) if !ty.or_nothing => Some(s),
+        _ => None,
+    }
+}
+
+fn reaches(ctx: &Ctx, from: &str, target: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut work = held(ctx, from);
+    while let Some(n) = work.pop() {
+        if n == target {
+            return true;
+        }
+        if !seen.contains(&n) {
+            seen.push(n);
+            work.extend(held(ctx, n));
+        }
+    }
+    false
+}
+
+/// A record that holds itself through plain record fields could never be made. Each cycle is
+/// reported once, on the field of its first record that leads into the cycle.
+fn self_holding(ctx: &mut Ctx) {
+    let program = ctx.program;
+    let mut done: Vec<&str> = Vec::new();
+    for r in program.records() {
+        if done.contains(&r.name.as_str()) || !reaches(ctx, &r.name, &r.name) {
+            continue;
+        }
+        let in_cycle =
+            |n: &str| n == r.name || (reaches(ctx, &r.name, n) && reaches(ctx, n, &r.name));
+        done.extend(
+            program
+                .records()
+                .map(|o| o.name.as_str())
+                .filter(|n| in_cycle(n)),
+        );
+        let Some((f, s)) = r
+            .fields()
+            .find_map(|f| plain_record(&f.ty).filter(|s| in_cycle(s)).map(|s| (f, s)))
+        else {
+            continue;
+        };
+        let (n, l) = (&f.name, &r.name);
+        let msg = format!(
+            "{n} as {s} would make every {l} hold another {l} forever. Write {n} as {s} or nothing, or children as list of {s}"
+        );
+        ctx.diags.push(Diagnostic::error(ctx.src, f.line, msg));
+    }
+}
+
+/// A table file holds only numbers, text and truth, so its record has only plain fields.
+fn flat_tables(ctx: &mut Ctx) {
+    let program = ctx.program;
+    for t in program.tables() {
+        let Some(r) = program.records().find(|r| r.name == t.record) else {
+            continue;
+        };
+        let bad = r.fields().find_map(|f| {
+            let what = if f.ty.or_nothing {
+                "something that may be nothing"
+            } else {
+                match f.ty.item {
+                    crate::ast::ItemType::Plain(_) => return None,
+                    crate::ast::ItemType::Record(_) => "a record",
+                    crate::ast::ItemType::List(_) => "a list",
+                }
+            };
+            Some((f, what))
+        });
+        if let Some((f, what)) = bad {
+            let (n, field) = (&t.name, &f.name);
+            let msg = format!(
+                "{n} cannot be a table: {field} of {} is {what}, and a table file holds only numbers, text and truth. Keep {n} in a list instead",
+                r.name
+            );
+            ctx.diags.push(Diagnostic::error(ctx.src, t.line, msg));
+        }
     }
 }
 
@@ -518,6 +613,92 @@ mod tests {
             [
                 "line 6: needs x as list of Expens. There is no record named Expens. Did you mean Expense?"
             ]
+        );
+    }
+
+    #[test]
+    fn a_record_cannot_hold_itself() {
+        let p = format!("{START}record Cell\n  value as number\n  next as Cell\n");
+        assert_eq!(
+            diags(&p),
+            [
+                "line 5: next as Cell. next as Cell would make every Cell hold another Cell forever. Write next as Cell or nothing, or children as list of Cell."
+            ]
+        );
+    }
+
+    #[test]
+    fn two_records_cannot_hold_each_other() {
+        let p = format!("{START}record A\n  b as B\nrecord B\n  a as A\n");
+        assert_eq!(
+            diags(&p),
+            [
+                "line 4: b as B. b as B would make every A hold another A forever. Write b as B or nothing, or children as list of B."
+            ]
+        );
+        // A record outside the cycle that leads into it is not part of it.
+        let p = format!("{START}record C\n  a as A\nrecord A\n  b as B\nrecord B\n  a as A\n");
+        assert_eq!(diags(&p).len(), 1);
+    }
+
+    #[test]
+    fn or_nothing_and_lists_break_the_cycle() {
+        let p = format!(
+            "{START}record Cell\n  next as Cell or nothing\nrecord Node\n  children as list of Node\nrecord A\n  b as B\nrecord B\n  a as A or nothing\n"
+        );
+        assert!(diags(&p).is_empty());
+    }
+
+    #[test]
+    fn tables_stay_flat() {
+        let p = |field: &str| {
+            let rec = format!("record Line\n  n as number\nrecord Order\n  {field}\n");
+            format!("{START}{rec}table orders of Order in \"o.csv\"\n")
+        };
+        let said = |what: &str, field: &str| {
+            format!(
+                "line 7: table orders of Order in \"o.csv\". orders cannot be a table: {field} of Order is {what}, and a table file holds only numbers, text and truth. Keep orders in a list instead."
+            )
+        };
+        assert_eq!(
+            diags(&p("lines as list of Line")),
+            [said("a list", "lines")]
+        );
+        assert_eq!(diags(&p("owner as Line")), [said("a record", "owner")]);
+        assert_eq!(
+            diags(&p("memo as text or nothing")),
+            [said("something that may be nothing", "memo")]
+        );
+        assert!(diags(&p("memo as text")).is_empty());
+    }
+
+    #[test]
+    fn a_self_holding_record_and_its_table_are_both_reported() {
+        let p = format!("{START}record Cell\n  next as Cell\ntable cells of Cell in \"c.csv\"\n");
+        assert_eq!(diags(&p).len(), 2);
+    }
+
+    #[test]
+    fn unknown_records_inside_types() {
+        let p = format!(
+            "{START}record Item\n  a as text\nrecord Box\n  items as list of list of Itme\n"
+        );
+        assert_eq!(
+            diags(&p),
+            [
+                "line 6: items as list of list of Itme. There is no record named Itme. Did you mean Item?"
+            ]
+        );
+        let body = "  set x to nothing as Itme\n  set y to empty list of list of Itme\n  show 1\n";
+        let p = format!("record Item\n  a as text\nfeature start\n{body}");
+        let d: Vec<String> = diags(&p)
+            .into_iter()
+            .filter(|m| !m.contains("warning"))
+            .collect();
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(
+            d.iter()
+                .all(|m| m.contains("There is no record named Itme. Did you mean Item?"))
         );
     }
 }
