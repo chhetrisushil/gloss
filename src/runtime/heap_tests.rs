@@ -85,6 +85,27 @@ impl Heap {
         self.call("flush", &[], desc, d)
     }
 
+    /// Calls `routine` on the block in slot `block` and prints its result as a number.
+    pub fn print_call(&mut self, routine: &str, block: u32) {
+        self.body.extend([
+            LoadSlot(A, block),
+            Push(A),
+            Call(routine.into()),
+            Push(A),
+            Call("out_number".into()),
+        ]);
+    }
+
+    /// Runs what was built, then flushes; the output.
+    pub fn finish(mut self, d: Module) -> Vec<u8> {
+        self.body.push(Call("flush".into()));
+        let mut m = program(self.body, &[]);
+        m.functions[0].slots = self.slots;
+        m.functions[0].body[0] = Enter(self.slots);
+        m.descs = d.descs;
+        run(&m).stdout
+    }
+
     /// Calls `routine` on the blocks in `slots` and the descriptor `desc`; the output.
     pub fn call(self, routine: &str, slots: &[u32], desc: u32, descs: Module) -> Vec<u8> {
         self.call_with(&[b"a\"b", b"", b"x", b"y"], routine, slots, desc, descs)

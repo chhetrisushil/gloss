@@ -48,6 +48,7 @@ mod trace_backend_tests;
 pub(crate) mod trace_state;
 mod utf8;
 mod values;
+mod work;
 
 pub use json::json_escape_host;
 pub use pretend::ENTRY_BYTES;
@@ -314,6 +315,7 @@ pub fn routines() -> Vec<Function> {
     all.extend(text::routines());
     all.extend(utf8::routines());
     all.extend(values::routines());
+    all.extend(work::routines());
     all
 }
 
