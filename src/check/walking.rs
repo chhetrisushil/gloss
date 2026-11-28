@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Ctx;
+use super::narrow::{PathKey, changed_path, list_path, may_equal};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{self, blocks};
-use crate::ast::{Expr, ExprKind, Line};
+use crate::ast::{Expr, ExprKind, Line, print};
 use crate::diag::Diagnostic;
 
 /// For each feature: the tables it changes itself, and the features it calls.
@@ -116,26 +117,73 @@ pub fn check_walking(ctx: &mut Ctx) {
     }
 }
 
-/// The name a loop walks, looking through parentheses. Records cannot hold lists, so a name
-/// (a variable or a table) is the only way a loop can walk something that can be changed.
-fn list_name(e: &Expr) -> Option<&str> {
-    match &e.kind {
-        ExprKind::Name(name) => Some(name),
-        ExprKind::Paren(inner) => list_name(inner),
-        _ => None,
+/// The number of fields and items a target goes through from its variable.
+fn depth(t: &Target) -> usize {
+    match t {
+        Target::Var(_) => 0,
+        Target::Field { of, .. } | Target::Item { of, .. } => 1 + depth(of),
     }
 }
 
-fn walk<'a>(ctx: &mut Ctx, graph: &Graph, body: &'a [Stmt], walked: &mut Vec<(&'a str, Line)>) {
+/// Whether changing `target` changes the list a loop walks at `walked`: the target is the
+/// walked path or a prefix of it (so it replaces the list or something holding it), or it
+/// replaces an item of the list (`set item p of W`; not an `append`, which adds inside an item).
+/// A change further inside an item, or one through the loop variable, is not one.
+fn conflicts(target: &Target, append: bool, walked: &PathKey) -> bool {
+    let at = changed_path(target);
+    if at.root != walked.root
+        || !at
+            .steps
+            .iter()
+            .zip(&walked.steps)
+            .all(|(a, b)| may_equal(a, b))
+    {
+        return false;
+    }
+    let deep = depth(target);
+    deep <= walked.steps.len()
+        || (!append && deep == walked.steps.len() + 1 && matches!(target, Target::Item { .. }))
+}
+
+/// A loop in progress: the list it walks as printed, as a path, and the loop's line.
+type Walked = (String, PathKey, Line);
+
+/// The list expression without the parentheses around it, as a message names it.
+fn bare(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Paren(inner) => bare(inner),
+        _ => e,
+    }
+}
+
+/// Whether a statement replaces, appends to, clears or loads the walked list, or replaces one
+/// of its items.
+fn changes_walked(kind: &StmtKind, walked: &PathKey) -> bool {
+    match kind {
+        StmtKind::Set { target, .. }
+        | StmtKind::Add { target, .. }
+        | StmtKind::Subtract { target, .. }
+        | StmtKind::Multiply { target, .. }
+        | StmtKind::Divide { target, .. } => conflicts(target, false, walked),
+        StmtKind::Append { target, .. } => conflicts(target, true, walked),
+        StmtKind::Clear(name) | StmtKind::Load(name) => {
+            conflicts(&Target::Var(name.clone()), false, walked)
+        }
+        _ => false,
+    }
+}
+
+fn walk(ctx: &mut Ctx, graph: &Graph, body: &[Stmt], walked: &mut Vec<Walked>) {
     for stmt in body {
         let mut runs = Vec::new();
         called(&stmt.kind, &mut runs);
-        for (list, line) in walked.iter().rev() {
-            let cause = if restructures(&stmt.kind) == Some(list) {
+        for (list, key, line) in walked.iter().rev() {
+            let cause = if changes_walked(&stmt.kind, key) {
                 Some(String::new())
-            } else {
+            } else if key.steps.is_empty() {
+                // Only a table is changed by a feature that is called; it is walked by its name.
                 runs.iter().find_map(|f| {
-                    let path = graph.path(f, list, &mut BTreeSet::new())?;
+                    let path = graph.path(f, &key.root, &mut BTreeSet::new())?;
                     let through = &path[1..];
                     let via = if through.is_empty() {
                         String::new()
@@ -144,6 +192,8 @@ fn walk<'a>(ctx: &mut Ctx, graph: &Graph, body: &'a [Stmt], walked: &mut Vec<(&'
                     };
                     Some(format!(": {} changes it{via}", path[0]))
                 })
+            } else {
+                None
             };
             if let Some(cause) = cause {
                 let msg =
@@ -155,8 +205,8 @@ fn walk<'a>(ctx: &mut Ctx, graph: &Graph, body: &'a [Stmt], walked: &mut Vec<(&'
         for b in blocks(&stmt.kind) {
             let before = walked.len();
             if let StmtKind::ForEachIn { list, .. } = &stmt.kind {
-                if let Some(name) = list_name(list) {
-                    walked.push((name, stmt.line));
+                if let Some(key) = list_path(list) {
+                    walked.push((print::expr(bare(list)), key, stmt.line));
                 }
             }
             walk(ctx, graph, b, walked);
@@ -245,5 +295,67 @@ mod tests {
                 "line 7: set item (bump with 1) of xs to 1. es cannot change while the loop on line 6 walks it: bump changes it."
             ]
         );
+    }
+    const ORDER: &str = "record Line\n  qty as number\nrecord Order\n  title as text\n  lines as list of Line\nfeature start\n  set order to Order with title \"a\", lines (empty list of Line)\n  set o2 to order\n  set l to Line with qty 2\n";
+    /// The errors of `ORDER` followed by `rest`; warnings about unused variables are left out.
+    fn walk_order(rest: &str) -> Vec<String> {
+        let mut all = diags(&format!("{ORDER}{rest}"));
+        all.retain(|d| !d.contains(": warning:"));
+        all
+    }
+    #[test]
+    fn a_walked_path_cannot_change() {
+        let walk = |body: &str| walk_order(&format!("  for each x in lines of order\n{body}"));
+        let msg = "lines of order cannot change while the loop on line 10 walks it.";
+        for (change, shown) in [
+            ("set order to o2", "set order to o2"),
+            ("append l to lines of order", "append l to lines of order"),
+            (
+                "set lines of order to empty list of Line",
+                "set lines of order to empty list of Line",
+            ),
+        ] {
+            assert_eq!(
+                walk(&format!("    {change}\n")),
+                [format!("line 11: {shown}. {msg}")]
+            );
+        }
+        // Not a prefix of the walked path: another field of the same record.
+        assert!(walk("    set title of order to \"x\"\n").is_empty());
+    }
+    #[test]
+    fn changes_inside_an_item_are_allowed() {
+        let walk = |body: &str| walk_order(&format!("  for each x in lines of order\n{body}"));
+        assert!(
+            walk("    add 1 to qty of x\n    add 1 to qty of item 1 of lines of order\n")
+                .is_empty()
+        );
+        let msg = "lines of order cannot change while the loop on line 10 walks it.";
+        assert_eq!(
+            walk("    set item 1 of lines of order to l\n"),
+            [format!("line 11: set item 1 of lines of order to l. {msg}")]
+        );
+    }
+    #[test]
+    fn a_path_append_counts_as_a_change_to_the_walked_list() {
+        let grid = "feature start\n  set grid to list of (list of 1), (list of 2)\n";
+        let all = diags(&format!(
+            "{grid}  for each n in item 1 of grid\n    append 3 to item 1 of grid\n    append 4 to item 2 of grid\n"
+        ));
+        assert_eq!(
+            all,
+            [
+                "line 4: append 3 to item 1 of grid. item 1 of grid cannot change while the loop on line 3 walks it."
+            ]
+        );
+        let all = diags(&format!(
+            "{grid}  for each n in item 1 of grid\n    set item 1 of grid to list of 5\n"
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+    }
+    #[test]
+    fn the_spec_tree_program_checks() {
+        let tree = "record Node\n  value as number\n  left as Node or nothing\n  right as Node or nothing\n\nfeature insert\n  needs tree as Node or nothing, v as number\n  if tree is nothing\n    give Node with value v, left nothing, right nothing\n  set t to tree\n  if v is less than value of t\n    set left of t to insert with left of t, v\n  otherwise\n    set right of t to insert with right of t, v\n  give t\n\nfeature show_in_order\n  needs tree as Node or nothing\n  if tree is not nothing\n    run show_in_order with left of tree\n    show value of tree\n    run show_in_order with right of tree\n\nfeature start\n  set numbers to list of 5, 2, 8, 1, 9\n  set tree to nothing as Node\n  for each n in numbers\n    set tree to insert with tree, n\n  run show_in_order with tree\n";
+        assert!(diags(tree).is_empty(), "{:?}", diags(tree));
     }
 }

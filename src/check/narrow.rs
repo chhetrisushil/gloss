@@ -138,7 +138,7 @@ impl Checked {
 pub(crate) type Walking = Vec<(String, PathKey)>;
 
 /// The path of a list a loop walks. A position without a key ends it in `Step::Any`.
-fn list_path(e: &Expr) -> Option<PathKey> {
+pub(crate) fn list_path(e: &Expr) -> Option<PathKey> {
     let step = |key: Option<PathKey>, step: Option<Step>| {
         let mut key = key?;
         if key.steps.last() != Some(&Step::Any) {
@@ -239,7 +239,7 @@ impl Checked {
 
 /// The longest path of a target that has a key. An item position that is not a number or a
 /// name cuts the path short, so the change stands for everything below the cut.
-fn changed_path(t: &Target) -> PathKey {
+pub(crate) fn changed_path(t: &Target) -> PathKey {
     let mut steps = Vec::new();
     let mut at = t;
     let root = loop {
@@ -260,7 +260,7 @@ fn changed_path(t: &Target) -> PathKey {
 }
 
 /// Whether two steps may name the same place: a name in a position may hold any number.
-fn may_equal(a: &Step, b: &Step) -> bool {
+pub(crate) fn may_equal(a: &Step, b: &Step) -> bool {
     match (a, b) {
         (Step::Field(x), Step::Field(y)) | (Step::Item(x), Step::Item(y)) => x == y,
         (Step::Field(_), _) | (_, Step::Field(_)) => false,
