@@ -9,11 +9,15 @@ use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{CompareOp, Expr, ExprKind};
 
-/// One step from a root: a field, or an item whose position is kept as `print::expr` writes it.
+/// One step from a root: a field, an item at a number, an item at a name (which may hold any
+/// number), or everything below an item position that has no key. Positions are kept as
+/// `print::expr` writes them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Field(String),
     Item(String),
+    Named(String),
+    Any,
 }
 
 /// A name and the fields and items reached from it, such as `next of c`.
@@ -39,8 +43,11 @@ fn then(key: Option<PathKey>, step: Option<Step>) -> Option<PathKey> {
 
 /// Only a number or a name keeps its meaning as an item position.
 fn item_step(position: &Expr) -> Option<Step> {
-    matches!(position.kind, ExprKind::Number(_) | ExprKind::Name(_))
-        .then(|| Step::Item(print::expr(position)))
+    match position.kind {
+        ExprKind::Number(_) => Some(Step::Item(print::expr(position))),
+        ExprKind::Name(_) => Some(Step::Named(print::expr(position))),
+        _ => None,
+    }
 }
 
 /// The path an expression names, however it is written, or `None` for a call, a table or a
@@ -127,30 +134,67 @@ impl Checked {
     }
 }
 
-/// The loops being walked that go over a path: each loop variable and the root it stands in.
-pub(crate) type Walking = Vec<(String, String)>;
+/// The loops being walked that go over a path: each loop variable and the path of its list.
+pub(crate) type Walking = Vec<(String, PathKey)>;
 
-/// The loop variable `var` and the root of the path `list`, when the loop walks a path.
-pub(crate) fn alias(var: &str, list: &Expr) -> Option<(String, String)> {
-    path_of(list).map(|k| (var.into(), k.root))
+/// The path of a list a loop walks. A position without a key ends it in `Step::Any`.
+fn list_path(e: &Expr) -> Option<PathKey> {
+    let step = |key: Option<PathKey>, step: Option<Step>| {
+        let mut key = key?;
+        if key.steps.last() != Some(&Step::Any) {
+            key.steps.push(step.unwrap_or(Step::Any));
+        }
+        Some(key)
+    };
+    match &e.kind {
+        ExprKind::Name(name) => root(name),
+        ExprKind::Paren(inner) => list_path(inner),
+        ExprKind::FieldOf { field, of } => step(list_path(of), Some(Step::Field(field.clone()))),
+        ExprKind::ItemOf { position, of } => step(list_path(of), item_step(position)),
+        _ => None,
+    }
+}
+
+/// The loop variable `var` and the path of `list`, when the loop walks a path.
+pub(crate) fn alias(var: &str, list: &Expr) -> Option<(String, PathKey)> {
+    list_path(list).map(|k| (var.into(), k))
+}
+
+/// `at` with a loop variable at its root replaced by the item of its list it stands for (at any
+/// position), through the loops around it. Two paths that reach one item by different routes
+/// then compare as they are. A root that comes round again ends the walk, as in a loop named
+/// after its own list, which is reported elsewhere.
+fn through_loops(mut at: PathKey, walking: &Walking) -> PathKey {
+    let mut seen = Vec::new();
+    while !seen.contains(&at.root) {
+        let Some((_, list)) = walking.iter().rev().find(|(var, _)| *var == at.root) else {
+            break;
+        };
+        seen.push(at.root.clone());
+        let mut steps = list.steps.clone();
+        if steps.last() != Some(&Step::Any) {
+            steps.push(Step::Named(String::new()));
+            steps.extend(at.steps);
+        }
+        at = PathKey {
+            root: list.root.clone(),
+            steps,
+        };
+    }
+    at
 }
 
 impl Checked {
     /// Ends every check a change to `changed` may end: the checks at the changed path, at a path
     /// below it, and at a path that reads a name from it in an item position. A change below a
     /// checked path leaves that check alone, since it cannot make the path nothing. A loop
-    /// variable stands for an item of its list, so changing it changes the list as well.
+    /// variable stands for an item of its list, so the change and each check are compared by
+    /// the list item they reach, however the item is spelled.
     pub(crate) fn drop_overlapping(&mut self, changed: &Target, walking: &Walking) {
-        let mut at = vec![changed_path(changed)];
-        let mut root = changed.root();
-        while let Some((_, list)) = walking.iter().rev().find(|(var, _)| var == root) {
-            at.push(PathKey {
-                root: list.clone(),
-                steps: vec![],
-            });
-            root = list;
-        }
-        self.0.retain(|k| !at.iter().any(|a| overlaps(a, k)));
+        let at = through_loops(changed_path(changed), walking);
+        let name = changed.root();
+        self.0
+            .retain(|k| !overlaps(&at, name, &through_loops(k.clone(), walking)));
     }
 
     /// The checks at the start of a loop body, from those before the loop: a later turn starts
@@ -218,30 +262,25 @@ fn changed_path(t: &Target) -> PathKey {
 /// Whether two steps may name the same place: a name in a position may hold any number.
 fn may_equal(a: &Step, b: &Step) -> bool {
     match (a, b) {
-        (Step::Field(x), Step::Field(y)) => x == y,
-        (Step::Item(x), Step::Item(y)) => {
-            let number = |p: &str| p.starts_with(|c: char| c.is_ascii_digit());
-            x == y || !number(x) || !number(y)
-        }
-        _ => false,
+        (Step::Field(x), Step::Field(y)) | (Step::Item(x), Step::Item(y)) => x == y,
+        (Step::Field(_), _) | (_, Step::Field(_)) => false,
+        _ => true,
     }
 }
 
-/// True when a change at `changed` ends the check of `key`.
-fn overlaps(changed: &PathKey, key: &PathKey) -> bool {
-    let reads_changed_name = || {
-        key.steps
-            .iter()
-            .any(|s| matches!(s, Step::Item(p) if *p == changed.root))
+/// True when a change at `changed` (whose root variable is `name`) ends the check of `key`.
+fn overlaps(changed: &PathKey, name: &str, key: &PathKey) -> bool {
+    let reads_name = key
+        .steps
+        .iter()
+        .any(|s| matches!(s, Step::Named(p) if p == name));
+    let same = |(a, b): (&Step, &Step)| match (a, b) {
+        (Step::Any, _) | (_, Step::Any) => Some(true),
+        _ => (!may_equal(a, b)).then_some(false),
     };
-    let prefix = key.root == changed.root
-        && changed.steps.len() <= key.steps.len()
-        && changed
-            .steps
-            .iter()
-            .zip(&key.steps)
-            .all(|(a, b)| may_equal(a, b));
-    prefix || reads_changed_name()
+    let hit = changed.steps.iter().zip(&key.steps).find_map(same);
+    let below = changed.steps.len() <= key.steps.len();
+    reads_name || (key.root == changed.root && hit.unwrap_or(below))
 }
 
 /// Calls `f` with each target `stmt` itself changes: not those of the statements inside it, and
@@ -410,7 +449,7 @@ mod tests {
         );
         assert_eq!(
             of("next of item i of cs"),
-            Some(key("cs", &[item("i"), field("next")]))
+            Some(key("cs", &[Step::Named("i".into()), field("next")]))
         );
         // A position that can change meaning, and a call, are not paths.
         assert_eq!(of("next of item (i + 1) of cs"), None);
@@ -1016,5 +1055,37 @@ mod tests {
         assert_eq!(ends(body), [msg(14, "show value of v", "v")]);
         let kept = "  if m is not nothing\n    repeat while i is less than 3\n      set v to m\n      show value of v\n      add 1 to i\n";
         assert!(ends(kept).is_empty());
+    }
+
+    #[test]
+    fn a_check_on_a_loop_variable_ends_at_a_change_through_another_route() {
+        let shown = |line| msg(line, "show value of left of r", "left of r");
+        // Through the list's own path.
+        let list = "  for each r in cs\n    if left of r is not nothing\n      set left of item 1 of cs to nothing\n      show value of left of r\n";
+        assert_eq!(ends(list), [shown(14)]);
+        // Through a second loop variable over the same list.
+        let sibling = "  for each r in cs\n    if left of r is not nothing\n      for each q in cs\n        set left of q to nothing\n      show value of left of r\n";
+        assert_eq!(ends(sibling), [shown(15)]);
+        // Through rows and cells of a grid.
+        let grid = "  set grid to list of cs\n  for each row in grid\n    for each q in row\n      if left of q is not nothing\n        set left of item 1 of row to nothing\n        show value of left of q\n";
+        let want = msg(16, "show value of left of q", "left of q");
+        assert_eq!(ends(grid), [want]);
+        // A change deeper than the check, through the variable, still leaves it alone.
+        let deeper = "  for each r in cs\n    if left of r is not nothing\n      set value of left of r to 9\n      show value of left of r\n";
+        assert!(ends(deeper).is_empty());
+        // A list reached through a position without a key may be any item of anything below it.
+        let unkeyed = "  set grid to list of cs\n  for each row in item (i + 1) of grid\n    if left of item 1 of item 1 of grid is not nothing\n      set left of row to nothing\n      show value of left of item 1 of item 1 of grid\n";
+        let item = "left of item 1 of item 1 of grid";
+        assert_eq!(
+            ends(unkeyed),
+            [msg(15, &format!("show value of {item}"), item)]
+        );
+    }
+
+    #[test]
+    fn a_loop_named_after_its_own_list_is_reported_and_finishes() {
+        let body = "  for each cs in cs\n    set value of cs to 2\n";
+        let want = "line 11: for each cs in cs. cs is already a variable in this feature; pick another name for the loop.";
+        assert!(ends(body).contains(&want.to_string()));
     }
 }
