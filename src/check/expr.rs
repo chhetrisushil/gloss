@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use super::{Ctx, NameKind, Ty, combine, features, similar};
 use crate::ast::print;
-use crate::ast::{ArithOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type};
+use crate::ast::{
+    ArithOp, CompareOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type,
+};
 use crate::diag::Diagnostic;
 
 pub struct Env<'a> {
@@ -61,14 +63,44 @@ pub fn type_of(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) 
     ty
 }
 
+/// The message for a bare `nothing` where no type is known, as in `set best to nothing as R`
+/// with `R` the first record declared, or `number` when there is none.
+pub(crate) fn needs_a_type(var: &str, ctx: &Ctx) -> String {
+    let record = ctx.program.records().next().map_or("number", |r| &r.name);
+    format!("nothing needs a type here, as in set {var} to nothing as {record}")
+}
+
+/// Like `type_of`, for a place that takes a bare `nothing` and checks it against a wanted type:
+/// the bare literal is `Ty::NothingLit` there instead of an error.
+pub fn type_of_loose(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
+    if !matches!(e.kind, ExprKind::Nothing(None)) {
+        return type_of(ctx, env, e, types);
+    }
+    let slot = e.id.0 as usize;
+    if types.len() <= slot {
+        types.resize(slot + 1, None);
+    }
+    types[slot] = Some(Ty::NothingLit);
+    Ty::NothingLit
+}
+
 fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
     match &e.kind {
         ExprKind::Number(_) => Ty::Number,
         ExprKind::Text(_) => Ty::Text,
         ExprKind::Truth(_) => Ty::Truth,
         ExprKind::Name(name) => name_type(ctx, env, e, name),
-        // Task 5 types the literal; until then it has no type and no diagnostic.
-        ExprKind::Nothing(_) => Ty::Error,
+        ExprKind::Nothing(Some(item)) => match item.innermost_record() {
+            Some(r) if !ctx.program.records().any(|d| &d.name == r) => {
+                combine::no_record(ctx, e, r)
+            }
+            _ => Ty::Maybe(Box::new(item_ty(item))),
+        },
+        // A bare `nothing` has no type here; the places that take one use `type_of_loose`.
+        ExprKind::Nothing(None) => {
+            let msg = needs_a_type("x", ctx);
+            report(ctx, e, msg, None)
+        }
         ExprKind::Shown if env.in_test => Ty::List(Box::new(Ty::Text)),
         ExprKind::Shown => report(ctx, e, "shown can only be used inside a test".into(), None),
         ExprKind::EmptyList(item) => {
@@ -122,10 +154,12 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             binary_type(ctx, e, *op, (left, l), (right, r))
         }
         ExprKind::Compare { op, left, right } => {
-            let (l, r) = (
-                type_of(ctx, env, left, types),
-                type_of(ctx, env, right, types),
-            );
+            let is = matches!(op, CompareOp::Is | CompareOp::IsNot);
+            let one = |ctx: &mut Ctx, x, types: &mut Vec<Option<Ty>>| match is {
+                true => type_of_loose(ctx, env, x, types),
+                false => type_of(ctx, env, x, types),
+            };
+            let (l, r) = (one(ctx, left, types), one(ctx, right, types));
             combine::compare_type(ctx, e, *op, (left, l), (right, r))
         }
         ExprKind::IsNumber { value, negated } => {
@@ -147,7 +181,7 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             combine::condition_type(ctx, e, word, &pairs)
         }
         ExprKind::Call { feature, inputs } => {
-            let tys = combine::type_all(ctx, env, inputs, types);
+            let tys = combine::type_args(ctx, env, inputs, types);
             let args: Vec<(&Expr, Ty)> = inputs.iter().zip(tys).collect();
             let ty = combine::call_type(ctx, env.results, e.line, feature, &args);
             features::as_value(ctx, e, feature, ty)
@@ -155,7 +189,7 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::BuildRecord { record, fields } => {
             let given: Vec<(&str, &Expr, Ty)> = fields
                 .iter()
-                .map(|(n, x)| (n.as_str(), x, type_of(ctx, env, x, types)))
+                .map(|(n, x)| (n.as_str(), x, type_of_loose(ctx, env, x, types)))
                 .collect();
             combine::record_type(ctx, e, record, &given)
         }

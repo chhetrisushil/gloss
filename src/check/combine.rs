@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::expr::{Env, report, report_at, ty_of, type_of};
+use super::expr::{Env, needs_a_type, report, report_at, ty_of, type_of, type_of_loose};
 use super::types::fits;
 use super::{Ctx, Ty, similar};
 use crate::ast::print;
@@ -12,6 +12,9 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
     }
     let word = op.words();
     let problem = if matches!(op, CompareOp::Is | CompareOp::IsNot) {
+        if let Some(msg) = nothing_problem(ctx, &l, &r) {
+            return report(ctx, e, msg, None);
+        }
         (!fits(&l.1, &r.1) && !fits(&r.1, &l.1)).then(|| {
             format!(
                 "{word} compares two values of the same type; {} is {} and {} is {}",
@@ -37,6 +40,23 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
         Some(msg) => report(ctx, e, msg, None),
         None => Ty::Truth,
     }
+}
+
+/// What is wrong with comparing a bare `nothing` with something that can never be nothing.
+fn nothing_problem(ctx: &Ctx, l: &(&Expr, Ty), r: &(&Expr, Ty)) -> Option<String> {
+    let other = match (&l.1, &r.1) {
+        (Ty::NothingLit, Ty::NothingLit) => return Some(needs_a_type("x", ctx)),
+        (Ty::NothingLit, _) => r,
+        (_, Ty::NothingLit) => l,
+        _ => return None,
+    };
+    (!matches!(other.1, Ty::Maybe(_))).then(|| {
+        format!(
+            "{} is {}, so it is never nothing",
+            print::expr(other.0),
+            other.1.described()
+        )
+    })
 }
 
 pub fn is_number_type(ctx: &mut Ctx, e: &Expr, value: &Expr, negated: bool, t: Ty) -> Ty {
@@ -71,6 +91,13 @@ pub fn condition_type(ctx: &mut Ctx, e: &Expr, word: &str, parts: &[(&Expr, Ty)]
         }
         None => Ty::Truth,
     }
+}
+
+/// Types the inputs of a call, where a bare `nothing` takes the type the input wants.
+pub fn type_args(ctx: &mut Ctx, env: &Env, es: &[Expr], types: &mut Vec<Option<Ty>>) -> Vec<Ty> {
+    es.iter()
+        .map(|x| type_of_loose(ctx, env, x, types))
+        .collect()
 }
 
 pub fn type_all(ctx: &mut Ctx, env: &Env, es: &[Expr], types: &mut Vec<Option<Ty>>) -> Vec<Ty> {

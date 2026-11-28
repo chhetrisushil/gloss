@@ -10,7 +10,7 @@ impl Ty {
             Ty::Record(name) => name.clone(),
             Ty::List(item) => format!("list of {}", item.describe()),
             Ty::Table { table, .. } => format!("table {table}"),
-            Ty::NoValue => "nothing".into(),
+            Ty::NoValue | Ty::NothingLit => "nothing".into(),
             Ty::Maybe(inner) => format!("{} or nothing", inner.describe()),
             Ty::Error => "an error".into(),
         }
@@ -50,7 +50,7 @@ impl Ty {
 /// `got` is `T`. It has a direction: a `T or nothing` never fits a `T`.
 pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
     let (got, want) = (got.clone().norm(), want.clone().norm());
-    got == want || matches!(&want, Ty::Maybe(inner) if **inner == got)
+    got == want || matches!(&want, Ty::Maybe(inner) if **inner == got || got == Ty::NothingLit)
 }
 
 #[cfg(test)]
@@ -85,6 +85,9 @@ mod tests {
         assert!(fits(&maybe, &maybe));
         assert!(!fits(&maybe, &cell));
         assert!(!fits(&Ty::Text, &maybe));
+        assert!(fits(&Ty::NothingLit, &maybe));
+        assert!(!fits(&Ty::NothingLit, &cell));
+        assert!(!fits(&maybe, &Ty::NothingLit));
         let table = Ty::Table {
             table: "cells".into(),
             record: "Cell".into(),

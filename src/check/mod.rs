@@ -33,6 +33,8 @@ pub enum Ty {
     },
     /// A feature that gives no value.
     NoValue,
+    /// The type of a bare `nothing`, which fits any `T or nothing`.
+    NothingLit,
     /// `T or nothing`: the value, or no value.
     Maybe(Box<Ty>),
     Error,
