@@ -38,6 +38,12 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The type of `field` of record `record`.
+    pub fn field_ty(&self, record: &str, field: &str) -> Ty {
+        let found = self.record_decl(record).fields().find(|f| f.name == field);
+        crate::check::expr::ty_of(&found.expect("the checker knows every field").ty)
+    }
+
     /// The descriptor of the record `name`, interned with its fields' descriptors. A record
     /// that holds itself reaches this again while its fields are described; that inner call
     /// reserves the index, which the outer call fills once the fields are known. A record
@@ -135,7 +141,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The place `target` names: a variable, or a field of a record variable.
-    pub fn place(&self, target: &Target) -> Option<Place> {
+    pub fn field_place(&self, target: &Target) -> Option<Place> {
         match target {
             Target::Var(name) => Some(Place {
                 slot: self.slots[name],
