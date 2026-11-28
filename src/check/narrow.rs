@@ -22,28 +22,34 @@ pub struct PathKey {
     pub steps: Vec<Step>,
 }
 
+fn root(name: &str) -> Option<PathKey> {
+    Some(PathKey {
+        root: name.into(),
+        steps: vec![],
+    })
+}
+
+/// `key` followed by one more step, when both exist.
+fn then(key: Option<PathKey>, step: Option<Step>) -> Option<PathKey> {
+    let mut key = key?;
+    key.steps.push(step?);
+    Some(key)
+}
+
+/// Only a number or a name keeps its meaning as an item position.
+fn item_step(position: &Expr) -> Option<Step> {
+    matches!(position.kind, ExprKind::Number(_) | ExprKind::Name(_))
+        .then(|| Step::Item(print::expr(position)))
+}
+
 /// The path an expression names, however it is written, or `None` for a call, a table or a
 /// built value. The root is not checked to be a variable here; `key_of` does that.
 pub(crate) fn path_of(e: &Expr) -> Option<PathKey> {
-    let extend = |of: &Expr, step: Step| {
-        let mut key = path_of(of)?;
-        key.steps.push(step);
-        Some(key)
-    };
     match &e.kind {
-        ExprKind::Name(root) => Some(PathKey {
-            root: root.clone(),
-            steps: vec![],
-        }),
+        ExprKind::Name(name) => root(name),
         ExprKind::Paren(inner) => path_of(inner),
-        ExprKind::FieldOf { field, of } => extend(of, Step::Field(field.clone())),
-        // Only a number or a name keeps its meaning as a position.
-        ExprKind::ItemOf { position, of } => match position.kind {
-            ExprKind::Number(_) | ExprKind::Name(_) => {
-                extend(of, Step::Item(print::expr(position)))
-            }
-            _ => None,
-        },
+        ExprKind::FieldOf { field, of } => then(path_of(of), Some(Step::Field(field.clone()))),
+        ExprKind::ItemOf { position, of } => then(path_of(of), item_step(position)),
         _ => None,
     }
 }
@@ -134,10 +140,27 @@ pub(crate) fn chain(outer: &Checked, conds: &[&Expr], i: usize, block: bool) -> 
     }
 }
 
-/// The message for a `T or nothing` used where a value is needed. It names the check that
-/// would make the use safe.
-pub(crate) fn needs_check(shown: &str) -> String {
-    format!("{shown} may be nothing here. Check it with if {shown} is not nothing first")
+/// The message for a `T or nothing` used where a value is needed. A path names the check that
+/// would make the use safe; anything else (a call) must first be set to a name.
+pub(crate) fn needs_check(shown: &str, keyed: bool) -> String {
+    if keyed {
+        format!("{shown} may be nothing here. Check it with if {shown} is not nothing first")
+    } else {
+        format!(
+            "{shown} may be nothing here. Set a name to it first and check that name with is not nothing"
+        )
+    }
+}
+
+/// `ty`, the type of `e`, where a value is needed: a `T or nothing` is reported and is an error.
+pub(crate) fn require_value(ctx: &mut Ctx, vars: &BTreeMap<String, Ty>, e: &Expr, ty: Ty) -> Ty {
+    match ty {
+        Ty::Maybe(_) => {
+            let msg = needs_check(&print::expr(e), key_of(e, vars).is_some());
+            super::expr::report(ctx, e, msg, None)
+        }
+        t => t,
+    }
 }
 
 /// The message for a `T or nothing` at a path, used where `T` is wanted: the path can be
@@ -150,28 +173,15 @@ pub(crate) fn unchecked(
 ) -> Option<String> {
     let Ty::Maybe(inner) = got else { return None };
     let fits_inside = super::types::fits(inner, want) && !matches!(want, Ty::Maybe(_));
-    (fits_inside && key_of(e, vars).is_some()).then(|| needs_check(&print::expr(e)))
+    (fits_inside && key_of(e, vars).is_some()).then(|| needs_check(&print::expr(e), true))
 }
 
 /// The path a target names; `path_of` for a target.
 pub(crate) fn target_path(t: &Target) -> Option<PathKey> {
-    let extend = |of: &Target, step: Step| {
-        let mut key = target_path(of)?;
-        key.steps.push(step);
-        Some(key)
-    };
     match t {
-        Target::Var(root) => Some(PathKey {
-            root: root.clone(),
-            steps: vec![],
-        }),
-        Target::Field { field, of } => extend(of, Step::Field(field.clone())),
-        Target::Item { position, of } => match position.kind {
-            ExprKind::Number(_) | ExprKind::Name(_) => {
-                extend(of, Step::Item(print::expr(position)))
-            }
-            _ => None,
-        },
+        Target::Var(name) => root(name),
+        Target::Field { field, of } => then(target_path(of), Some(Step::Field(field.clone()))),
+        Target::Item { position, of } => then(target_path(of), item_step(position)),
     }
 }
 
@@ -516,6 +526,43 @@ mod tests {
         assert_eq!(chain("m is nothing"), Vec::<String>::new());
         let want = "line 11: otherwise if value of m is 3. m may be nothing here. Check it with if m is not nothing first.";
         assert_eq!(chain("1 is 2"), [want]);
+    }
+
+    const TARGETS: &str = "record Cell\n  value as number\n  n as number or nothing\nfeature find\n  needs xs as list of number\n  if count of xs is 1\n    give first of xs\n  give nothing\nfeature start\n  set c to Cell with value 1, n nothing\n  set k to nothing as number\n  set xs to nothing as list of number\n  show c, k, xs\n";
+    fn targets(lines: &str) -> Vec<String> {
+        let got = crate::check_source(&format!("{TARGETS}{lines}"));
+        got.iter().map(|d| d.render()).collect()
+    }
+
+    #[test]
+    fn a_checked_target_is_a_value_and_an_unchecked_one_is_not() {
+        let checked = "  if k is not nothing\n    add 1 to k\n  if n of c is not nothing\n    add 1 to n of c\n  if xs is not nothing\n    append 1 to xs\n";
+        assert_eq!(targets(checked), Vec::<String>::new());
+        for (line, culprit) in [
+            ("add 1 to k", "k"),
+            ("add 1 to n of c", "n of c"),
+            ("append 1 to xs", "xs"),
+        ] {
+            assert_eq!(targets(&format!("  {line}\n")), [msg(14, line, culprit)]);
+        }
+        let item = "  set ys to list of 1, 2\n  set item k of ys to 3\n  show ys\n";
+        assert_eq!(targets(item), [msg(15, "set item k of ys to 3", "k")]);
+    }
+
+    #[test]
+    fn is_judges_a_path_by_its_declared_type() {
+        let again = "  if k is not nothing\n    repeat while k is not nothing\n      show k\n";
+        assert_eq!(targets(again), Vec::<String>::new());
+        let tests =
+            "  if k is not nothing\n    show (k is 3), (k is nothing), (k is not nothing)\n";
+        assert_eq!(targets(tests), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_maybe_without_a_path_asks_for_a_name() {
+        let got = targets("  show first of (find with (list of 1))\n");
+        let want = "line 14: show first of (find with (list of 1)). (find with (list of 1)) may be nothing here. Set a name to it first and check that name with is not nothing.";
+        assert_eq!(got, [want]);
     }
 
     #[test]
