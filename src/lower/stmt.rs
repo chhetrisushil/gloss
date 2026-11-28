@@ -61,10 +61,10 @@ impl Lowerer<'_> {
             StmtKind::Set {
                 target: target @ Target::Field { .. },
                 value,
-            } if self.place(target).is_some() => {
+            } if self.field_place(target).is_some() => {
                 self.mark_line(s.line);
                 self.expr(value)?;
-                let place = self.place(target).expect("just checked");
+                let place = self.field_place(target).expect("just checked");
                 if self.mode == Mode::Trace {
                     self.field_set_event(target, &place, &self.expr_ty(value));
                 }
@@ -85,6 +85,11 @@ impl Lowerer<'_> {
                 let (position, _, offset) = self.item_field(target).expect("just checked");
                 self.mark_line(s.line);
                 self.set_item(target, position, Some(offset), value)
+            }
+            // A path the arms above do not know: deeper than a variable's field or an item.
+            StmtKind::Set { target, value } if !matches!(target, Target::Var(_)) => {
+                self.mark_line(s.line);
+                self.set_path(target, value)
             }
             StmtKind::Ask { question, into } => {
                 self.mark_line(s.line);
@@ -192,7 +197,7 @@ impl Lowerer<'_> {
             (None, Some((position, list, offset))) => Some((position, list, Some(offset))),
             (None, None) => None,
         };
-        let place = self.place(target);
+        let place = self.field_place(target);
         if place.is_none() && item.is_none() {
             return Err(self.cannot_build(s));
         }

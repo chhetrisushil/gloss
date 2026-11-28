@@ -1,0 +1,173 @@
+//! Lowering a path (a change target) to the address of its slot (D71).
+use super::Lowerer;
+use crate::ast::Expr;
+use crate::ast::stmt::Target;
+use crate::check::Ty;
+use crate::check::rules::target_text;
+use crate::diag::Diagnostic;
+use crate::ir::{Inst, Reg};
+
+/// Where a target's slot is: a frame slot, a table (its list is in the globals), or memory,
+/// with the slot's address in `a`.
+pub enum Place {
+    Slot(u32),
+    Table(String),
+    Memory,
+}
+
+impl Lowerer<'_> {
+    /// The place `target` names. A longer path loads its root and follows every step but the
+    /// last, leaving the address of the last step's slot in `a`. A checked step needs no test
+    /// for `nothing`: the checker has proved it is not. Also gives the slot that holds the whole
+    /// item number of the last item step on the path, which a trace build's `set` event reads.
+    fn place(&mut self, target: &Target) -> Result<(Place, Option<u32>), Diagnostic> {
+        match target {
+            Target::Var(name) if self.table_index(name).is_some() => {
+                Ok((Place::Table(name.clone()), None))
+            }
+            Target::Var(name) => Ok((Place::Slot(self.slots[name]), None)),
+            Target::Field { field, of } => {
+                let index = self.load_target(of)?;
+                let Ty::Record(record) = self.step_ty(of) else {
+                    unreachable!("the checker knows a record here");
+                };
+                let offset = self.field_offset(&record, field);
+                self.emit(Inst::AddImm(Reg::A, offset));
+                Ok((Place::Memory, index))
+            }
+            Target::Item { position, of } => {
+                self.load_target(of)?;
+                let list = self.new_temp();
+                self.emit(Inst::StoreSlot(list, Reg::A));
+                let index = self.item_address(list, &target_text(of), position)?;
+                Ok((Place::Memory, Some(index)))
+            }
+        }
+    }
+
+    /// Puts the value of `target` in `a`; gives the item slot `place_item` does.
+    fn load_target(&mut self, target: &Target) -> Result<Option<u32>, Diagnostic> {
+        let (place, index) = self.place(target)?;
+        match place {
+            Place::Slot(slot) => self.emit(Inst::LoadSlot(Reg::A, slot)),
+            Place::Table(name) => {
+                let table = self.table_index(&name).expect("a table place");
+                self.load_table(table);
+            }
+            Place::Memory => self.emit(Inst::Load {
+                to: Reg::A,
+                base: Reg::A,
+                offset: 0,
+            }),
+        }
+        Ok(index)
+    }
+
+    /// The type of `target`, with a `nothing` option removed: what a step goes through.
+    fn step_ty(&self, target: &Target) -> Ty {
+        let ty = match target {
+            Target::Var(name) => match self.vars.get(name) {
+                Some(ty) => ty.clone(),
+                None => {
+                    let table = self.program.tables().find(|t| t.name == *name);
+                    let record = table.expect("the checker knows the name").record.clone();
+                    Ty::List(Box::new(Ty::Record(record)))
+                }
+            },
+            Target::Field { field, of } => {
+                let Ty::Record(record) = self.step_ty(of) else {
+                    unreachable!("the checker knows a record here");
+                };
+                self.field_ty(&record, field)
+            }
+            Target::Item { of, .. } => match self.step_ty(of) {
+                Ty::List(item) => *item,
+                _ => unreachable!("the checker knows a list here"),
+            },
+        };
+        match ty {
+            Ty::Maybe(inner) => *inner,
+            other => other,
+        }
+    }
+
+    /// `set target to value`, for a target below a variable: the value is worked out first
+    /// (D44), so a call in it runs before the path is followed.
+    pub fn set_path(&mut self, target: &Target, value: &Expr) -> Result<(), Diagnostic> {
+        let held = self.new_temp();
+        self.store_value(value)?;
+        self.emit(Inst::StoreSlot(held, Reg::A));
+        self.place(target)?;
+        self.emit(Inst::Move {
+            to: Reg::B,
+            from: Reg::A,
+        });
+        self.emit(Inst::LoadSlot(Reg::A, held));
+        self.emit(Inst::Store {
+            base: Reg::B,
+            offset: 0,
+            from: Reg::A,
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::irsim::run_source;
+
+    fn shown(text: &str) -> String {
+        let o = run_source(text, b"");
+        assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    #[test]
+    fn set_deep_in_a_grid() {
+        let text = "feature start\n  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)\n  \
+                    set item 2 of item 1 of grid to 9\n  show grid\n";
+        assert_eq!(
+            shown(text),
+            "list of (list of 1, 9, 3), (list of 4, 5, 6)\n"
+        );
+    }
+
+    #[test]
+    fn the_value_is_worked_out_before_the_address() {
+        use crate::ir::Inst;
+        let text = "feature nine\n  give 9\n\nfeature start\n  set grid to list of (list of 1)\n  \
+                    set item 1 of item 1 of grid to nine\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let mode = crate::lower::Mode::Real;
+        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+        let at = |want: &dyn Fn(&Inst) -> bool| start.body.iter().position(want).unwrap();
+        let call = at(&|i| matches!(i, Inst::Call(n) if n == "f_nine"));
+        let whole = at(&|i| matches!(i, Inst::NumWhole));
+        assert!(
+            call < whole,
+            "the call to nine runs before the position is checked"
+        );
+    }
+
+    #[test]
+    fn set_copies_at_depth() {
+        let text = "feature start\n  set a to list of (list of 1, 2), (list of 3, 4)\n  set b to a\n  \
+                    set item 1 of item 1 of b to 0\n  show a\n  show b\n";
+        let want =
+            "list of (list of 1, 2), (list of 3, 4)\nlist of (list of 0, 2), (list of 3, 4)\n";
+        assert_eq!(shown(text), want);
+    }
+
+    #[test]
+    fn a_deep_position_fails_with_its_list() {
+        let text = "feature start\n  set grid to list of (list of 1, 2, 3)\n  \
+                    set item 5 of item 1 of grid to 9\n";
+        let o = run_source(text, b"");
+        let want = "line 3: failure 2: there is no item 5 in item 1 of grid; it has 3 items\n";
+        assert_eq!(String::from_utf8(o.stderr).unwrap(), want);
+        assert_eq!(o.status, 2);
+    }
+}

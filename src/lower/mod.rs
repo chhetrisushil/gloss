@@ -8,6 +8,7 @@ mod fail;
 mod gate;
 mod list;
 mod notes;
+mod path;
 mod record;
 mod stmt;
 mod table;
