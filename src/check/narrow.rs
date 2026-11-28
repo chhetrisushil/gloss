@@ -164,7 +164,7 @@ pub(crate) fn alias(var: &str, list: &Expr) -> Option<(String, PathKey)> {
 /// position), through the loops around it. Two paths that reach one item by different routes
 /// then compare as they are. A root that comes round again ends the walk, as in a loop named
 /// after its own list, which is reported elsewhere.
-fn through_loops(mut at: PathKey, walking: &Walking) -> PathKey {
+pub(crate) fn through_loops(mut at: PathKey, walking: &Walking) -> PathKey {
     let mut seen = Vec::new();
     while !seen.contains(&at.root) {
         let Some((_, list)) = walking.iter().rev().find(|(var, _)| *var == at.root) else {
