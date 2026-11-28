@@ -201,6 +201,13 @@ mod tests {
     }
 
     #[test]
+    fn nested_types_check() {
+        let p = "record Line\n  n as number\nrecord Page\n  lines as list of Line\n  next as Page or nothing\n\
+                 feature start\n  show 1\nfeature f\n  needs grid as list of list of number\n  show 1\n";
+        assert_eq!(crate::check_source(p), []);
+    }
+
+    #[test]
     fn type_info_says_what_every_name_in_the_complete_example_refers_to() {
         let text = crate::testing::expenses();
         let src = Source::new(&text);
