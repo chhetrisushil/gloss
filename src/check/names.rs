@@ -29,6 +29,7 @@ pub fn check_program(ctx: &mut Ctx) {
     test_titles(ctx);
     table_files(ctx);
     unknown_records(ctx);
+    refuse_nested(ctx);
 }
 
 fn start_rules(ctx: &mut Ctx) {
@@ -237,6 +238,21 @@ fn innermost_record(t: &ItemType) -> Option<&String> {
     }
 }
 
+/// Until nested values are built, a field must be plain and an input must be a v0 type.
+fn refuse_nested(ctx: &mut Ctx) {
+    let fields = ctx.program.records().flat_map(|r| r.fields());
+    let fields = fields
+        .filter(|f| !(f.ty.is_v0() && matches!(f.ty.item, ItemType::Plain(_))))
+        .map(|f| f.line);
+    let inputs = ctx.program.features().flat_map(|f| &f.needs);
+    let inputs = inputs.filter(|n| !n.ty.is_v0()).map(|n| n.line);
+    let lines: Vec<u32> = fields.chain(inputs).collect();
+    for line in lines {
+        let problem = "nested values arrive in milestone 8a";
+        ctx.diags.push(Diagnostic::error(ctx.src, line, problem));
+    }
+}
+
 fn unknown_records(ctx: &mut Ctx) {
     let used = ctx.program.tables().map(|t| (t.line, &t.record)).chain(
         ctx.program
@@ -263,6 +279,36 @@ mod tests {
         crate::check_source(s).iter().map(|d| d.render()).collect()
     }
     const START: &str = "feature start\n  show 1\n";
+
+    #[test]
+    fn nested_types_are_refused_until_built() {
+        let p = "record Cell\n  value as number\n  next as Cell or nothing\n  rows as list of list of number\n\
+                 feature start\n  show 1\nfeature f\n  needs grid as list of list of number\n  show 1\n";
+        let refusal = "nested values arrive in milestone 8a";
+        assert_eq!(
+            diags(p),
+            [
+                format!("line 3: next as Cell or nothing. {refusal}."),
+                format!("line 4: rows as list of list of number. {refusal}."),
+                format!("line 8: needs grid as list of list of number. {refusal}."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_nested_empty_list_is_refused_once() {
+        let p = "feature start\n  set e to empty list of list of number\n  show 1\n";
+        let refused: Vec<_> = diags(p)
+            .into_iter()
+            .filter(|d| d.contains("milestone 8a"))
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                "line 2: set e to empty list of list of number. nested values arrive in milestone 8a."
+            ]
+        );
+    }
 
     #[test]
     fn start_rules() {

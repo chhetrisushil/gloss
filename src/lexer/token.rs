@@ -8,7 +8,7 @@ macro_rules! keywords {
         pub enum Kw { $($v),* }
 
         impl Kw {
-            pub const ALL: [Kw; 63] = [$(Kw::$v),*];
+            pub const ALL: [Kw; 64] = [$(Kw::$v),*];
 
             /// Matches lowercase words only.
             pub fn from_word(s: &str) -> Option<Kw> {
@@ -29,7 +29,7 @@ keywords! {
     Give => "give", Greater => "greater", If => "if", In => "in", Input => "input",
     Into => "into", Is => "is", Item => "item", Last => "last", Least => "least",
     Less => "less", List => "list", Load => "load", More => "more", Most => "most",
-    Multiply => "multiply", Needs => "needs", No => "no", Not => "not", Note => "note",
+    Multiply => "multiply", Needs => "needs", No => "no", Not => "not", Note => "note", Nothing => "nothing",
     Number => "number", Of => "of", Or => "or", Otherwise => "otherwise", Places => "places",
     Record => "record", Remainder => "remainder", Repeat => "repeat", Run => "run",
     Save => "save", Set => "set", Show => "show", Shown => "shown", Skip => "skip",

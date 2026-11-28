@@ -15,7 +15,8 @@ pub struct Env<'a> {
 }
 
 /// The one conversion from a declared type to a checker type. v0 has no nested or
-/// `or nothing` types, so those come out as `Error`.
+/// `or nothing` types, so those come out as `Error`; the declaration is refused once, in
+/// `names::refuse_nested`, and the `Error` keeps that from cascading.
 pub(crate) fn ty_of(t: &Type) -> Ty {
     if t.is_v0() {
         item_ty(&t.item)
@@ -72,6 +73,9 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             if !ctx.program.records().any(|d| &d.name == r) =>
         {
             combine::no_record(ctx, e, r)
+        }
+        ExprKind::EmptyList(ItemType::List(_)) => {
+            report(ctx, e, "nested values arrive in milestone 8a".into(), None)
         }
         ExprKind::EmptyList(item) => Ty::List(Box::new(item_ty(item))),
         ExprKind::Paren(inner) => type_of(ctx, env, inner, types),

@@ -1,5 +1,5 @@
 use super::Parser;
-use crate::ast::{ArithOp, Conversion, Expr, ExprKind as K, Fact, ItemType, PlainType};
+use crate::ast::{ArithOp, Conversion, Expr, ExprKind as K, Fact, ItemType, PlainType, Type};
 use crate::diag::Diagnostic;
 use crate::lexer::{Kw, Sym, Tok};
 
@@ -269,8 +269,24 @@ impl Parser<'_> {
             Some(Tok::Kw(Kw::Text)) => Ok(ItemType::Plain(PlainType::Text)),
             Some(Tok::Kw(Kw::Truth)) => Ok(ItemType::Plain(PlainType::Truth)),
             Some(Tok::RecordName(name)) => Ok(ItemType::Record(name)),
+            Some(Tok::Kw(Kw::List)) => {
+                self.expect_word("list", Kw::Of)?;
+                Ok(ItemType::List(Box::new(
+                    self.nested(Self::parse_item_type)?,
+                )))
+            }
             _ => Err(self.err_at(line, "Expected number, text, truth or a record name")),
         }
+    }
+
+    /// An item type, then optionally `or nothing`, which covers the whole type.
+    pub fn parse_type(&mut self) -> Result<Type, Diagnostic> {
+        let item = self.parse_item_type()?;
+        let or_nothing = self.eat_kw(Kw::Or);
+        if or_nothing && !self.eat_kw(Kw::Nothing) {
+            return Err(self.err("or in a type must be followed by nothing"));
+        }
+        Ok(Type { item, or_nothing })
     }
 }
 
