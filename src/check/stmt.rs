@@ -30,6 +30,8 @@ struct Walk<'a, 'b> {
     loops: u32,
     /// The names of the loops being walked; changing one is reported by the mutation check.
     loop_vars: Vec<String>,
+    /// The loop variables that count (`for each i from 1 to 3`) rather than stand for an item.
+    count_vars: Vec<String>,
     /// The names of the feature's inputs.
     input_names: Vec<String>,
     /// Every loop variable walked, with its loop's line.
@@ -95,6 +97,7 @@ pub fn check_body(
         in_test,
         loops: 0,
         loop_vars: Vec::new(),
+        count_vars: Vec::new(),
         input_names: inputs.iter().map(|(n, _)| n.clone()).collect(),
         loops_seen: Vec::new(),
         checked: Checked::default(),
@@ -531,6 +534,9 @@ impl Walk<'_, '_> {
         });
         let hidden = self.vars.insert(var.into(), ty);
         self.loop_vars.push(var.into());
+        if list.is_none() {
+            self.count_vars.push(var.into());
+        }
         let outer = self.checked.clone();
         self.checked = outer.entering(Some((var, list)), body, &mut self.walking);
         let kept = self.walking.len();
@@ -540,6 +546,9 @@ impl Walk<'_, '_> {
         self.checked = outer;
         self.walking.truncate(kept);
         self.loop_vars.pop();
+        if list.is_none() {
+            self.count_vars.pop();
+        }
         match hidden {
             Some(old) => self.vars.insert(var.into(), old),
             None => self.vars.remove(var),
@@ -547,17 +556,13 @@ impl Walk<'_, '_> {
     }
 
     fn append(&mut self, line: Line, value: &Expr, target: &Target) {
-        let Target::Var(list) = target else {
-            // Task 10 lifts this.
-            self.ty(value);
-            self.error(line, "nested values arrive in milestone 8a".into());
-            return;
-        };
-        if self.loop_vars.iter().any(|v| v == list) {
+        // A count variable is reported by the mutation check, once.
+        if matches!(target, Target::Var(name) if self.count_vars.contains(name)) {
             return;
         }
+        let list = &target_text(target);
         let v = self.ty(value);
-        let t = self.holder(line, &Target::Var(list.into()));
+        let t = self.holder(line, target);
         let unchecked = narrow::unchecked(value, &v, &t.item().unwrap_or(Ty::Error), &self.vars);
         let Some(item) = t.item() else {
             if t != Ty::Error {

@@ -110,13 +110,12 @@ impl<'a> Mutation<'_, '_, '_> {
     fn protect(&mut self, stmt: &Stmt, name: &str, whole: bool, walking: &[Loop]) {
         let append = matches!(stmt.kind, StmtKind::Append { .. });
         let msg = match walking.iter().rev().find(|l| l.name() == name) {
-            Some(Loop::Item(_, list, true)) if !whole => format!(
+            Some(Loop::Item(_, list, true)) if !whole || append => format!(
                 "{name} stands for an item of {list}, which is an input, so it cannot be changed"
             ),
+            // Appending to the item changes the item inside the list; only setting it is refused.
+            Some(Loop::Item(..)) if append => return,
             Some(_) if !whole => return,
-            Some(Loop::Item(_, list, _)) if append => {
-                format!("{name} stands for an item of {list}, so nothing can be appended to it")
-            }
             Some(Loop::Item(_, list, _)) => format!(
                 "{name} stands for an item of {list} and cannot be set. To change the item, loop with for each i from 1 to count of {list} and set item i of {list}. To work on a copy, set m to {name} first"
             ),
@@ -140,21 +139,57 @@ mod tests {
     }
 
     #[test]
-    fn appending_to_a_loop_variable_is_worded_for_append() {
-        let all =
-            diags("feature start\n  set ns to list of 1\n  for each n in ns\n    append 2 to n\n");
-        let msg =
-            "line 4: append 2 to n. n stands for an item of ns, so nothing can be appended to it.";
-        assert!(all.contains(&msg.to_string()), "{all:?}");
-        assert!(!all.iter().any(|d| d.contains("cannot be set")), "{all:?}");
+    fn appending_to_a_row_is_allowed() {
+        let grid = "feature start\n  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)\n  set item 2 of item 1 of grid to 9\n  append 7 to item 2 of grid\n  for each row in grid\n    append 0 to row\n  show grid\n";
+        assert!(diags(grid).is_empty(), "{:?}", diags(grid));
     }
 
     #[test]
-    fn appending_to_a_path_waits_for_milestone_8a() {
-        assert_eq!(
-            diags("feature start\n  set g to list of 1\n  append 2 to item 1 of g\n"),
-            ["line 3: append 2 to item 1 of g. nested values arrive in milestone 8a."]
+    fn setting_a_row_is_refused() {
+        let all = diags(
+            "feature start\n  set grid to list of (list of 1)\n  for each row in grid\n    set row to list of 2\n",
         );
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(
+            all[0].contains("row stands for an item of grid and cannot be set."),
+            "{all:?}"
+        );
+    }
+
+    #[test]
+    fn deep_input_changes_are_refused() {
+        let head = "record Tree\n  children as list of Tree\nfeature start\n  run grow with (Tree with children (empty list of Tree))\nfeature grow\n  needs tree as Tree\n";
+        let all = diags(&format!("{head}  append tree to children of tree\n"));
+        assert_eq!(
+            all,
+            [
+                "line 7: append tree to children of tree. tree is an input, so it cannot be changed. To work on a copy, set mine to tree first."
+            ]
+        );
+        let all = diags(&format!(
+            "{head}  set children of tree to empty list of Tree\n"
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+    }
+
+    #[test]
+    fn a_path_through_a_loop_variable_is_one_diagnostic() {
+        let counted =
+            diags("feature start\n  for each i from 1 to 3\n    append 1 to item 1 of i\n");
+        assert_eq!(counted.len(), 1, "{counted:?}");
+        let head = "record E\n  amount as number\nrecord R\n  es as list of E\nfeature start\n  run f with (list of (R with es (empty list of E)))\nfeature f\n  needs rs as list of R\n";
+        let input = diags(&format!(
+            "{head}  for each r in rs\n    append (E with amount 1) to es of r\n"
+        ));
+        assert_eq!(input.len(), 1, "{input:?}");
+        assert!(
+            input[0].ends_with("which is an input, so it cannot be changed."),
+            "{input:?}"
+        );
+        let own = diags(
+            "record E\n  amount as number\nrecord R\n  es as list of E\nfeature start\n  set rs to list of (R with es (empty list of E))\n  for each r in rs\n    append (E with amount 1) to es of r\n",
+        );
+        assert!(own.is_empty(), "{own:?}");
     }
 
     #[test]
