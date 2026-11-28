@@ -9,7 +9,7 @@ use crate::ir::Reg::{self, A, B};
 use crate::ir::{Data, Function, Global, Inst::*, IntOp, Shift};
 
 /// Loads the word at `base + offset` into `to`.
-fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
+pub(super) fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
     s.i(Load { to, base, offset });
 }
 
