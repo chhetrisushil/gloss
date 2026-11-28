@@ -1088,4 +1088,50 @@ mod tests {
         let want = "line 11: for each cs in cs. cs is already a variable in this feature; pick another name for the loop.";
         assert!(ends(body).contains(&want.to_string()));
     }
+
+    #[test]
+    fn the_list_of_a_loop_is_typed_with_the_checks_at_its_head() {
+        let boxes = |change: &str| {
+            let text = format!(
+                "record Box\n  items as list of number or nothing\nfeature start\n  set b to Box with items (list of 1, 2)\n  set bs to list of b\n  set i to 1\n  if items of item i of bs is not nothing\n    for each x in items of item i of bs\n      set v to x\n      show count of v\n{change}"
+            );
+            let got = crate::check_source(&text);
+            got.iter().map(|d| d.render()).collect::<Vec<_>>()
+        };
+        // The change in the body ends the check at the next turn, but the list is read once.
+        let want = ["line 10: show count of v. count of works on lists and tables; v is a number."];
+        assert_eq!(boxes(""), want);
+        assert_eq!(boxes("      set i to 1\n"), want);
+    }
+
+    #[test]
+    fn ask_ends_a_check_and_a_table_change_ends_its_own() {
+        let text = "feature need\n  needs t as text\n  show t\nfeature start\n  set s to nothing as text\n  show s\n  if s is not nothing\n    run need with s\n    ask \"q\" into s\n    run need with s\n";
+        let got = crate::check_source(text);
+        let want = "line 10: run need with s. s may be nothing here. Check it with if s is not nothing first.";
+        assert_eq!(got.iter().map(|d| d.render()).collect::<Vec<_>>(), [want]);
+        // A table is no variable, so no check can name one; the change still goes through
+        // the same path as every other.
+        let src = Source::new("table es of E in \"e.csv\"\nfeature start\n  load es\n  clear es\n");
+        let program = crate::parse_source(&src).unwrap();
+        let body = &program.features().next().unwrap().body;
+        for stmt in body {
+            let mut checked = Checked::default().with(&[key("es", &[])]);
+            checked.after(stmt, &mut Vec::new());
+            assert!(!checked.holds(&key("es", &[])));
+        }
+    }
+
+    #[test]
+    fn stop_leaves_the_pass_like_skip() {
+        let loop_with = |leave: &str| {
+            let body = format!(
+                "  for each n from 1 to 3\n    if hit is nothing\n      {leave}\n    show marks of hit\n  give 0\n"
+            );
+            grade(&body)
+        };
+        assert!(loop_with("stop").is_empty());
+        assert!(loop_with("skip").is_empty());
+        assert!(!loop_with("show 1").is_empty());
+    }
 }

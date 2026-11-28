@@ -10,8 +10,9 @@ use crate::ast::{Expr, Line};
 use crate::check::narrow::{self, Checked};
 use crate::check::{Ty, uses};
 
-/// A loop around a first set: its variable and its list (none for a range, which makes numbers).
-type Frame<'a> = (&'a str, Option<&'a Expr>);
+/// A loop around a first set: its variable, its list (none for a range, which makes numbers) and
+/// the checks that held at the loop's head, where the list is read.
+type Frame<'a> = (&'a str, Option<&'a Expr>, Checked);
 
 /// The first `set` (a value) or `ask` (no value, text) of a variable, and the loops around it.
 struct Def<'a> {
@@ -25,7 +26,7 @@ struct Def<'a> {
 
 /// The loops around a statement that walk a path.
 fn walking_of(frames: &[Frame]) -> narrow::Walking {
-    let over = |&(var, list): &Frame| narrow::alias(var, list?);
+    let over = |(var, list, _): &Frame| narrow::alias(var, (*list)?);
     frames.iter().filter_map(over).collect()
 }
 
@@ -134,13 +135,13 @@ impl Walk<'_, '_> {
                     self.defs(body, frames, seen, out, &inside);
                 }
                 StmtKind::ForEachIn { var, list, body } => {
-                    frames.push((var, Some(list)));
+                    frames.push((var, Some(list), checked.clone()));
                     let inside = checked.entering(Some((var, Some(list))), body, &mut walking);
                     self.defs(body, frames, seen, out, &inside);
                     frames.pop();
                 }
                 StmtKind::ForEachRange { var, body, .. } => {
-                    frames.push((var, None));
+                    frames.push((var, None, checked.clone()));
                     let inside = checked.entering(Some((var, None)), body, &mut walking);
                     self.defs(body, frames, seen, out, &inside);
                     frames.pop();
@@ -155,10 +156,13 @@ impl Walk<'_, '_> {
     fn resolve(&mut self, d: &Def) {
         let outer = std::mem::replace(&mut self.checked, d.checked.clone());
         let mut hidden = Vec::new();
-        for &(var, list) in &d.frames {
+        for (var, list, head) in &d.frames {
+            self.checked = head.clone();
+            let (var, list) = (*var, *list);
             let ty = list.map_or(Ty::Number, |l| self.quiet(l).item().unwrap_or(Ty::Error));
             hidden.push((var, self.vars.insert(var.into(), ty)));
         }
+        self.checked = d.checked.clone();
         let ty = d.value.map_or(Ty::Text, |v| self.quiet(v)).norm();
         for (var, old) in hidden.into_iter().rev() {
             match old {
