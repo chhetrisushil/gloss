@@ -35,6 +35,8 @@ mod places;
 mod pretend;
 mod report;
 mod save;
+#[cfg(test)]
+mod show_tests;
 mod shown;
 mod table_read;
 mod test_backend;
