@@ -241,9 +241,13 @@ impl Walk<'_, '_> {
                         }
                     }
                     let action = format!("be set to {}", ty.described());
+                    if let Some(have) = self.vars.get(name).cloned() {
+                        self.ctx.mark_boxed(value, &ty, &have);
+                    }
                     self.bind(stmt.line, name, ty, &action);
                 } else {
                     let have = self.target_ty(stmt.line, target);
+                    self.ctx.mark_boxed(value, &ty, &have);
                     if have != Ty::Error && ty != Ty::Error && !fits(&ty, &have) {
                         let cannot = match ty {
                             Ty::NothingLit => "be nothing".to_string(),
@@ -903,5 +907,56 @@ mod tests {
             nested("  set r to 5 is not nothing\n  show r\n"),
             ["line 19: set r to 5 is not nothing. 5 is a number, so it is never nothing."]
         );
+    }
+
+    #[test]
+    fn boxed_marks_plain_values_into_maybes() {
+        use crate::ast::ExprKind;
+        use crate::ast::stmt::StmtKind as K;
+        let text = "record Box\n  m as number or nothing\n  t as truth or nothing\nfeature numeric\n  needs k as number or nothing\n  show 1\nfeature start\n  set b to Box with m 7, t yes\n  set n to 4\n  set v to m of b\n  set v to 5\n  set m of b to 6\n  set m of b to nothing\n  set m of b to m of b\n  run numeric with 8\n  set t to 5 is m of b\n  set u to m of b is 9\n  set t of b to no\n  show b, n, t, u, v\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).unwrap();
+        let info = crate::check::check(&program, &src)
+            .types
+            .expect("checks clean");
+        let start = program.features().find(|f| f.name == "start").unwrap();
+        let value = |i: usize| match &start.body[i].kind {
+            K::Set { value, .. } => value,
+            _ => unreachable!(),
+        };
+        let field = |i: usize| match &value(0).kind {
+            ExprKind::BuildRecord { fields, .. } => fields[i].1.id,
+            _ => unreachable!(),
+        };
+        let input = match &start.body[7].kind {
+            K::Run { inputs, .. } => inputs[0].id,
+            _ => unreachable!(),
+        };
+        let left = match &value(8).kind {
+            ExprKind::Compare { left, .. } => left.id,
+            _ => unreachable!(),
+        };
+        let right = match &value(9).kind {
+            ExprKind::Compare { right, .. } => right.id,
+            _ => unreachable!(),
+        };
+        let mut want = vec![
+            field(0),
+            field(1),
+            value(3).id,
+            value(4).id,
+            input,
+            left,
+            right,
+            value(10).id,
+        ];
+        want.sort();
+        assert_eq!(info.boxed.iter().copied().collect::<Vec<_>>(), want);
+        for plain in [1, 5, 6] {
+            assert!(
+                !info.boxed.contains(&value(plain).id),
+                "stmt {plain} is marked"
+            );
+        }
     }
 }

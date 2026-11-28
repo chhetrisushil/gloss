@@ -53,6 +53,12 @@ pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
     got == want || matches!(&want, Ty::Maybe(inner) if **inner == got || got == Ty::NothingLit)
 }
 
+/// True when a plain number or truth `got` is stored where `T or nothing` is wanted, so it
+/// needs a box. A value that is already a `T or nothing`, or `nothing`, never does.
+pub(crate) fn boxes(got: &Ty, want: &Ty) -> bool {
+    matches!(got, Ty::Number | Ty::Truth) && fits(got, want) && got != want
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +94,12 @@ mod tests {
         assert!(fits(&Ty::NothingLit, &maybe));
         assert!(!fits(&Ty::NothingLit, &cell));
         assert!(!fits(&maybe, &Ty::NothingLit));
+        let number = Ty::Maybe(Box::new(Ty::Number));
+        assert!(boxes(&Ty::Number, &number));
+        assert!(!boxes(&number, &number));
+        assert!(!boxes(&Ty::NothingLit, &number));
+        assert!(!boxes(&Ty::Number, &Ty::Number));
+        assert!(!boxes(&Ty::Text, &Ty::Maybe(Box::new(Ty::Text))));
         let table = Ty::Table {
             table: "cells".into(),
             record: "Cell".into(),
