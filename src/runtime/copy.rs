@@ -1,10 +1,10 @@
 //! Copying a value by its descriptor (see `ir::Desc`): a record gets a new block, a list a new
-//! header and items block, and what they hold is copied the same way. A text is never copied (it is
+//! header and items block, and what they hold is copied the same way. `nothing` stays nothing. A text is never copied (it is
 //! immutable) and a number or truth is its own copy. Nothing here recurses: `copy_value` keeps
 //! its pending work on a work list (`work.rs`).
 
 use super::asm::Asm;
-use crate::ir::Cond::{Eq, Ge};
+use crate::ir::Cond::{Eq, Ge, Ne};
 use crate::ir::Reg::{self, A, B};
 use crate::ir::{Function, Inst::*, IntOp, Shift};
 
@@ -46,13 +46,17 @@ fn element(s: &mut Asm, base_slot: u32, shift: u8) {
 /// `copy_value(value, desc, line)`: a copy of the value of the type `desc` describes, of any
 /// depth. The pending work is a stack of triples (source, descriptor, address of the word that
 /// is to hold the copy) on a work list on the heap, so nothing recurses. A record gets a new
-/// block and a triple per field; a list a new header and items block and a triple per item.
+/// block and a triple per field; a list a new header and items block and a triple per item; a
+/// `T or nothing` that is 0 stays 0 and otherwise is copied as a `T`.
 /// Slots: 1 the work list, 2 the word that holds the result, 3 the destination, 4 the
 /// descriptor, 5 the source, 6 the new block, 7 the field or item count, 8 the index, 9 the
 /// word to push, 10 the new items, 11 the source's items.
 fn copy_value() -> Function {
     let mut s = Asm::default();
-    let (again, done, record, list, fields, room, items) = (
+    let (again, done, record, list, fields, room, items, dispatch, plain, inner) = (
+        s.label(),
+        s.label(),
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -83,6 +87,24 @@ fn copy_value() -> Function {
     for slot in [3, 4, 5] {
         pop_work(&mut s, slot);
     }
+    s.i(Mark(dispatch));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 5));
+    s.jump_if(Ne, plain);
+    // `nothing` is 0 and stays 0; any other `T or nothing` goes on as a `T`.
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Ne, inner);
+    s.i(LoadSlot(B, 3));
+    store(&mut s, B, 0, A);
+    s.i(Jump(again));
+    s.i(Mark(inner));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(4, A));
+    s.i(Jump(dispatch));
+    s.i(Mark(plain));
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 0);
     s.i(Const(B, 3));
