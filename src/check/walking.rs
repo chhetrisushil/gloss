@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Ctx;
-use super::narrow::{PathKey, changed_path, list_path, may_equal};
+use super::narrow::{PathKey, Step, Walking, changed_path, list_path, may_equal, through_loops};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{self, blocks};
 use crate::ast::{Expr, ExprKind, Line, print};
@@ -113,7 +113,7 @@ pub fn check_walking(ctx: &mut Ctx) {
     }
     let bodies = program.features().map(|f| &f.body);
     for body in bodies.chain(program.tests().map(|t| &t.body)) {
-        walk(ctx, &graph, body, &mut Vec::new());
+        walk(ctx, &graph, body, &mut Vec::new(), &mut Vec::new());
     }
 }
 
@@ -129,8 +129,16 @@ fn depth(t: &Target) -> usize {
 /// walked path or a prefix of it (so it replaces the list or something holding it), or it
 /// replaces an item of the list (`set item p of W`; not an `append`, which adds inside an item).
 /// A change further inside an item, or one through the loop variable, is not one.
-fn conflicts(target: &Target, append: bool, walked: &PathKey) -> bool {
-    let at = changed_path(target);
+/// A loop variable stands for any item of its list, so the target is compared by the list item
+/// it reaches, through the loops around it (`aliases`); `walked` is resolved the same way.
+fn conflicts(target: &Target, append: bool, walked: &PathKey, aliases: &Walking) -> bool {
+    // Setting a loop variable itself is reported by the mutation check, once.
+    if !append && matches!(target, Target::Var(name) if aliases.iter().any(|(v, _)| v == name)) {
+        return false;
+    }
+    let cut = changed_path(target);
+    let beyond = depth(target) - cut.steps.len();
+    let at = through_loops(cut, aliases);
     if at.root != walked.root
         || !at
             .steps
@@ -140,7 +148,10 @@ fn conflicts(target: &Target, append: bool, walked: &PathKey) -> bool {
     {
         return false;
     }
-    let deep = depth(target);
+    // A path ending in a position without a key swallowed the steps below it, so a change
+    // through the loop variable is at least one step deeper than it shows.
+    let swallowed = usize::from(at.steps.last() == Some(&Step::Any));
+    let deep = at.steps.len() + beyond + swallowed;
     deep <= walked.steps.len()
         || (!append && deep == walked.steps.len() + 1 && matches!(target, Target::Item { .. }))
 }
@@ -158,27 +169,33 @@ fn bare(e: &Expr) -> &Expr {
 
 /// Whether a statement replaces, appends to, clears or loads the walked list, or replaces one
 /// of its items.
-fn changes_walked(kind: &StmtKind, walked: &PathKey) -> bool {
+fn changes_walked(kind: &StmtKind, walked: &PathKey, aliases: &Walking) -> bool {
     match kind {
         StmtKind::Set { target, .. }
         | StmtKind::Add { target, .. }
         | StmtKind::Subtract { target, .. }
         | StmtKind::Multiply { target, .. }
-        | StmtKind::Divide { target, .. } => conflicts(target, false, walked),
-        StmtKind::Append { target, .. } => conflicts(target, true, walked),
+        | StmtKind::Divide { target, .. } => conflicts(target, false, walked, aliases),
+        StmtKind::Append { target, .. } => conflicts(target, true, walked, aliases),
         StmtKind::Clear(name) | StmtKind::Load(name) => {
-            conflicts(&Target::Var(name.clone()), false, walked)
+            conflicts(&Target::Var(name.clone()), false, walked, aliases)
         }
         _ => false,
     }
 }
 
-fn walk(ctx: &mut Ctx, graph: &Graph, body: &[Stmt], walked: &mut Vec<Walked>) {
+fn walk(
+    ctx: &mut Ctx,
+    graph: &Graph,
+    body: &[Stmt],
+    walked: &mut Vec<Walked>,
+    aliases: &mut Walking,
+) {
     for stmt in body {
         let mut runs = Vec::new();
         called(&stmt.kind, &mut runs);
         for (list, key, line) in walked.iter().rev() {
-            let cause = if changes_walked(&stmt.kind, key) {
+            let cause = if changes_walked(&stmt.kind, key, aliases) {
                 Some(String::new())
             } else if key.steps.is_empty() {
                 // Only a table is changed by a feature that is called; it is walked by its name.
@@ -203,14 +220,17 @@ fn walk(ctx: &mut Ctx, graph: &Graph, body: &[Stmt], walked: &mut Vec<Walked>) {
             }
         }
         for b in blocks(&stmt.kind) {
-            let before = walked.len();
-            if let StmtKind::ForEachIn { list, .. } = &stmt.kind {
+            let (before, aliased) = (walked.len(), aliases.len());
+            if let StmtKind::ForEachIn { var, list, .. } = &stmt.kind {
                 if let Some(key) = list_path(list) {
-                    walked.push((print::expr(bare(list)), key, stmt.line));
+                    let resolved = through_loops(key.clone(), aliases);
+                    walked.push((print::expr(bare(list)), resolved, stmt.line));
+                    aliases.push((var.clone(), key));
                 }
             }
-            walk(ctx, graph, b, walked);
+            walk(ctx, graph, b, walked, aliases);
             walked.truncate(before);
+            aliases.truncate(aliased);
         }
     }
 }
@@ -297,12 +317,14 @@ mod tests {
         );
     }
     const ORDER: &str = "record Line\n  qty as number\nrecord Order\n  title as text\n  lines as list of Line\nfeature start\n  set order to Order with title \"a\", lines (empty list of Line)\n  set o2 to order\n  set l to Line with qty 2\n";
+
     /// The errors of `ORDER` followed by `rest`; warnings about unused variables are left out.
     fn walk_order(rest: &str) -> Vec<String> {
         let mut all = diags(&format!("{ORDER}{rest}"));
         all.retain(|d| !d.contains(": warning:"));
         all
     }
+
     #[test]
     fn a_walked_path_cannot_change() {
         let walk = |body: &str| walk_order(&format!("  for each x in lines of order\n{body}"));
@@ -323,6 +345,7 @@ mod tests {
         // Not a prefix of the walked path: another field of the same record.
         assert!(walk("    set title of order to \"x\"\n").is_empty());
     }
+
     #[test]
     fn changes_inside_an_item_are_allowed() {
         let walk = |body: &str| walk_order(&format!("  for each x in lines of order\n{body}"));
@@ -336,6 +359,7 @@ mod tests {
             [format!("line 11: set item 1 of lines of order to l. {msg}")]
         );
     }
+
     #[test]
     fn a_path_append_counts_as_a_change_to_the_walked_list() {
         let grid = "feature start\n  set grid to list of (list of 1), (list of 2)\n";
@@ -353,9 +377,66 @@ mod tests {
         ));
         assert_eq!(all.len(), 1, "{all:?}");
     }
+
     #[test]
     fn the_spec_tree_program_checks() {
         let tree = "record Node\n  value as number\n  left as Node or nothing\n  right as Node or nothing\n\nfeature insert\n  needs tree as Node or nothing, v as number\n  if tree is nothing\n    give Node with value v, left nothing, right nothing\n  set t to tree\n  if v is less than value of t\n    set left of t to insert with left of t, v\n  otherwise\n    set right of t to insert with right of t, v\n  give t\n\nfeature show_in_order\n  needs tree as Node or nothing\n  if tree is not nothing\n    run show_in_order with left of tree\n    show value of tree\n    run show_in_order with right of tree\n\nfeature start\n  set numbers to list of 5, 2, 8, 1, 9\n  set tree to nothing as Node\n  for each n in numbers\n    set tree to insert with tree, n\n  run show_in_order with tree\n";
         assert!(diags(tree).is_empty(), "{:?}", diags(tree));
+    }
+
+    #[test]
+    fn a_change_reaching_a_walked_list_by_another_route_is_refused() {
+        let grid = "feature start\n  set grid to list of (list of 1), (list of 2)\n";
+        let msg = |w: &str, line: usize| {
+            format!("{w} cannot change while the loop on line {line} walks it.")
+        };
+        // a1: x walks `row`, which is some item of grid.
+        let all = diags(&format!(
+            "{grid}  for each row in grid\n    for each x in row\n      append 9 to item 1 of grid\n"
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].ends_with(&msg("row", 4)), "{all:?}");
+        // a5: row may be item 1 of grid.
+        let all = diags(&format!(
+            "{grid}  for each row in grid\n    for each x in item 1 of grid\n      append 9 to row\n"
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].ends_with(&msg("item 1 of grid", 4)), "{all:?}");
+        // a11: the walked list is item 1; row ranges over every item.
+        let all = diags(&format!(
+            "{grid}  for each x in item 1 of grid\n    for each row in grid\n      append 9 to row\n"
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].ends_with(&msg("item 1 of grid", 3)), "{all:?}");
+        // b2: lines of o reached as lines of item 1 of orders.
+        let orders = "record Line\n  qty as number\nrecord Order\n  lines as list of Line\nfeature start\n  set orders to list of (Order with lines (empty list of Line))\n  set l to Line with qty 1\n";
+        let all = diags(&format!(
+            "{orders}  for each o in orders\n    for each x in lines of o\n      append l to lines of item 1 of orders\n"
+        ));
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].ends_with(&msg("lines of o", 9)), "{all:?}");
+    }
+
+    #[test]
+    fn changes_through_the_loop_variable_stay_allowed() {
+        let all = walk_order(
+            "  for each x in lines of order\n    add 1 to qty of x\n    set qty of x to 3\n",
+        );
+        assert!(all.is_empty(), "{all:?}");
+        let grid = "feature start\n  set grid to list of (list of 1)\n  for each row in grid\n    for each x in row\n      show x\n    append 0 to row\n";
+        assert!(diags(grid).is_empty(), "{:?}", diags(grid));
+    }
+
+    #[test]
+    fn a_variable_position_may_be_the_walked_item() {
+        let all = diags(
+            "feature start\n  set grid to list of (list of 1), (list of 2)\n  set i to 1\n  for each n in item 1 of grid\n    set item i of grid to list of 5\n",
+        );
+        assert_eq!(
+            all,
+            [
+                "line 5: set item i of grid to list of 5. item 1 of grid cannot change while the loop on line 4 walks it."
+            ]
+        );
     }
 }
