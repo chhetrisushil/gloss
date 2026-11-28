@@ -180,3 +180,46 @@ fn text_is_quoted_inside() {
     });
     assert_eq!(out, "list of \"x\", \"a\"\"b\", \"y\"");
 }
+
+#[test]
+fn a_record_with_two_list_fields_shows_the_empty_one_without_parentheses() {
+    let out = shows(|h, d| {
+        let number = d.desc(Desc::Number);
+        let list = d.desc(Desc::List(number));
+        let rec = record(d, "R", &[("xs", list), ("ys", list), ("n", number)]);
+        let xs = h.list(&[W::N(10_000), W::N(20_000)]);
+        let ys = h.list(&[]);
+        (h.block(&[W::S(xs), W::S(ys), W::N(30_000)]), rec)
+    });
+    assert_eq!(
+        out,
+        "R with xs (list of 1, 2), ys empty list of number, n 3"
+    );
+}
+
+#[test]
+fn showing_many_records_with_list_fields_grows_the_heap_by_nothing() {
+    // The work list is bounded by how deep the value is, not how many items it has: after the
+    // first show makes it, showing 200 records that each hold a list allocates nothing.
+    let mut d = Module::default();
+    let number = d.desc(Desc::Number);
+    let list = d.desc(Desc::List(number));
+    let rec = record(&mut d, "R", &[("xs", list), ("n", number)]);
+    let all = d.desc(Desc::List(rec));
+    let mut h = Heap::default();
+    let xs = h.list(&[W::N(10_000), W::N(20_000)]);
+    let one = h.block(&[W::S(xs), W::N(30_000)]);
+    let items: Vec<W> = (0..200).map(|_| W::S(one)).collect();
+    let many = h.list(&items);
+    h.show(one, rec);
+    let mark = h.mark();
+    h.show(many, all);
+    h.print_growth(mark);
+    let out = String::from_utf8(h.finish(d)).unwrap();
+    let item = "(R with xs (list of 1, 2), n 3)";
+    let shown = vec![item; 200].join(", ");
+    assert_eq!(
+        out,
+        format!("R with xs (list of 1, 2), n 3list of {shown}0")
+    );
+}
