@@ -127,19 +127,56 @@ impl Checked {
     }
 }
 
+/// The loops being walked that go over a path: each loop variable and the root it stands in.
+pub(crate) type Walking = Vec<(String, String)>;
+
+/// The loop variable `var` and the root of the path `list`, when the loop walks a path.
+pub(crate) fn alias(var: &str, list: &Expr) -> Option<(String, String)> {
+    path_of(list).map(|k| (var.into(), k.root))
+}
+
 impl Checked {
     /// Ends every check a change to `changed` may end: the checks at the changed path, at a path
     /// below it, and at a path that reads a name from it in an item position. A change below a
-    /// checked path leaves that check alone, since it cannot make the path nothing.
-    pub(crate) fn drop_overlapping(&mut self, changed: &Target) {
-        let at = changed_path(changed);
-        self.0.retain(|k| !overlaps(&at, k));
+    /// checked path leaves that check alone, since it cannot make the path nothing. A loop
+    /// variable stands for an item of its list, so changing it changes the list as well.
+    pub(crate) fn drop_overlapping(&mut self, changed: &Target, walking: &Walking) {
+        let mut at = vec![changed_path(changed)];
+        let mut root = changed.root();
+        while let Some((_, list)) = walking.iter().rev().find(|(var, _)| var == root) {
+            at.push(PathKey {
+                root: list.clone(),
+                steps: vec![],
+            });
+            root = list;
+        }
+        self.0.retain(|k| !at.iter().any(|a| overlaps(a, k)));
+    }
+
+    /// The checks at the start of a loop body, from those before the loop: a later turn starts
+    /// after the changes of the body, and after the loop variable has moved on. `looping` is the
+    /// loop variable of a `for each` and the list it walks; `walking` is the loops around it.
+    pub(crate) fn entering(
+        &self,
+        looping: Option<(&str, Option<&Expr>)>,
+        body: &[Stmt],
+        walking: &mut Walking,
+    ) -> Checked {
+        let mut inside = self.clone();
+        let kept = walking.len();
+        if let Some((var, list)) = looping {
+            inside.drop_overlapping(&Target::Var(var.into()), walking);
+            walking.extend(list.and_then(|l| alias(var, l)));
+        }
+        body_changes(body, walking, &mut |t, w| inside.drop_overlapping(t, w));
+        walking.truncate(kept);
+        inside
     }
 
     /// The checks after `stmt`, from the checks before it: its own change ends checks, a block
     /// ends what any of its statements changes, and an `if` with one branch that always leaves
     /// proves the false facts of its condition for the rest of the block.
-    pub(crate) fn after(&mut self, stmt: &Stmt) {
+    pub(crate) fn after(&mut self, stmt: &Stmt, walking: &mut Walking) {
         if let StmtKind::If {
             branches,
             otherwise,
@@ -151,9 +188,8 @@ impl Checked {
                 }
             }
         }
-        body_changes(std::slice::from_ref(stmt), &mut |t| {
-            self.drop_overlapping(t)
-        });
+        let body = std::slice::from_ref(stmt);
+        body_changes(body, walking, &mut |t, w| self.drop_overlapping(t, w));
     }
 }
 
@@ -225,22 +261,36 @@ pub(crate) fn changes(stmt: &Stmt, f: &mut dyn FnMut(&Target)) {
     }
 }
 
-/// Calls `f` with each target changed by a statement of `body`, however deep.
-pub(crate) fn body_changes(body: &[Stmt], f: &mut dyn FnMut(&Target)) {
+/// Calls `f` with each target changed by a statement of `body`, however deep, and the loops
+/// around it that walk a path.
+pub(crate) fn body_changes(
+    body: &[Stmt],
+    walking: &mut Walking,
+    f: &mut dyn FnMut(&Target, &Walking),
+) {
     for stmt in body {
-        changes(stmt, f);
+        changes(stmt, &mut |t| f(t, walking));
         match &stmt.kind {
             StmtKind::If {
                 branches,
                 otherwise,
             } => {
-                branches.iter().for_each(|(_, b)| body_changes(b, f));
-                body_changes(otherwise.as_deref().unwrap_or_default(), f);
+                branches
+                    .iter()
+                    .for_each(|(_, b)| body_changes(b, walking, f));
+                body_changes(otherwise.as_deref().unwrap_or_default(), walking, f);
             }
-            StmtKind::RepeatWhile { body, .. } => body_changes(body, f),
-            StmtKind::ForEachIn { var, body, .. } | StmtKind::ForEachRange { var, body, .. } => {
-                f(&Target::Var(var.clone()));
-                body_changes(body, f);
+            StmtKind::RepeatWhile { body, .. } => body_changes(body, walking, f),
+            StmtKind::ForEachIn { var, list, body } => {
+                f(&Target::Var(var.clone()), walking);
+                let kept = walking.len();
+                walking.extend(alias(var, list));
+                body_changes(body, walking, f);
+                walking.truncate(kept);
+            }
+            StmtKind::ForEachRange { var, body, .. } => {
+                f(&Target::Var(var.clone()), walking);
+                body_changes(body, walking, f);
             }
             _ => {}
         }
@@ -893,5 +943,78 @@ mod tests {
         assert_eq!(ends(body), [msg(14, "show value of v", "v")]);
         let holds = "  if m is not nothing\n    set v to m\n    show value of v\n";
         assert!(ends(holds).is_empty());
+    }
+
+    #[test]
+    fn a_loop_body_change_ends_an_outer_check() {
+        let at = |change: &str| {
+            let body = format!(
+                "  if m is not nothing\n    repeat while i is less than 3\n      show value of m\n      {change}\n      add 1 to i\n"
+            );
+            ends(&body)
+        };
+        // The change comes after the read, but a later turn starts after it.
+        assert_eq!(at("set m to c"), [msg(13, "show value of m", "m")]);
+        assert_eq!(at("show 1"), Vec::<String>::new());
+        let nested = at("if i is 2\n        set m to c");
+        assert_eq!(nested, [msg(13, "show value of m", "m")]);
+        let each = "  if m is not nothing\n    for each x in cs\n      show value of m, x\n      set m to c\n";
+        assert_eq!(ends(each), [msg(13, "show value of m, x", "m")]);
+    }
+
+    #[test]
+    fn a_loop_ends_what_its_body_changes_after_it() {
+        let body = "  if m is not nothing\n    for each x in cs\n      set m to c\n      show x\n    show value of m\n";
+        assert_eq!(ends(body), [msg(15, "show value of m", "m")]);
+        let calm =
+            "  if m is not nothing\n    for each x in cs\n      show x\n    show value of m\n";
+        assert!(ends(calm).is_empty());
+    }
+
+    #[test]
+    fn a_repeat_while_checks_again_every_turn() {
+        // The condition is read after the body's changes, and proves its own facts again.
+        let linked = "  if m is not nothing\n    repeat while m is not nothing\n      show value of m\n      set m to c\n";
+        assert!(ends(linked).is_empty());
+        let outside = "  repeat while m is not nothing\n    set m to c\n  show value of m\n";
+        assert_eq!(ends(outside), [msg(13, "show value of m", "m")]);
+    }
+
+    #[test]
+    fn a_change_through_a_loop_variable_changes_the_list() {
+        let item = "left of item 1 of cs";
+        let inside = format!(
+            "  for each r in cs\n    if {item} is not nothing\n      set left of r to nothing\n      show value of {item}\n"
+        );
+        assert_eq!(
+            ends(&inside),
+            [msg(14, &format!("show value of {item}"), item)]
+        );
+        let before = format!(
+            "  if {item} is not nothing\n    for each r in cs\n      set left of r to nothing\n    show value of {item}\n"
+        );
+        assert_eq!(
+            ends(&before),
+            [msg(14, &format!("show value of {item}"), item)]
+        );
+    }
+
+    #[test]
+    fn a_loop_variable_cannot_take_the_name_of_a_checked_root() {
+        // The language forbids it, so no check on `m` can meet a loop variable named `m`.
+        let body = "  if m is not nothing\n    for each m in cs\n      show m\n";
+        let text = "line 12: for each m in cs. m is already a variable in this feature; pick another name for the loop.";
+        assert_eq!(ends(body), [text]);
+        let twice = "  for each r in cs\n    show r\n  for each r in cs\n    show r\n";
+        assert!(ends(twice).is_empty());
+    }
+
+    #[test]
+    fn the_prepass_ends_a_check_at_a_loop() {
+        // `v` is first set inside a loop whose body changes `m`, so it holds a maybe.
+        let body = "  if m is not nothing\n    repeat while i is less than 3\n      set v to m\n      show value of v\n      set m to c\n      add 1 to i\n";
+        assert_eq!(ends(body), [msg(14, "show value of v", "v")]);
+        let kept = "  if m is not nothing\n    repeat while i is less than 3\n      set v to m\n      show value of v\n      add 1 to i\n";
+        assert!(ends(kept).is_empty());
     }
 }
