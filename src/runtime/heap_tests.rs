@@ -155,6 +155,19 @@ impl Heap {
         self.body.extend([Push(A), Call("out_number".into())]);
     }
 
+    /// Shows the value in slot `value` (type `desc`) with `show_value`.
+    pub fn show(&mut self, value: u32, desc: u32) {
+        self.body.extend([
+            LoadSlot(A, value),
+            Push(A),
+            AddressOf(A, Data::Desc(desc)),
+            Push(A),
+            Const(A, 7),
+            Push(A),
+            Call("show_value".into()),
+        ]);
+    }
+
     /// Puts the heap pointer in a new slot; the slot.
     pub fn mark(&mut self) -> u32 {
         self.slots += 1;
