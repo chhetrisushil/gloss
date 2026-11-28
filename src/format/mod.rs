@@ -5,7 +5,7 @@ mod wrap;
 use crate::ast::program::{Item, Program, RecordEntry};
 use crate::ast::sexpr;
 use crate::ast::stmt::Stmt;
-use crate::ast::{ItemType, Type, type_text};
+use crate::ast::type_text;
 use crate::diag::Diagnostic;
 use crate::source::Source;
 use print::{note_lines, stmts};
@@ -45,7 +45,7 @@ fn shape(program: &Program) -> String {
         Item::Note { note, .. } => format!("{note:?}"),
         Item::Record(r) => {
             let entries = r.entries.iter().map(|e| match e {
-                RecordEntry::Field(f) => format!("{} {:?}", f.name, f.ty),
+                RecordEntry::Field(f) => format!("{} {}", f.name, type_text(&f.ty)),
                 RecordEntry::Note(note, _) => format!("{note:?}"),
             });
             format!(
@@ -87,7 +87,7 @@ fn item_lines(item: &Item) -> Vec<String> {
             for (i, entry) in r.entries.iter().enumerate() {
                 let (blank, text) = match entry {
                     RecordEntry::Field(f) => {
-                        let ty = type_text(&Type::Item(ItemType::Plain(f.ty)));
+                        let ty = type_text(&f.ty);
                         (f.blank_before, vec![format!("  {} as {ty}", f.name)])
                     }
                     RecordEntry::Note(note, blank) => (*blank, note_lines(note, 1)),

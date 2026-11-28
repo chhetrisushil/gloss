@@ -115,7 +115,7 @@ impl Walk<'_, '_> {
                     let decl = program.records().find(|r| r.name == rec);
                     let fields: Vec<_> = decl.into_iter().flat_map(|r| r.fields()).collect();
                     if let Some(f) = fields.iter().find(|f| &f.name == field) {
-                        return expr::plain(f.ty);
+                        return expr::ty_of(&f.ty);
                     }
                     let near = similar::nearest(field, fields.iter().map(|f| f.name.as_str()));
                     self.report(line, format!("{rec} has no field {field}"), near)

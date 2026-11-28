@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::{Ctx, NameKind, Ty, combine, features, similar};
 use crate::ast::print;
-use crate::ast::{ArithOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType};
+use crate::ast::{ArithOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type};
 use crate::diag::Diagnostic;
 
 pub struct Env<'a> {
@@ -14,18 +14,23 @@ pub struct Env<'a> {
     pub loops: &'a [String],
 }
 
-pub fn plain(p: PlainType) -> Ty {
-    match p {
-        PlainType::Number => Ty::Number,
-        PlainType::Text => Ty::Text,
-        PlainType::Truth => Ty::Truth,
+/// The one conversion from a declared type to a checker type. v0 has no nested or
+/// `or nothing` types, so those come out as `Error`.
+pub(crate) fn ty_of(t: &Type) -> Ty {
+    if t.is_v0() {
+        item_ty(&t.item)
+    } else {
+        Ty::Error
     }
 }
 
-pub fn item_ty(t: &ItemType) -> Ty {
+fn item_ty(t: &ItemType) -> Ty {
     match t {
-        ItemType::Plain(p) => plain(*p),
+        ItemType::Plain(PlainType::Number) => Ty::Number,
+        ItemType::Plain(PlainType::Text) => Ty::Text,
+        ItemType::Plain(PlainType::Truth) => Ty::Truth,
         ItemType::Record(name) => Ty::Record(name.clone()),
+        ItemType::List(inner) => Ty::List(Box::new(item_ty(inner))),
     }
 }
 
@@ -288,7 +293,7 @@ fn field_type(ctx: &mut Ctx, e: &Expr, field: &str, of: &Expr, t: Ty) -> Ty {
                 return Ty::Error;
             };
             if let Some(f) = decl.fields().find(|f| f.name == field) {
-                return plain(f.ty);
+                return ty_of(&f.ty);
             }
             let near =
                 similar::nearest(field, decl.fields().map(|f| f.name.as_str())).map(str::to_string);

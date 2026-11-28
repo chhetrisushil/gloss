@@ -1,5 +1,5 @@
 use super::stmt::{Note, Stmt};
-use super::{Line, PlainType, Type};
+use super::{Line, Type};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
@@ -38,7 +38,7 @@ pub struct RecordDecl {
 pub struct FieldDecl {
     pub line: Line,
     pub name: String,
-    pub ty: PlainType,
+    pub ty: Type,
     /// True when a blank line came before this field.
     pub blank_before: bool,
 }
@@ -117,13 +117,17 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{ItemType, PlainType};
 
     #[test]
     fn helpers_pick_out_each_kind_of_item() {
         let field = |name: &str| FieldDecl {
             line: 2,
             name: name.into(),
-            ty: PlainType::Text,
+            ty: Type {
+                item: ItemType::Plain(PlainType::Text),
+                or_nothing: false,
+            },
             blank_before: false,
         };
         let record = RecordDecl {

@@ -28,12 +28,26 @@ pub enum PlainType {
 pub enum ItemType {
     Plain(PlainType),
     Record(String),
+    List(Box<ItemType>),
 }
 
+/// A declared type: an item type, optionally `or nothing` over the whole of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Type {
-    Item(ItemType),
-    List(ItemType),
+pub struct Type {
+    pub item: ItemType,
+    pub or_nothing: bool,
+}
+
+impl Type {
+    /// A type v0 already allows: no `or nothing`, and a plain type, a record or a list of one.
+    pub fn is_v0(&self) -> bool {
+        let flat = |t: &ItemType| matches!(t, ItemType::Plain(_) | ItemType::Record(_));
+        !self.or_nothing
+            && match &self.item {
+                ItemType::List(inner) => flat(inner),
+                other => flat(other),
+            }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,13 +227,16 @@ pub fn item_type_text(t: &ItemType) -> String {
         ItemType::Plain(PlainType::Text) => "text".into(),
         ItemType::Plain(PlainType::Truth) => "truth".into(),
         ItemType::Record(name) => name.clone(),
+        ItemType::List(inner) => format!("list of {}", item_type_text(inner)),
     }
 }
 
 pub fn type_text(t: &Type) -> String {
-    match t {
-        Type::Item(i) => item_type_text(i),
-        Type::List(i) => format!("list of {}", item_type_text(i)),
+    let text = item_type_text(&t.item);
+    if t.or_nothing {
+        format!("{text} or nothing")
+    } else {
+        text
     }
 }
 
@@ -245,10 +262,17 @@ mod tests {
     #[test]
     fn type_texts() {
         let n = plain(PlainType::Number);
-        assert_eq!(type_text(&Type::Item(n.clone())), "number");
-        assert_eq!(type_text(&Type::List(n)), "list of number");
+        let ty = |item: ItemType, or_nothing| Type { item, or_nothing };
+        assert_eq!(type_text(&ty(n.clone(), false)), "number");
+        let list = |i: ItemType| ItemType::List(Box::new(i));
+        assert_eq!(type_text(&ty(list(n.clone()), false)), "list of number");
         let r = ItemType::Record("Student".into());
-        assert_eq!(type_text(&Type::List(r)), "list of Student");
+        assert_eq!(type_text(&ty(list(r.clone()), false)), "list of Student");
+        assert_eq!(
+            type_text(&ty(list(list(n)), false)),
+            "list of list of number"
+        );
+        assert_eq!(type_text(&ty(r, true)), "Student or nothing");
     }
 
     #[test]

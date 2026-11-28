@@ -1,7 +1,7 @@
 use super::Parser;
 use crate::ast::program::*;
 use crate::ast::stmt::{Note, StmtKind};
-use crate::ast::{PlainType, Type};
+use crate::ast::{ItemType, PlainType, Type};
 use crate::diag::Diagnostic;
 use crate::lexer::{Kw, Tok, Token};
 use crate::source::Source;
@@ -137,7 +137,7 @@ impl Parser<'_> {
         self.err(problem).suggest(example)
     }
 
-    fn plain_type(&mut self) -> Result<PlainType, Diagnostic> {
+    fn plain_type(&mut self) -> Result<Type, Diagnostic> {
         let ty = match self.peek() {
             Some(Tok::Kw(Kw::Number)) => PlainType::Number,
             Some(Tok::Kw(Kw::Text)) => PlainType::Text,
@@ -145,7 +145,10 @@ impl Parser<'_> {
             _ => return Err(self.err("A record field is a number, text or truth")),
         };
         self.pos += 1;
-        Ok(ty)
+        Ok(Type {
+            item: ItemType::Plain(ty),
+            or_nothing: false,
+        })
     }
 
     fn feature(&mut self, line: u32) -> Result<FeatureDecl, Diagnostic> {
@@ -214,9 +217,13 @@ impl Parser<'_> {
             }
             let ty = if self.eat_kw(Kw::List) {
                 self.expect_word("list", Kw::Of)?;
-                Type::List(self.parse_item_type()?)
+                ItemType::List(Box::new(self.parse_item_type()?))
             } else {
-                Type::Item(self.parse_item_type()?)
+                self.parse_item_type()?
+            };
+            let ty = Type {
+                item: ty,
+                or_nothing: false,
             };
             inputs.push(InputDecl { line, name, ty });
             if !self.eat_sym(crate::lexer::Sym::Comma) {
@@ -332,7 +339,10 @@ mod tests {
         let wanted = InputDecl {
             line: 11,
             name: "wanted".into(),
-            ty: Type::Item(ItemType::Plain(PlainType::Text)),
+            ty: Type {
+                item: ItemType::Plain(PlainType::Text),
+                or_nothing: false,
+            },
         };
         assert_eq!(ct.needs, vec![wanted]);
         assert_eq!(p.tests().count(), 4);
@@ -352,7 +362,12 @@ mod tests {
         let text = "record S\n  note the name\n  name as text\nfeature f\n  note why\n  needs xs as list of S, n as number\n  give n\n";
         let p = parse(text).unwrap();
         let f = p.features().next().unwrap();
-        assert_eq!(f.needs[0].ty, Type::List(ItemType::Record("S".into())));
+        let list = ItemType::List(Box::new(ItemType::Record("S".into())));
+        let want = Type {
+            item: list,
+            or_nothing: false,
+        };
+        assert_eq!(f.needs[0].ty, want);
         assert_eq!(f.body.len(), 2);
     }
 
