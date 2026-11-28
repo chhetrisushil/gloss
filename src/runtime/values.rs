@@ -115,81 +115,6 @@ fn show_in_record() -> Function {
     s.finish("show_in_record", 2, 0)
 }
 
-/// `show_fields(value, desc)`: a record as `E with f v, g w`. Slots: 1 the field index, 2 the
-/// field count. Records hold only scalars, so nothing here recurses.
-fn show_fields() -> Function {
-    let mut s = Asm::default();
-    let (again, done, first) = (s.label(), s.label(), s.label());
-    s.i(LoadArg(A, 2));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 8,
-    });
-    s.i(Push(A));
-    s.call("out_text");
-    s.i(LoadArg(A, 2));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 16,
-    });
-    s.i(StoreSlot(2, A));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, done);
-    out_const(&mut s, WITH);
-    s.i(Const(A, 0));
-    s.i(StoreSlot(1, A));
-    s.i(Mark(again));
-    s.i(LoadSlot(A, 1));
-    s.i(LoadSlot(B, 2));
-    s.jump_if(Ge, done);
-    s.i(Const(B, 0));
-    s.jump_if(Eq, first);
-    out_const(&mut s, COMMA_SPACE);
-    s.i(Mark(first));
-    // The field's name sits at `desc + 24 + 16 * i`, its descriptor 8 bytes on.
-    s.i(LoadSlot(A, 1));
-    s.i(Shift(Shift::Left, 4));
-    s.i(LoadArg(B, 2));
-    s.i(Int(IntOp::Add));
-    s.i(Load {
-        to: B,
-        base: A,
-        offset: 24,
-    });
-    s.i(Push(B));
-    s.call("out_text");
-    out_const(&mut s, SPACE);
-    s.i(LoadSlot(A, 1));
-    s.i(Shift(Shift::Left, 3));
-    s.i(LoadArg(B, 1));
-    s.i(Int(IntOp::Add));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 0,
-    });
-    s.i(Push(A));
-    s.i(LoadSlot(A, 1));
-    s.i(Shift(Shift::Left, 4));
-    s.i(LoadArg(B, 2));
-    s.i(Int(IntOp::Add));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 32,
-    });
-    s.i(Push(A));
-    s.call("show_in_record");
-    s.i(LoadSlot(A, 1));
-    s.i(AddImm(A, 1));
-    s.i(StoreSlot(1, A));
-    s.i(Jump(again));
-    s.i(Mark(done));
-    s.finish("show_fields", 2, 2)
-}
-
 /// Loads the kind word of the descriptor in slot `slot` into `a`.
 fn kind_of(s: &mut Asm, slot: u32) {
     s.i(LoadSlot(A, slot));
@@ -198,107 +123,6 @@ fn kind_of(s: &mut Asm, slot: u32) {
         base: A,
         offset: 0,
     });
-}
-
-/// `show_list(list, desc)`: `list of a, b`, with a record item in parentheses. Slots: 1 the index, 2 the count, 3 the item descriptor.
-fn show_list() -> Function {
-    let mut s = Asm::default();
-    let (again, done, first, record, named, shown, scalar) = (
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-    );
-    s.i(LoadArg(A, 2));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 8,
-    });
-    s.i(StoreSlot(3, A));
-    s.i(LoadArg(A, 1));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 0,
-    });
-    s.i(StoreSlot(2, A));
-    s.i(Const(B, 0));
-    s.jump_if(Ne, named);
-    out_const(&mut s, EMPTY_LIST);
-    kind_of(&mut s, 3);
-    s.i(Const(B, i64::from(DESC_RECORD)));
-    s.jump_if(Ne, scalar);
-    s.i(LoadSlot(A, 3));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 8,
-    });
-    s.i(Push(A));
-    s.call("out_text");
-    s.i(Return);
-    // The item type's name: `number`, `text` or `truth` by the descriptor's kind.
-    s.i(Mark(scalar));
-    for (kind, text) in [(DESC_NUMBER, NUMBER), (DESC_TEXT, TEXT)] {
-        let next = s.label();
-        s.i(Const(B, i64::from(kind)));
-        s.jump_if(Ne, next);
-        out_const(&mut s, text);
-        s.i(Return);
-        s.i(Mark(next));
-        kind_of(&mut s, 3);
-    }
-    out_const(&mut s, TRUTH);
-    s.i(Return);
-    s.i(Mark(named));
-    out_const(&mut s, LIST_OF);
-    s.i(Const(A, 0));
-    s.i(StoreSlot(1, A));
-    s.i(Mark(again));
-    s.i(LoadSlot(A, 1));
-    s.i(LoadSlot(B, 2));
-    s.jump_if(Ge, done);
-    s.i(Const(B, 0));
-    s.jump_if(Eq, first);
-    out_const(&mut s, COMMA_SPACE);
-    s.i(Mark(first));
-    // The item is at `items + 8 * i`.
-    s.i(LoadSlot(A, 1));
-    s.i(Shift(Shift::Left, 3));
-    s.i(LoadArg(B, 1));
-    s.i(Load {
-        to: B,
-        base: B,
-        offset: 16,
-    });
-    s.i(Int(IntOp::Add));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset: 0,
-    });
-    s.i(Push(A));
-    s.push_slot(3);
-    kind_of(&mut s, 3);
-    s.i(Const(B, i64::from(DESC_RECORD)));
-    s.jump_if(Eq, record);
-    s.call("show_in_record");
-    s.i(Jump(shown));
-    s.i(Mark(record));
-    out_const(&mut s, OPEN);
-    s.call("show_fields");
-    out_const(&mut s, CLOSE);
-    s.i(Mark(shown));
-    s.i(LoadSlot(A, 1));
-    s.i(AddImm(A, 1));
-    s.i(StoreSlot(1, A));
-    s.i(Jump(again));
-    s.i(Mark(done));
-    s.finish("show_list", 2, 3)
 }
 
 /// The tag of a work entry that shows a value.
@@ -692,8 +516,6 @@ pub(super) fn routines() -> Vec<Function> {
     vec![
         out_quoted(),
         show_in_record(),
-        show_fields(),
-        show_list(),
         show_value(),
         out_type_name(),
     ]
