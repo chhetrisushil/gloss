@@ -176,12 +176,13 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             combine::condition_type(ctx, e, "not works on a condition", &[(inner, t)])
         }
         ExprKind::And(parts) | ExprKind::Or(parts) => {
-            let word = if matches!(e.kind, ExprKind::And(_)) {
+            let is_and = matches!(e.kind, ExprKind::And(_));
+            let word = if is_and {
                 "and joins conditions"
             } else {
                 "or joins conditions"
             };
-            let tys = combine::type_all(ctx, env, parts, types);
+            let tys = combine::type_all(ctx, env, parts, types, is_and);
             let pairs: Vec<(&Expr, Ty)> = parts.iter().zip(tys).collect();
             combine::condition_type(ctx, e, word, &pairs)
         }
