@@ -31,6 +31,17 @@ pub enum ItemType {
     List(Box<ItemType>),
 }
 
+impl ItemType {
+    /// The record this type is made of, looking through any `list of`.
+    pub fn innermost_record(&self) -> Option<&String> {
+        match self {
+            ItemType::Record(r) => Some(r),
+            ItemType::List(inner) => inner.innermost_record(),
+            ItemType::Plain(_) => None,
+        }
+    }
+}
+
 /// A declared type: an item type, optionally `or nothing` over the whole of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Type {

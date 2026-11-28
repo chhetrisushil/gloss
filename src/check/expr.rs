@@ -14,14 +14,14 @@ pub struct Env<'a> {
     pub loops: &'a [String],
 }
 
-/// The one conversion from a declared type to a checker type. v0 has no nested or
-/// `or nothing` types, so those come out as `Error`; the declaration is refused once, in
-/// `names::refuse_nested`, and the `Error` keeps that from cascading.
+/// The one conversion from a declared type to a checker type: `list of` nests and
+/// `or nothing` wraps in `Maybe`.
 pub(crate) fn ty_of(t: &Type) -> Ty {
-    if t.is_v0() {
-        item_ty(&t.item)
+    let item = item_ty(&t.item);
+    if t.or_nothing {
+        Ty::Maybe(Box::new(item))
     } else {
-        Ty::Error
+        item
     }
 }
 
@@ -69,15 +69,15 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Name(name) => name_type(ctx, env, e, name),
         ExprKind::Shown if env.in_test => Ty::List(Box::new(Ty::Text)),
         ExprKind::Shown => report(ctx, e, "shown can only be used inside a test".into(), None),
-        ExprKind::EmptyList(ItemType::Record(r))
-            if !ctx.program.records().any(|d| &d.name == r) =>
-        {
-            combine::no_record(ctx, e, r)
+        ExprKind::EmptyList(item) => {
+            let missing = item
+                .innermost_record()
+                .filter(|r| !ctx.program.records().any(|d| &d.name == *r));
+            match missing {
+                Some(r) => combine::no_record(ctx, e, r),
+                None => Ty::List(Box::new(item_ty(item))),
+            }
         }
-        ExprKind::EmptyList(ItemType::List(_)) => {
-            report(ctx, e, "nested values arrive in milestone 8a".into(), None)
-        }
-        ExprKind::EmptyList(item) => Ty::List(Box::new(item_ty(item))),
         ExprKind::Paren(inner) => type_of(ctx, env, inner, types),
         ExprKind::FieldOf { field, of } => {
             let t = type_of(ctx, env, of, types);

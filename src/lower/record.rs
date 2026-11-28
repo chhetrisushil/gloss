@@ -46,8 +46,9 @@ impl<'a> Lowerer<'a> {
                 ItemType::Plain(PlainType::Number) => Desc::Number,
                 ItemType::Plain(PlainType::Text) => Desc::Text,
                 ItemType::Plain(PlainType::Truth) => Desc::Truth,
-                // The checker refuses every other field type until nested values are built.
-                _ => unreachable!("a record field is plain in a checked program"),
+                // `lower_program` runs the gate before any lowering, so a gated program never
+                // reaches a nested field; only `lower_ungated` (tests) can, until it is built.
+                _ => unreachable!("gated: a record field is plain until nested values are built"),
             };
             fields.push((f.name.clone(), self.module.desc(desc)));
         }
