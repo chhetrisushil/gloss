@@ -72,9 +72,10 @@ mod tests {
         let declared =
             "record Cell\n  value as number\n  next as Cell or nothing\nfeature start\n  show 1\n";
         assert_eq!(first(declared), Some(3));
-        // Only an expression's type shows it. (`list of (list of 1, 2)` is still refused by
-        // the checker until Task 6; the empty list takes the same path, through its type.)
-        let built = "feature start\n  set g to empty list of list of number\n  show 1\n";
+        // Only an expression's type shows it, whether the list is empty or built.
+        let empty = "feature start\n  set g to empty list of list of number\n  show 1\n";
+        assert_eq!(first(empty), Some(2));
+        let built = "feature start\n  set g to list of (list of 1, 2)\n  show 1\n";
         assert_eq!(first(built), Some(2));
     }
 
