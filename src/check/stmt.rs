@@ -4,6 +4,7 @@ mod prepass;
 
 use super::expr::{self, Env};
 use super::rules::target_text;
+use super::types::fits;
 use super::{Ctx, FeatureInfo, LoopVar, Ty, similar};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
@@ -211,7 +212,7 @@ impl Walk<'_, '_> {
                     self.bind(stmt.line, name, ty, &action);
                 } else {
                     let have = self.target_ty(stmt.line, target);
-                    if have != Ty::Error && ty != Ty::Error && have != ty {
+                    if have != Ty::Error && ty != Ty::Error && !fits(&ty, &have) {
                         let msg = format!(
                             "{} is {}, so it cannot be set to {}",
                             target_text(target),
@@ -422,7 +423,7 @@ impl Walk<'_, '_> {
             }
             return;
         };
-        if v != Ty::Error && v != item {
+        if v != Ty::Error && !fits(&v, &item) {
             let msg = format!(
                 "{list} holds {}; {} is {}",
                 item.describe(),
@@ -449,7 +450,7 @@ impl Walk<'_, '_> {
         let Some(have) = self.vars.get(name).cloned() else {
             return;
         };
-        if ty == Ty::Error || have == Ty::Error || have == ty {
+        if ty == Ty::Error || have == Ty::Error || fits(&ty, &have) {
             return;
         }
         // Inputs and loop variables are reported by the mutation check, once.
@@ -728,6 +729,49 @@ mod tests {
             [
                 "line 5: set a to b. b may not have a value here; it is first set on line 6. Set it before this line.",
                 "line 7: set a to \"x\". a is a number, so it cannot be set to text (line 5 made it a number)."
+            ]
+        );
+    }
+
+    const NESTED: &str = "record Student\n  n as number\nrecord Box\n  s as Student or nothing\n  m as number or nothing\nrecord Pair\n  a as Student\nfeature take\n  needs x as Student or nothing\n  show 1\nfeature need\n  needs x as Student\n  show 1\n";
+    fn nested(lines: &str) -> Vec<String> {
+        diags(&format!(
+            "{NESTED}feature start\n  set st to Student with n 1\n  set b to Box with s st, m 5\n  set p to Pair with a st\n  show st, b, p\n{lines}"
+        ))
+    }
+
+    #[test]
+    fn a_value_fits_its_maybe() {
+        assert_eq!(
+            nested("  set s of b to st\n  run take with st\n  set m of b to 6\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            nested("  set a of p to s of b\n"),
+            [
+                "line 19: set a of p to s of b. a of p is Student, so it cannot be set to Student or nothing."
+            ]
+        );
+        assert_eq!(
+            nested("  run need with s of b\n"),
+            [
+                "line 19: run need with s of b. The input x of need is Student; s of b is Student or nothing."
+            ]
+        );
+    }
+
+    #[test]
+    fn is_compares_a_maybe_with_its_value_either_way() {
+        assert_eq!(
+            nested(
+                "  set r1 to s of b is st\n  set r2 to st is s of b\n  set r3 to m of b is 5\n  set r4 to s of b is s of b\n  show r1, r2, r3, r4\n"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            nested("  set r to st is m of b\n  show r\n"),
+            [
+                "line 19: set r to st is m of b. is compares two values of the same type; st is Student and m of b is number or nothing."
             ]
         );
     }

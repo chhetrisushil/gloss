@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::expr::{Env, report, report_at, ty_of, type_of};
+use super::types::fits;
 use super::{Ctx, Ty, similar};
 use crate::ast::print;
 use crate::ast::{CompareOp, Expr, Line};
@@ -11,7 +12,7 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
     }
     let word = op.words();
     let problem = if matches!(op, CompareOp::Is | CompareOp::IsNot) {
-        (l.1.clone().norm() != r.1.clone().norm()).then(|| {
+        (!fits(&l.1, &r.1) && !fits(&r.1, &l.1)).then(|| {
             format!(
                 "{word} compares two values of the same type; {} is {} and {} is {}",
                 print::expr(l.0),
@@ -92,14 +93,6 @@ pub fn needs_phrase(feature: &str, inputs: &[&str]) -> String {
     }
 }
 
-/// A table is accepted where a list of its record is needed.
-fn accepts(want: &Ty, got: &Ty) -> bool {
-    match (want, got) {
-        (Ty::List(item), Ty::Table { record, .. }) => **item == Ty::Record(record.clone()),
-        _ => want == got,
-    }
-}
-
 pub fn call_type(
     ctx: &mut Ctx,
     results: &BTreeMap<String, Ty>,
@@ -124,7 +117,7 @@ pub fn call_type(
     }
     for (input, (arg, got)) in decl.needs.iter().zip(args) {
         let want = ty_of(&input.ty);
-        if *got != Ty::Error && !accepts(&want, got) {
+        if *got != Ty::Error && !fits(got, &want) {
             let msg = format!(
                 "The input {} of {feature} is {}; {} is {}",
                 input.name,
@@ -167,7 +160,7 @@ pub fn record_type(ctx: &mut Ctx, e: &Expr, record: &str, given: &[(&str, &Expr,
             continue;
         };
         let want = ty_of(&f.ty);
-        if *got != Ty::Error && *got != want {
+        if *got != Ty::Error && !fits(got, &want) {
             let msg = format!(
                 "The field {field} of {record} is {}; {} is {}",
                 want.described(),
