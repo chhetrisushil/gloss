@@ -596,11 +596,11 @@ fn reading_address_zero_panics() {
 fn a_word_running_off_the_end_of_a_global_panics() {
     let m = single(vec![
         // The last global, so the word runs off the end of all the globals.
-        AddressOf(B, Data::Global(Global::CopyWork)),
+        AddressOf(B, Data::Global(Global::EqualWork)),
         Load {
             to: A,
             base: B,
-            offset: 16 - 4,
+            offset: 8 - 4,
         },
         Return,
     ]);

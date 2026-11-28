@@ -149,6 +149,9 @@ pub enum Global {
     /// Two words that every `copy_value` shares: the address of its work list (0 until the
     /// first copy) and the word that receives the copy. See `COPY_WORK_BYTES`.
     CopyWork,
+    /// The address of the work list every `equal_values` shares (0 until the first compare).
+    /// See `EQUAL_WORK_BYTES`.
+    EqualWork,
 }
 
 /// The size in bytes of `Global::OutBuf` and of `Global::InBuf`.
@@ -162,6 +165,9 @@ pub const TEST_STATE_BYTES: usize = 2048;
 
 /// The size in bytes of `Global::CopyWork`.
 pub const COPY_WORK_BYTES: usize = 16;
+
+/// The size in bytes of `Global::EqualWork`.
+pub const EQUAL_WORK_BYTES: usize = 8;
 
 /// The size in bytes of `Global::TraceState`.
 pub const TRACE_STATE_BYTES: usize = 32;
@@ -184,6 +190,7 @@ impl Global {
             Global::TestState => "test_state",
             Global::TraceState => "trace_state",
             Global::CopyWork => "copy_work",
+            Global::EqualWork => "equal_work",
         }
     }
 }
