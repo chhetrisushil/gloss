@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use super::narrow::{self, Checked};
 use super::{Ctx, NameKind, Ty, combine, features, similar};
 use crate::ast::print;
 use crate::ast::{
@@ -7,6 +8,7 @@ use crate::ast::{
 };
 use crate::diag::Diagnostic;
 
+#[derive(Clone, Copy)]
 pub struct Env<'a> {
     pub vars: &'a BTreeMap<String, Ty>,
     pub results: &'a BTreeMap<String, Ty>,
@@ -14,6 +16,8 @@ pub struct Env<'a> {
     /// The inputs of the feature, and the loop variables whose loops are being walked.
     pub inputs: &'a [String],
     pub loops: &'a [String],
+    /// The paths a check covers here.
+    pub checked: &'a Checked,
 }
 
 /// The one conversion from a declared type to a checker type: `list of` nests and
@@ -55,6 +59,7 @@ pub fn report_at(ctx: &mut Ctx, line: Line, problem: String, suggest: Option<&st
 /// an `Error` operand makes its parent silent.
 pub fn type_of(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
     let ty = infer(ctx, env, e, types);
+    let ty = narrow::read(ctx, env.checked, env.vars, e, ty);
     let slot = e.id.0 as usize;
     if types.len() <= slot {
         types.resize(slot + 1, None);

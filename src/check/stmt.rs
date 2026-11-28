@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 mod prepass;
 
 use super::expr::{self, Env};
+use super::narrow::{self, Checked, PathKey};
 use super::rules::target_text;
 use super::types::fits;
 use super::{Ctx, FeatureInfo, LoopVar, Ty, similar};
@@ -33,6 +34,8 @@ struct Walk<'a, 'b> {
     input_names: Vec<String>,
     /// Every loop variable walked, with its loop's line.
     loops_seen: Vec<LoopVar>,
+    /// The paths a check covers at this point of the walk.
+    checked: Checked,
 }
 
 /// What a feature gives, from the types of its gives: the one type `T`, or `T or nothing` when
@@ -91,6 +94,7 @@ pub fn check_body(
         loop_vars: Vec::new(),
         input_names: inputs.iter().map(|(n, _)| n.clone()).collect(),
         loops_seen: Vec::new(),
+        checked: Checked::default(),
     };
     walk.type_variables(body);
     walk.stmts(body);
@@ -130,6 +134,7 @@ impl Walk<'_, '_> {
             in_test: self.in_test,
             inputs: &self.input_names,
             loops: &self.loop_vars,
+            checked: &self.checked,
         };
         if loose {
             expr::type_of_loose(self.ctx, &env, e, self.types)
@@ -340,15 +345,29 @@ impl Walk<'_, '_> {
                 branches,
                 otherwise,
             } => {
+                // A check holds in a block: the true facts of its own condition, and the false
+                // facts of the conditions before it.
+                let outer = self.checked.clone();
+                let mut earlier: Vec<PathKey> = Vec::new();
                 for (cond, body) in branches {
                     self.condition(cond.line, cond, "if");
+                    let facts = narrow::facts(cond);
+                    self.checked.add(&earlier);
+                    self.checked.add(&facts.when_true);
                     self.stmts(body);
+                    self.checked = outer.clone();
+                    earlier.extend(facts.when_false);
                 }
+                self.checked.add(&earlier);
                 self.stmts(otherwise.as_deref().unwrap_or_default());
+                self.checked = outer;
             }
             StmtKind::RepeatWhile { cond, body } => {
                 self.condition(stmt.line, cond, "repeat while");
+                let outer = self.checked.clone();
+                self.checked.add(&narrow::facts(cond).when_true);
                 self.in_loop(body);
+                self.checked = outer;
             }
             StmtKind::Append { value, target } => self.append(stmt.line, value, target),
             StmtKind::Load(name) | StmtKind::Save(name) | StmtKind::Clear(name) => {
