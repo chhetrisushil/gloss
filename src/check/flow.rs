@@ -278,9 +278,9 @@ impl Flow<'_, '_> {
                 self.read(line, e, defined);
                 self.read_target(line, target, defined);
             }
-            StmtKind::Append { value, list } => {
+            StmtKind::Append { value, target } => {
                 self.read(line, value, defined);
-                self.read_name(line, list, defined);
+                self.read_target(line, target, defined);
             }
             StmtKind::Ask { question, into } => {
                 self.read(line, question, defined);

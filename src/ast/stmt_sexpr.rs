@@ -10,7 +10,7 @@ pub fn stmt(s: &Stmt) -> String {
         S::Subtract { value, target } => value_target("subtract", value, target),
         S::Multiply { target, by } => target_form("multiply", target, by),
         S::Divide { target, by } => target_form("divide", target, by),
-        S::Append { value, list } => format!("(append {} {list})", sexpr(value)),
+        S::Append { value, target } => value_target("append", value, target),
         S::Show(values) => exprs("show", values),
         S::Ask { question, into } => format!("(ask {} {into})", sexpr(question)),
         S::If {
@@ -183,9 +183,17 @@ mod tests {
         check(div, "(divide t n)");
         let append = S::Append {
             value: name("x"),
-            list: "xs".into(),
+            target: var("xs"),
         };
         check(append, "(append x xs)");
+        let deep = S::Append {
+            value: name("x"),
+            target: Target::Item {
+                position: Box::new(num(2)),
+                of: Box::new(var("grid")),
+            },
+        };
+        check(deep, "(append x (item 2 grid))");
         check(S::Show(vec![num(1), name("b")]), "(show 1 b)");
         let ask = S::Ask {
             question: e(K::Text("Q?".into())),

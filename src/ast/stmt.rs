@@ -61,7 +61,7 @@ pub enum StmtKind {
     },
     Append {
         value: Expr,
-        list: String,
+        target: Target,
     },
     Show(Vec<Expr>),
     Ask {

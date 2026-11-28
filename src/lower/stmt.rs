@@ -71,9 +71,10 @@ impl Lowerer<'_> {
                 self.store_place(&place);
                 Ok(())
             }
-            StmtKind::Append { value, list } => {
+            StmtKind::Append { value, target } => {
                 self.mark_line(s.line);
-                self.append(value, list)
+                // The checker refuses an append to anything but a bare name until Task 10.
+                self.append(value, target.root())
             }
             StmtKind::Set { target, value } if item_target(target).is_some() => {
                 let (position, _) = item_target(target).expect("just checked");

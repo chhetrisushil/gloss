@@ -107,7 +107,7 @@ fn simple(kind: &S) -> String {
         S::Subtract { value, target: t } => format!("subtract {} from {}", expr(value), target(t)),
         S::Multiply { target: t, by } => format!("multiply {} by {}", target(t), expr(by)),
         S::Divide { target: t, by } => format!("divide {} by {}", target(t), expr(by)),
-        S::Append { value, list } => format!("append {} to {list}", expr(value)),
+        S::Append { value, target: t } => format!("append {} to {}", expr(value), target(t)),
         S::Show(values) => format!("show {}", list(values)),
         S::Input(values) => format!("input {}", list(values)),
         S::Ask { question, into } => format!("ask {} into {into}", expr(question)),
