@@ -39,6 +39,55 @@ fn a_record_inside_a_record_is_in_parentheses_and_the_fields_after_it_follow_in_
 }
 
 #[test]
+fn records_three_deep_close_their_parentheses_in_order() {
+    let out = shows(|h, d| {
+        let number = d.desc(Desc::Number);
+        let c = record(d, "C", &[("n", number)]);
+        let b = record(d, "B", &[("c", c), ("m", number)]);
+        let a = record(d, "A", &[("b", b), ("z", number)]);
+        let c1 = h.block(&[W::N(10_000)]);
+        let b1 = h.block(&[W::S(c1), W::N(20_000)]);
+        (h.block(&[W::S(b1), W::N(30_000)]), a)
+    });
+    assert_eq!(out, "A with b (B with c (C with n 1), m 2), z 3");
+}
+
+/// A list of lists of numbers from the rows (a number is the word times ten thousand).
+fn grid(h: &mut Heap, d: &mut Module, rows: &[&[i64]]) -> (u32, u32) {
+    let number = d.desc(Desc::Number);
+    let inner = d.desc(Desc::List(number));
+    let words: Vec<u32> = rows
+        .iter()
+        .map(|r| h.list(&r.iter().map(|n| W::N(n * 10_000)).collect::<Vec<_>>()))
+        .collect();
+    let items: Vec<W> = words.into_iter().map(W::S).collect();
+    (h.list(&items), d.desc(Desc::List(inner)))
+}
+
+#[test]
+fn a_grid_shows_in_parentheses() {
+    let out = shows(|h, d| grid(h, d, &[&[1, 9, 3, 0], &[4, 5, 6, 7, 0]]));
+    assert_eq!(out, "list of (list of 1, 9, 3, 0), (list of 4, 5, 6, 7, 0)");
+}
+
+#[test]
+fn an_empty_inner_list_is_never_in_parentheses() {
+    let out = shows(|h, d| grid(h, d, &[&[1], &[]]));
+    assert_eq!(out, "list of (list of 1), empty list of number");
+}
+
+#[test]
+fn an_empty_list_names_a_nested_item_type_in_full() {
+    let out = shows(|h, d| {
+        let number = d.desc(Desc::Number);
+        let inner = d.desc(Desc::List(number));
+        let outer = d.desc(Desc::List(inner));
+        (h.list(&[]), outer)
+    });
+    assert_eq!(out, "empty list of list of number");
+}
+
+#[test]
 fn a_text_alone_is_bare() {
     let out = shows(|h, d| {
         (
