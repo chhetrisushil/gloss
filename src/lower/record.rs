@@ -1,9 +1,9 @@
 //! Lowering records: building, reading a field and showing. A record is a block of one 8-byte
 //! slot per field, in declaration order.
 use super::Lowerer;
+use crate::ast::Expr;
 use crate::ast::program::RecordDecl;
 use crate::ast::stmt::Target;
-use crate::ast::{Expr, ItemType, PlainType};
 use crate::check::Ty;
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Desc, Inst, Reg};
@@ -38,22 +38,43 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The descriptor of the record `name`, interned with its fields' descriptors.
+    /// The descriptor of the record `name`, interned with its fields' descriptors. A record
+    /// that holds itself reaches this again while its fields are described; that inner call
+    /// reserves the index, which the outer call fills once the fields are known. A record
+    /// that does not is interned after its fields, as before.
     pub fn record_desc(&mut self, name: &str) -> u32 {
+        let done = |d: &Desc| matches!(d, Desc::Record { name: n, .. } if n == name);
+        if let Some(index) = self.module.descs.iter().position(done) {
+            return index as u32;
+        }
+        if let Some(open) = self.describing.iter_mut().find(|(n, _)| n == name) {
+            let reserved = open.1;
+            let index = reserved.unwrap_or_else(|| self.module.reserve_desc());
+            self.describing
+                .iter_mut()
+                .find(|(n, _)| n == name)
+                .unwrap()
+                .1 = Some(index);
+            return index;
+        }
+        self.describing.push((name.to_string(), None));
         let mut fields = Vec::new();
         for f in self.record_decl(name).fields() {
-            let desc = match f.ty.item {
-                ItemType::Plain(PlainType::Number) => Desc::Number,
-                ItemType::Plain(PlainType::Text) => Desc::Text,
-                ItemType::Plain(PlainType::Truth) => Desc::Truth,
-                // `lower_program` runs the gate before any lowering, so a gated program never
-                // reaches a nested field; only `lower_ungated` (tests) can, until it is built.
-                _ => unreachable!("gated: a record field is plain until nested values are built"),
-            };
-            fields.push((f.name.clone(), self.module.desc(desc)));
+            let ty = crate::check::expr::ty_of(&f.ty);
+            fields.push((f.name.clone(), self.type_desc(&ty)));
         }
-        let name = name.to_string();
-        self.module.desc(Desc::Record { name, fields })
+        let desc = Desc::Record {
+            name: name.to_string(),
+            fields,
+        };
+        let (_, reserved) = self.describing.pop().expect("pushed above");
+        match reserved {
+            Some(index) => {
+                self.module.set_desc(index, desc);
+                index
+            }
+            None => self.module.desc(desc),
+        }
     }
 
     /// `Record with f v, …`: allocates the block, then stores each value, in the order written.
@@ -150,5 +171,68 @@ impl<'a> Lowerer<'a> {
             offset,
             from: Reg::B,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::check::check;
+    use crate::ir::{Desc, Module};
+    use crate::lower::{Mode, lower_ungated};
+    use crate::source::Source;
+
+    fn lowered(text: &str) -> Module {
+        let src = Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = check(&program, &src).types.expect("checks clean");
+        lower_ungated(&program, &types, &src, Mode::Real).expect("lowers")
+    }
+
+    const CELL: &str = "record Cell\n  value as number\n  next as Cell or nothing\nfeature show_it\n  needs c as Cell\n  show c\n\nfeature start\n  show 1\n";
+
+    #[test]
+    fn a_record_that_holds_itself_has_one_descriptor() {
+        // Without the reserved index, this recursion never ends: run it on a small stack.
+        let build = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| lowered(CELL))
+            .unwrap();
+        let m = build
+            .join()
+            .expect("the build finishes without overflowing");
+        let cell = m
+            .descs
+            .iter()
+            .position(|d| matches!(d, Desc::Record { .. }));
+        let cell = cell.expect("a Cell descriptor") as u32;
+        let maybe = m.descs.iter().position(|d| *d == Desc::Maybe(cell));
+        let maybe = maybe.expect("a maybe of Cell") as u32;
+        let number = m.descs.iter().position(|d| *d == Desc::Number).unwrap() as u32;
+        assert_eq!(
+            m.descs[cell as usize],
+            Desc::Record {
+                name: "Cell".into(),
+                fields: vec![("value".into(), number), ("next".into(), maybe)],
+            }
+        );
+        let records = m.descs.iter().filter(|d| matches!(d, Desc::Record { .. }));
+        assert_eq!(records.count(), 1);
+    }
+
+    #[test]
+    fn v0_descriptors_are_unchanged() {
+        let text = "record E\n  name as text\n  amount as number\nfeature start\n  set e to E with name \"a\", amount 1\n  show e\n";
+        let m = lowered(text);
+        // The fields come before the record, as before.
+        let fields = vec![("name".into(), 0), ("amount".into(), 1)];
+        let want = [
+            Desc::Text,
+            Desc::Number,
+            Desc::Record {
+                name: "E".into(),
+                fields,
+            },
+        ];
+        assert_eq!(m.descs, want);
     }
 }

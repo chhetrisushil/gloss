@@ -64,6 +64,8 @@ pub(crate) struct Lowerer<'a> {
     /// A trace build's "made" flag slot of each variable: 0 until a `set` or `ask` makes it
     /// (frames start zeroed), 1 after. Empty outside a trace build.
     pub made: BTreeMap<String, u32>,
+    /// Records whose descriptors are being built, with the index a self-reference reserved.
+    pub describing: Vec<(String, Option<u32>)>,
 }
 
 impl Lowerer<'_> {
@@ -167,6 +169,7 @@ impl<'a> Lowerer<'a> {
             loops: Vec::new(),
             temps: 0,
             made: BTreeMap::new(),
+            describing: Vec::new(),
         };
         if mode == Mode::Trace {
             for (name, ..) in vars {
