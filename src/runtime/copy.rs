@@ -1,10 +1,10 @@
 //! Copying a value by its descriptor (see `ir::Desc`): a record gets a new block, a list a new
-//! header and items block, and what they hold is copied the same way. `nothing` stays nothing. A text is never copied (it is
-//! immutable) and a number or truth is its own copy. Nothing here recurses: `copy_value` keeps
-//! its pending work on a work list (`work.rs`).
+//! header and items block, and what they hold is copied the same way. `nothing` stays nothing.
+//! A text is never copied (it is immutable) and a number or truth is its own copy. Nothing here
+//! recurses: `copy_value` keeps its pending work on a work list (`work.rs`).
 
 use super::asm::Asm;
-use crate::ir::Cond::{Eq, Ge, Ne};
+use crate::ir::Cond::{Eq, Ge, Gt, Ne};
 use crate::ir::Reg::{self, A, B};
 use crate::ir::{Function, Inst::*, IntOp, Shift};
 
@@ -43,17 +43,46 @@ fn element(s: &mut Asm, base_slot: u32, shift: u8) {
     s.i(Int(IntOp::Add));
 }
 
+/// Copies element `index` (slot 8) of the block in `from_slot` to the same element of the block
+/// in `to_slot`, whose descriptor is in slot 12. A number, text or truth is stored at once, and
+/// only a record, list or `T or nothing` goes on the work list as a triple.
+fn element_copy(s: &mut Asm, from_slot: u32, to_slot: u32) {
+    let (push, next) = (s.label(), s.label());
+    s.i(LoadSlot(A, 12));
+    load(s, A, A, 0);
+    s.i(Const(B, 3));
+    s.jump_if(Ge, push);
+    element(s, from_slot, 3);
+    load(s, A, A, 0);
+    s.i(StoreSlot(9, A));
+    element(s, to_slot, 3);
+    s.i(LoadSlot(B, 9));
+    store(s, A, 0, B);
+    s.i(Jump(next));
+    s.i(Mark(push));
+    element(s, from_slot, 3);
+    load(s, A, A, 0);
+    push_work(s);
+    s.i(LoadSlot(A, 12));
+    push_work(s);
+    element(s, to_slot, 3);
+    push_work(s);
+    s.i(Mark(next));
+}
+
 /// `copy_value(value, desc, line)`: a copy of the value of the type `desc` describes, of any
 /// depth. The pending work is a stack of triples (source, descriptor, address of the word that
 /// is to hold the copy) on a work list on the heap, so nothing recurses. A record gets a new
 /// block and a triple per field; a list a new header and items block and a triple per item; a
-/// `T or nothing` that is 0 stays 0 and otherwise is copied as a `T`.
+/// `T or nothing` that is 0 stays 0 and otherwise is copied as a `T`. Fields and items that are
+/// numbers, texts or truths are stored at once, with no triple.
 /// Slots: 1 the work list, 2 the word that holds the result, 3 the destination, 4 the
 /// descriptor, 5 the source, 6 the new block, 7 the field or item count, 8 the index, 9 the
-/// word to push, 10 the new items, 11 the source's items.
+/// word to push, 10 the new items, 11 the source's items, 12 the element's descriptor.
 fn copy_value() -> Function {
     let mut s = Asm::default();
-    let (again, done, record, list, fields, room, items, dispatch, plain, inner) = (
+    let (again, done, record, list, fields, room, items, dispatch, plain, inner, bad) = (
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -111,11 +140,19 @@ fn copy_value() -> Function {
     s.jump_if(Eq, record);
     s.i(Const(B, 4));
     s.jump_if(Eq, list);
-    // A number, text or truth is its own copy.
+    // A number, text or truth is its own copy; any other kind is a bug, so fail loudly (a read
+    // from address 0 faults) rather than share it.
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 2));
+    s.jump_if(Gt, bad);
     s.i(LoadSlot(A, 5));
     s.i(LoadSlot(B, 3));
     store(&mut s, B, 0, A);
     s.i(Jump(again));
+    s.i(Mark(bad));
+    s.i(Const(A, 0));
+    load(&mut s, A, A, 0);
     s.i(Mark(list));
     // A list gets a header with room for at least 4 items, so appending to the copy works at
     // once, and a triple per item.
@@ -141,20 +178,14 @@ fn copy_value() -> Function {
     s.i(StoreSlot(11, A));
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 8);
-    s.i(StoreSlot(4, A));
+    s.i(StoreSlot(12, A));
     s.i(Const(A, 0));
     s.i(StoreSlot(8, A));
     s.i(Mark(items));
     s.i(LoadSlot(A, 8));
     s.i(LoadSlot(B, 7));
     s.jump_if(Ge, again);
-    element(&mut s, 11, 3);
-    load(&mut s, A, A, 0);
-    push_work(&mut s);
-    s.i(LoadSlot(A, 4));
-    push_work(&mut s);
-    element(&mut s, 10, 3);
-    push_work(&mut s);
+    element_copy(&mut s, 11, 10);
     s.i(LoadSlot(A, 8));
     s.i(AddImm(A, 1));
     s.i(StoreSlot(8, A));
@@ -176,15 +207,11 @@ fn copy_value() -> Function {
     s.i(LoadSlot(A, 8));
     s.i(LoadSlot(B, 7));
     s.jump_if(Ge, again);
-    element(&mut s, 5, 3);
-    load(&mut s, A, A, 0);
-    push_work(&mut s);
     // The field's descriptor sits at `desc + 32 + 16 * i`.
     element(&mut s, 4, 4);
     load(&mut s, A, A, 32);
-    push_work(&mut s);
-    element(&mut s, 6, 3);
-    push_work(&mut s);
+    s.i(StoreSlot(12, A));
+    element_copy(&mut s, 5, 6);
     s.i(LoadSlot(A, 8));
     s.i(AddImm(A, 1));
     s.i(StoreSlot(8, A));
@@ -193,7 +220,7 @@ fn copy_value() -> Function {
     s.i(LoadSlot(A, 2));
     load(&mut s, A, A, 0);
     s.i(Return);
-    s.finish("copy_value", 3, 11)
+    s.finish("copy_value", 3, 12)
 }
 
 pub(super) fn routines() -> Vec<Function> {

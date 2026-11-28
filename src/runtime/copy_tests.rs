@@ -223,3 +223,39 @@ fn a_chain_of_cells_is_copied() {
     body.extend([Mark(fail), Mark(end)]);
     assert_eq!(run_body(body, 7, d), CELLS.to_string().into_bytes());
 }
+
+#[test]
+fn a_maybe_number_or_truth_shares_its_box() {
+    let mut d = Module::default();
+    let (number, truth) = (d.desc(Desc::Number), d.desc(Desc::Truth));
+    let (maybe_number, maybe_truth) = (d.desc(Desc::Maybe(number)), d.desc(Desc::Maybe(truth)));
+    let mut h = Heap::default();
+    let (n, t) = (h.block(&[W::N(u(5))]), h.block(&[W::N(1)]));
+    let (copy_n, copy_t) = (h.copy(n, maybe_number), h.copy(t, maybe_truth));
+    h.print(copy_n, &[0]);
+    h.print(copy_t, &[0]);
+    // The boxes are never changed, so the copy is the box itself: a poke shows through.
+    h.poke(n, 0, u(6));
+    h.poke(t, 0, 0);
+    h.print(copy_n, &[0]);
+    h.print(copy_t, &[0]);
+    assert_eq!(h.finish(d), b"50.000160");
+}
+
+#[test]
+fn a_list_of_records_with_list_fields_is_copied_deep() {
+    let (mut d, r) = types();
+    let list = d.desc(Desc::List(r));
+    let mut h = Heap::default();
+    let (xs, ys) = (h.list(&[W::N(u(1))]), h.list(&[W::N(u(3))]));
+    let (a, b) = (h.block(&[W::N(0), W::S(xs)]), h.block(&[W::N(0), W::S(ys)]));
+    let records = h.list(&[W::S(a), W::S(b)]);
+    let copy = h.copy(records, list);
+    h.poke(xs - 1, 0, u(9));
+    h.poke(ys - 1, 0, u(8));
+    for record in [0, 8] {
+        h.print(records, &[16, record, 8, 16, 0]);
+        h.print(copy, &[16, record, 8, 16, 0]);
+    }
+    assert_eq!(h.finish(d), b"9183");
+}
