@@ -6,7 +6,7 @@
 use super::asm::Asm;
 use crate::ir::Cond::{Eq, Ge, Gt, Ne};
 use crate::ir::Reg::{self, A, B};
-use crate::ir::{Function, Inst::*, IntOp, Shift};
+use crate::ir::{Data, Function, Global, Inst::*, IntOp, Shift};
 
 /// Loads the word at `base + offset` into `to`.
 fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
@@ -76,12 +76,15 @@ fn element_copy(s: &mut Asm, from_slot: u32, to_slot: u32) {
 /// block and a triple per field; a list a new header and items block and a triple per item; a
 /// `T or nothing` that is 0 stays 0 and otherwise is copied as a `T`. Fields and items that are
 /// numbers, texts or truths are stored at once, with no triple.
-/// Slots: 1 the work list, 2 the word that holds the result, 3 the destination, 4 the
-/// descriptor, 5 the source, 6 the new block, 7 the field or item count, 8 the index, 9 the
-/// word to push, 10 the new items, 11 the source's items, 12 the element's descriptor.
+/// Slots: 1 the work list, 2 the address of `Global::CopyWork` (its second word holds the
+/// result), 3 the destination, 4 the descriptor, 5 the source, 6 the new block, 7 the field or
+/// item count, 8 the index, 9 the word to push, 10 the new items, 11 the source's items, 12 the
+/// element's descriptor.
 fn copy_value() -> Function {
     let mut s = Asm::default();
-    let (again, done, record, list, fields, room, items, dispatch, plain, inner, bad) = (
+    let (again, done, record, list, fields, room, items, dispatch, plain, inner, bad, reuse, made) = (
+        s.label(),
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -94,19 +97,32 @@ fn copy_value() -> Function {
         s.label(),
         s.label(),
     );
-    s.push_const(8);
-    s.push_arg(3);
-    s.call("alloc");
+    // All copies share one work list, made by the first copy and emptied by each one. This is
+    // safe only because `copy_value` never calls itself, so no copy is under way when another
+    // starts. The global's second word receives the copy, so a copy allocates only its own
+    // blocks.
+    s.i(AddressOf(A, Data::Global(Global::CopyWork)));
     s.i(StoreSlot(2, A));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 0));
+    s.jump_if(Ne, reuse);
     s.push_const(16);
     s.push_arg(3);
     s.call("list_new");
+    s.i(LoadSlot(B, 2));
+    store(&mut s, B, 0, A);
+    s.i(Jump(made));
+    s.i(Mark(reuse));
+    s.i(Const(B, 0));
+    store(&mut s, A, 0, B);
+    s.i(Mark(made));
     s.i(StoreSlot(1, A));
     for arg in [1, 2] {
         s.i(LoadArg(A, arg));
         push_work(&mut s);
     }
     s.i(LoadSlot(A, 2));
+    s.i(AddImm(A, 8));
     push_work(&mut s);
     s.i(Mark(again));
     s.i(LoadSlot(A, 1));
@@ -218,7 +234,7 @@ fn copy_value() -> Function {
     s.i(Jump(fields));
     s.i(Mark(done));
     s.i(LoadSlot(A, 2));
-    load(&mut s, A, A, 0);
+    load(&mut s, A, A, 8);
     s.i(Return);
     s.finish("copy_value", 3, 12)
 }

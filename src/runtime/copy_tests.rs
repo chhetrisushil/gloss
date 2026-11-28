@@ -259,3 +259,45 @@ fn a_list_of_records_with_list_fields_is_copied_deep() {
     }
     assert_eq!(h.finish(d), b"9183");
 }
+
+/// What the heap grows by for a first and then a second copy of the value `build` makes, as the
+/// text of two numbers: bytes in ten-thousandths.
+fn growth(build: impl Fn(&mut Heap) -> u32, desc: impl Fn(&mut Module) -> u32) -> Vec<u8> {
+    let mut d = Module::default();
+    let desc = desc(&mut d);
+    let mut h = Heap::default();
+    let value = build(&mut h);
+    for _ in 0..2 {
+        let mark = h.mark();
+        h.copy(value, desc);
+        h.print_growth(mark);
+    }
+    h.finish(d)
+}
+
+#[test]
+fn a_copy_of_scalars_allocates_what_it_copies_plus_the_shared_work_list_once() {
+    // A record of 2 numbers is 16 bytes; the work list (24 + 16 * 8) is made by the first copy.
+    let record = growth(
+        |h| h.block(&[W::N(1), W::N(2)]),
+        |d| {
+            let number = d.desc(Desc::Number);
+            let fields = vec![("a".into(), number), ("b".into(), number)];
+            d.desc(Desc::Record {
+                name: "R".into(),
+                fields,
+            })
+        },
+    );
+    assert_eq!(record, b"0.01680.0016");
+    // A list of 100 numbers is a 24-byte header and 800 bytes of items. No triple is pushed for
+    // a number, so the work list stays at its first size.
+    let numbers = growth(
+        |h| h.list(&(0..100).map(W::N).collect::<Vec<_>>()),
+        |d| {
+            let number = d.desc(Desc::Number);
+            d.desc(Desc::List(number))
+        },
+    );
+    assert_eq!(numbers, b"0.09760.0824");
+}
