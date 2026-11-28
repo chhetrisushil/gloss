@@ -102,6 +102,13 @@ impl Heap {
         copy
     }
 
+    /// The value `nothing` (the word 0); the slot that holds it.
+    pub fn nothing(&mut self) -> u32 {
+        self.slots += 1;
+        self.body.extend([Const(A, 0), StoreSlot(self.slots, A)]);
+        self.slots
+    }
+
     /// Compares the values in slots `x` and `y` (type `desc`) with `equal_values`.
     pub fn equal(&mut self, x: u32, y: u32, desc: u32) {
         self.body.extend([
