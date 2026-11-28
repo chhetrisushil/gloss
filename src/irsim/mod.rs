@@ -32,6 +32,20 @@ pub struct Outcome {
     pub open_fds: Vec<i64>,
 }
 
+/// Parses, checks, lowers without the gate (real mode) and runs `text`, for tests of nested
+/// values before the gate lifts.
+#[cfg(test)]
+pub(crate) fn run_source(text: &str, stdin: &[u8]) -> Outcome {
+    let src = crate::source::Source::new(text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = crate::check::check(&program, &src)
+        .types
+        .expect("checks clean");
+    let module = crate::lower::lower_ungated(&program, &types, &src, crate::lower::Mode::Real)
+        .expect("lowers");
+    run(&module, "_start", stdin)
+}
+
 /// Faults a test can make `Write` show, as a real kernel sometimes does.
 #[derive(Clone, Default)]
 pub struct Faults {

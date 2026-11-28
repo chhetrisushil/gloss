@@ -1656,3 +1656,9 @@ fn default_child_signal_does_nothing_and_gives_0() {
     ];
     assert_eq!(run(&with_slots(0, body), "f", b"").status, 0);
 }
+
+#[test]
+fn run_source_runs_a_program_from_text() {
+    let o = super::run_source("feature start\n  show 1\n", b"");
+    assert_eq!((o.status, o.stdout), (0, b"1\n".to_vec()));
+}

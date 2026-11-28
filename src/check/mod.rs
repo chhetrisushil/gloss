@@ -27,8 +27,13 @@ pub enum Ty {
     Truth,
     Record(String),
     List(Box<Ty>),
-    Table { table: String, record: String },
+    Table {
+        table: String,
+        record: String,
+    },
     Nothing,
+    /// `T or nothing`: the value, or no value.
+    Maybe(Box<Ty>),
     Error,
 }
 
