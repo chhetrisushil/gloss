@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::{Ctx, similar};
-use crate::ast::{ItemType, Type};
+use crate::ast::ItemType;
 use crate::diag::Diagnostic;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -228,17 +228,21 @@ fn table_files(ctx: &mut Ctx) {
     }
 }
 
+/// The record a declared type is made of, looking through any `list of`.
+fn innermost_record(t: &ItemType) -> Option<&String> {
+    match t {
+        ItemType::Record(r) => Some(r),
+        ItemType::List(inner) => innermost_record(inner),
+        ItemType::Plain(_) => None,
+    }
+}
+
 fn unknown_records(ctx: &mut Ctx) {
     let used = ctx.program.tables().map(|t| (t.line, &t.record)).chain(
         ctx.program
             .features()
             .flat_map(|f| &f.needs)
-            .filter_map(|n| match &n.ty {
-                Type::Item(ItemType::Record(r)) | Type::List(ItemType::Record(r)) => {
-                    Some((n.line, r))
-                }
-                _ => None,
-            }),
+            .filter_map(|n| innermost_record(&n.ty.item).map(|r| (n.line, r))),
     );
     let known: Vec<&str> = ctx.program.records().map(|r| r.name.as_str()).collect();
     for (line, name) in used {

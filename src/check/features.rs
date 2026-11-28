@@ -1,24 +1,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::expr::{item_ty, report};
+use super::expr::{report, ty_of};
 use super::uses::{self, Exits};
 use super::walking::called;
 use super::{Ctx, FeatureInfo, Ty, order, stmt};
 use crate::ast::program::FeatureDecl;
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
-use crate::ast::{Expr, ExprKind, Line, Type, print};
+use crate::ast::{Expr, ExprKind, Line, print};
 use crate::diag::Diagnostic;
 
 /// The declared inputs of a feature with their types.
 pub fn inputs_of(f: &FeatureDecl) -> Vec<(String, Ty)> {
-    let typed = |t: &Type| match t {
-        Type::Item(t) => item_ty(t),
-        Type::List(t) => Ty::List(Box::new(item_ty(t))),
-    };
     f.needs
         .iter()
-        .map(|n| (n.name.clone(), typed(&n.ty)))
+        .map(|n| (n.name.clone(), ty_of(&n.ty)))
         .collect()
 }
 

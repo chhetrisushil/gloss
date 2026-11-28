@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use super::expr::{Env, item_ty, plain, report, report_at, type_of};
+use super::expr::{Env, report, report_at, ty_of, type_of};
 use super::{Ctx, Ty, similar};
 use crate::ast::print;
-use crate::ast::{CompareOp, Expr, Line, Type};
+use crate::ast::{CompareOp, Expr, Line};
 
 pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (&Expr, Ty)) -> Ty {
     if l.1 == Ty::Error || r.1 == Ty::Error {
@@ -123,10 +123,7 @@ pub fn call_type(
         return report_at(ctx, line, msg, None);
     }
     for (input, (arg, got)) in decl.needs.iter().zip(args) {
-        let want = match &input.ty {
-            Type::Item(t) => item_ty(t),
-            Type::List(t) => Ty::List(Box::new(item_ty(t))),
-        };
+        let want = ty_of(&input.ty);
         if *got != Ty::Error && !accepts(&want, got) {
             let msg = format!(
                 "The input {} of {feature} is {}; {} is {}",
@@ -169,7 +166,7 @@ pub fn record_type(ctx: &mut Ctx, e: &Expr, record: &str, given: &[(&str, &Expr,
             unknown = true;
             continue;
         };
-        let want = plain(f.ty);
+        let want = ty_of(&f.ty);
         if *got != Ty::Error && *got != want {
             let msg = format!(
                 "The field {field} of {record} is {}; {} is {}",

@@ -3,7 +3,7 @@
 use super::Lowerer;
 use crate::ast::program::RecordDecl;
 use crate::ast::stmt::Target;
-use crate::ast::{Expr, PlainType};
+use crate::ast::{Expr, ItemType, PlainType};
 use crate::check::Ty;
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Desc, Inst, Reg};
@@ -42,10 +42,12 @@ impl<'a> Lowerer<'a> {
     pub fn record_desc(&mut self, name: &str) -> u32 {
         let mut fields = Vec::new();
         for f in self.record_decl(name).fields() {
-            let desc = match f.ty {
-                PlainType::Number => Desc::Number,
-                PlainType::Text => Desc::Text,
-                PlainType::Truth => Desc::Truth,
+            let desc = match f.ty.item {
+                ItemType::Plain(PlainType::Number) => Desc::Number,
+                ItemType::Plain(PlainType::Text) => Desc::Text,
+                ItemType::Plain(PlainType::Truth) => Desc::Truth,
+                // The checker refuses every other field type until nested values are built.
+                _ => unreachable!("a record field is plain in a checked program"),
             };
             fields.push((f.name.clone(), self.module.desc(desc)));
         }
