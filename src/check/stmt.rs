@@ -8,7 +8,7 @@ use super::types::fits;
 use super::{Ctx, FeatureInfo, LoopVar, Ty, similar};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
-use crate::ast::{Expr, Line};
+use crate::ast::{Expr, ExprId, Line};
 use crate::diag::Diagnostic;
 
 /// The state of walking one body: variables in scope and what made them.
@@ -21,6 +21,8 @@ struct Walk<'a, 'b> {
     /// Where each name is in `made`.
     made_at: BTreeMap<String, usize>,
     gives: Vec<(Line, Ty)>,
+    /// The expression of each give, with its type.
+    give_values: Vec<(ExprId, Ty)>,
     /// Gives whose type is unknown only because of a still-unknown feature result.
     waiting: usize,
     in_test: bool,
@@ -31,6 +33,37 @@ struct Walk<'a, 'b> {
     input_names: Vec<String>,
     /// Every loop variable walked, with its loop's line.
     loops_seen: Vec<LoopVar>,
+}
+
+/// What a feature gives, from the types of its gives: the one type `T`, or `T or nothing` when
+/// a give is `nothing` or already `T or nothing`. Only a type that is still unknown (an
+/// error) leaves it out, so a result only ever grows from `T` to `T or nothing`.
+fn join_gives(gives: &[(Line, Ty)]) -> Ty {
+    let known: Vec<&Ty> = gives
+        .iter()
+        .map(|(_, t)| t)
+        .filter(|t| **t != Ty::Error)
+        .collect();
+    let strip = |t: &Ty| match t {
+        Ty::Maybe(inner) => (**inner).clone(),
+        _ => t.clone(),
+    };
+    let base = known
+        .iter()
+        .find(|t| ***t != Ty::NothingLit)
+        .map(|t| strip(t));
+    match (base, gives.is_empty()) {
+        (Some(t), _)
+            if known
+                .iter()
+                .any(|t| matches!(t, Ty::NothingLit | Ty::Maybe(_))) =>
+        {
+            Ty::Maybe(Box::new(t))
+        }
+        (Some(t), _) => t,
+        (None, true) => Ty::NoValue,
+        (None, false) => Ty::Error,
+    }
 }
 
 /// Types every statement of a feature or test body, in source order.
@@ -51,6 +84,7 @@ pub fn check_body(
         made: Vec::new(),
         made_at: BTreeMap::new(),
         gives: Vec::new(),
+        give_values: Vec::new(),
         waiting: 0,
         in_test,
         loops: 0,
@@ -60,12 +94,15 @@ pub fn check_body(
     };
     walk.type_variables(body);
     walk.stmts(body);
-    let known = walk.gives.iter().find(|(_, t)| *t != Ty::Error);
-    let result = match (known, walk.gives.is_empty()) {
-        (Some((_, t)), _) => t.clone(),
-        (None, true) => Ty::NoValue,
-        (None, false) => Ty::Error,
-    };
+    let result = join_gives(&walk.gives);
+    // A give of a plain number or truth is boxed when the feature may give nothing. Silent
+    // inference passes also write these marks, which is safe: a result only grows to
+    // `T or nothing` and never reverts, so a mark made on an earlier pass still holds.
+    for (id, ty) in &walk.give_values {
+        if super::types::boxes(ty, &result) {
+            walk.ctx.boxed.insert(*id);
+        }
+    }
     FeatureInfo {
         inputs: inputs.to_vec(),
         result,
@@ -282,11 +319,12 @@ impl Walk<'_, '_> {
                     self.error(stmt.line, "give can only be used inside a feature".into());
                 }
                 let (kept, pending) = (self.ctx.diags.len(), self.ctx.pending);
-                let ty = self.ty(value);
+                let ty = self.ty_loose(value);
                 let own_error = self.ctx.diags.len() > kept;
                 if ty == Ty::Error && !own_error && self.ctx.pending > pending {
                     self.waiting += 1;
                 }
+                self.give_values.push((value.id, ty.clone()));
                 self.gives.push((stmt.line, ty.norm()));
             }
             StmtKind::Run { feature, inputs } => {
