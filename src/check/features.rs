@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::expr::{report, ty_of};
+use super::types::fits;
 use super::uses::{self, Exits};
 use super::walking::called;
 use super::{Ctx, FeatureInfo, Ty, order, stmt};
@@ -153,7 +154,7 @@ pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
     }
     let mut known = checked.gives.iter().filter(|(_, t)| *t != Ty::Error);
     if let Some((first, want)) = known.next() {
-        for (line, got) in known.filter(|(_, t)| t != want) {
+        for (line, got) in known.filter(|(_, t)| !fits(t, want)) {
             let msg = format!(
                 "Every give in {} must give the same type: line {first} gives {}, this line gives {}",
                 f.name,

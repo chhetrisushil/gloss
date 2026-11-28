@@ -45,6 +45,14 @@ impl Ty {
     }
 }
 
+/// True when a value of type `got` may be stored, passed or given where `want` is wanted: the
+/// types are equal (a table taken as the list of its record), or `want` is `T or nothing` and
+/// `got` is `T`. It has a direction: a `T or nothing` never fits a `T`.
+pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
+    let (got, want) = (got.clone().norm(), want.clone().norm());
+    got == want || matches!(&want, Ty::Maybe(inner) if **inner == got)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,6 +74,22 @@ mod tests {
         assert_eq!(Ty::Text.described(), "text");
         assert_eq!(list.described(), "a list of number");
         assert_eq!(table.described(), "the table es");
+    }
+
+    #[test]
+    fn a_value_fits_its_maybe_and_not_the_reverse() {
+        let cell = Ty::Record("Cell".into());
+        let maybe = Ty::Maybe(Box::new(cell.clone()));
+        assert!(fits(&cell, &cell));
+        assert!(fits(&cell, &maybe));
+        assert!(fits(&maybe, &maybe));
+        assert!(!fits(&maybe, &cell));
+        assert!(!fits(&Ty::Text, &maybe));
+        let table = Ty::Table {
+            table: "cells".into(),
+            record: "Cell".into(),
+        };
+        assert!(fits(&table, &Ty::List(Box::new(cell))));
     }
 
     #[test]
