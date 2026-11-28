@@ -16,6 +16,8 @@ mod csv_header;
 mod csv_read;
 mod csv_write;
 mod equal;
+#[cfg(test)]
+mod equal_tests;
 mod file_read;
 #[cfg(test)]
 mod heap_tests;

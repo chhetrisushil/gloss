@@ -102,6 +102,19 @@ impl Heap {
         copy
     }
 
+    /// Compares the values in slots `x` and `y` (type `desc`) with `equal_values`.
+    pub fn equal(&mut self, x: u32, y: u32, desc: u32) {
+        self.body.extend([
+            LoadSlot(A, x),
+            Push(A),
+            LoadSlot(A, y),
+            Push(A),
+            AddressOf(A, Data::Desc(desc)),
+            Push(A),
+            Call("equal_values".into()),
+        ]);
+    }
+
     /// Sets word `offset` of the block in slot `block` to the number `n`.
     pub fn poke(&mut self, block: u32, offset: i32, n: i64) {
         let store = Store {
