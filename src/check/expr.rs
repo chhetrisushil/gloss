@@ -194,7 +194,9 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             combine::record_type(ctx, e, record, &given)
         }
         ExprKind::BuildList(items) => {
-            let tys = combine::type_all(ctx, env, items, types);
+            let tys: Vec<Ty> = (items.iter())
+                .map(|x| type_of_loose(ctx, env, x, types))
+                .collect();
             let pairs: Vec<(&Expr, Ty)> = items.iter().zip(tys).collect();
             combine::list_type(ctx, e, &pairs)
         }

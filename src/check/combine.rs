@@ -250,14 +250,15 @@ pub fn list_type(ctx: &mut Ctx, e: &Expr, items: &[(&Expr, Ty)]) -> Ty {
     let Some(first) = known.first() else {
         return Ty::Error;
     };
-    let not_an_item = known
-        .iter()
-        .find(|(_, t)| matches!(t, Ty::Table { .. } | Ty::NoValue));
-    let msg = if matches!(first.1, Ty::List(_)) {
-        "Lists of lists are not part of v0".to_string()
-    } else if let Some((x, t)) = not_an_item {
+    let not_an_item = known.iter().find(|(_, t)| {
+        matches!(
+            t,
+            Ty::Table { .. } | Ty::NoValue | Ty::NothingLit | Ty::Maybe(_)
+        )
+    });
+    let msg = if let Some((x, t)) = not_an_item {
         format!(
-            "A list holds numbers, text, truths or records; {} is {}",
+            "A list holds numbers, text, truths, lists or records; {} is {}",
             print::expr(x),
             t.described()
         )
@@ -338,6 +339,16 @@ mod tests {
     }
 
     #[test]
+    fn lists_of_lists_check() {
+        // The spec's grid program, up to the changes through a path and the loop variable,
+        // which later tasks allow.
+        let grid = "feature start\n  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)\n  set item 2 of item 1 of grid to 9\n  for each row in grid\n    show row\n  show grid\n";
+        assert!(diags(grid).is_empty());
+        let empty = "feature start\n  set g to empty list of list of number\n  show g\n";
+        assert!(diags(empty).is_empty());
+    }
+
+    #[test]
     fn calls_and_building() {
         assert!(with_f("  show (f with 1, \"a\"), (g with es), (g with (list of (E with amount 1, name \"x\")))\n").is_empty());
         assert_eq!(
@@ -374,7 +385,25 @@ mod tests {
         );
         assert_eq!(
             with_f("  show (list of (list of 1))\n"),
-            ["line 12: show (list of (list of 1)). Lists of lists are not part of v0."]
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            with_f("  show (list of 1, nothing)\n"),
+            [
+                "line 12: show (list of 1, nothing). A list holds numbers, text, truths, lists or records; nothing is nothing."
+            ]
+        );
+        assert_eq!(
+            with_f("  show (list of (nothing as E))\n"),
+            [
+                "line 12: show (list of (nothing as E)). A list holds numbers, text, truths, lists or records; (nothing as E) is E or nothing."
+            ]
+        );
+        assert_eq!(
+            with_f("  show (list of (list of 1), (list of \"a\"))\n"),
+            [
+                "line 12: show (list of (list of 1), (list of \"a\")). Every item of a list has the same type; (list of 1) is a list of number and (list of \"a\") is a list of text."
+            ]
         );
         assert_eq!(
             with_f("  show empty list of F\n"),
@@ -452,7 +481,7 @@ mod tests {
         assert_eq!(
             with_f("  show (list of 1, es)\n"),
             [
-                "line 12: show (list of 1, es). A list holds numbers, text, truths or records; es is the table es."
+                "line 12: show (list of 1, es). A list holds numbers, text, truths, lists or records; es is the table es."
             ]
         );
     }
@@ -473,7 +502,7 @@ mod tests {
         assert_eq!(
             with_f("  show (list of es)\n"),
             [
-                "line 12: show (list of es). A list holds numbers, text, truths or records; es is the table es."
+                "line 12: show (list of es). A list holds numbers, text, truths, lists or records; es is the table es."
             ]
         );
         assert_eq!(
