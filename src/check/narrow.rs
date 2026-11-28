@@ -119,6 +119,19 @@ pub(crate) fn needs_check(shown: &str) -> String {
     format!("{shown} may be nothing here. Check it with if {shown} is not nothing first")
 }
 
+/// The message for a `T or nothing` at a path, used where `T` is wanted: the path can be
+/// checked, so the check is asked for rather than a type mismatch reported.
+pub(crate) fn unchecked(
+    e: &Expr,
+    got: &Ty,
+    want: &Ty,
+    vars: &BTreeMap<String, Ty>,
+) -> Option<String> {
+    let Ty::Maybe(inner) = got else { return None };
+    let fits_inside = super::types::fits(inner, want) && !matches!(want, Ty::Maybe(_));
+    (fits_inside && key_of(e, vars).is_some()).then(|| needs_check(&print::expr(e)))
+}
+
 /// The path a target names; `path_of` for a target.
 pub(crate) fn target_path(t: &Target) -> Option<PathKey> {
     let extend = |of: &Target, step: Step| {
@@ -401,6 +414,54 @@ mod tests {
         }
         // Storing, comparing and showing are fine.
         assert!(at("  set n to n\n  show (n is 1)\n").is_empty());
+    }
+
+    const HEAD: &str = "record Cell\n  value as number\n  left as Cell or nothing\n  right as Cell or nothing\nfeature need\n  needs x as Cell\n  show 1\nfeature find\n  needs c as Cell\n  if value of c is 1\n    give c\n  give nothing\nfeature keep\n  needs y as Cell or nothing\n  show y\nfeature start\n  set c to Cell with value 1, left nothing, right nothing\n  set m to nothing as Cell\n  set cells to list of c\n  show c, m, cells\n";
+
+    #[test]
+    fn a_maybe_with_a_path_asks_for_the_check_where_a_value_is_wanted() {
+        let at = |lines: &str| {
+            let got = crate::check_source(&format!("{HEAD}{lines}"));
+            got.iter().map(|d| d.render()).collect::<Vec<_>>()
+        };
+        let cases = [
+            ("set c to m", "m"),
+            ("run need with m", "m"),
+            ("append m to cells", "m"),
+            ("set value of c to value of m", "m"),
+            (
+                "set d to Cell with value 1, left c, right c\n  set d to left of d",
+                "left of d",
+            ),
+        ];
+        for (lines, culprit) in cases {
+            let last = lines.lines().last().unwrap().trim();
+            let line = 20 + lines.lines().count() as u32;
+            assert_eq!(
+                at(&format!("  {lines}\n")),
+                [msg(line, last, culprit)],
+                "{lines}"
+            );
+        }
+        let pair = format!("record Pair\n  a as Cell\n{HEAD}  show (Pair with a m)\n");
+        let got = crate::check_source(&pair);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].render(), msg(23, "show (Pair with a m)", "m"));
+        // Into a `T or nothing` a maybe is fine, and under a check it is a `T`.
+        assert!(at("  run keep with m\n  run keep with c\n").is_empty());
+        let under = "  if m is not nothing\n    set c to m\n    run need with m\n";
+        assert!(at(under).is_empty());
+    }
+
+    #[test]
+    fn a_maybe_without_a_path_keeps_the_type_message() {
+        let text = format!("{HEAD}  run need with (find with c)\n");
+        let got: Vec<String> = crate::check_source(&text)
+            .iter()
+            .map(|d| d.render())
+            .collect();
+        let want = "line 21: run need with (find with c). The input x of need is Cell; (find with c) is Cell or nothing.";
+        assert_eq!(got, [want]);
     }
 
     #[test]

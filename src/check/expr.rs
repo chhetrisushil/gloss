@@ -197,7 +197,7 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Call { feature, inputs } => {
             let tys = combine::type_args(ctx, env, inputs, types);
             let args: Vec<(&Expr, Ty)> = inputs.iter().zip(tys).collect();
-            let ty = combine::call_type(ctx, env.results, e.line, feature, &args);
+            let ty = combine::call_type(ctx, env.results, e.line, feature, &args, env.vars);
             features::as_value(ctx, e, feature, ty)
         }
         ExprKind::BuildRecord { record, fields } => {
@@ -205,7 +205,7 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
                 .iter()
                 .map(|(n, x)| (n.as_str(), x, type_of_loose(ctx, env, x, types)))
                 .collect();
-            combine::record_type(ctx, e, record, &given)
+            combine::record_type(ctx, e, record, &given, env.vars)
         }
         ExprKind::BuildList(items) => {
             let tys: Vec<Ty> = (items.iter())
