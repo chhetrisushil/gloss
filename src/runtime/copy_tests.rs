@@ -38,3 +38,23 @@ fn a_record_with_a_list_field_is_copied_deep() {
     h.print(copy, &[0]);
     assert_eq!(h.finish(d), b"91257");
 }
+
+#[test]
+fn a_copied_list_of_lists_is_its_own() {
+    let mut d = Module::default();
+    let number = d.desc(Desc::Number);
+    let inner = d.desc(Desc::List(number));
+    let outer = d.desc(Desc::List(inner));
+    let mut h = Heap::default();
+    let (first, second) = (h.list(&[W::N(u(1)), W::N(u(2))]), h.list(&[W::N(u(3))]));
+    let lists = h.list(&[W::S(first), W::S(second)]);
+    let copy = h.copy(lists, outer);
+    h.poke(first - 1, 0, u(9));
+    h.poke(second - 1, 0, u(8));
+    // Each inner list's items are those of the copy; the original's changed.
+    for item in [0, 8] {
+        h.print(lists, &[16, item, 16, 0]);
+        h.print(copy, &[16, item, 16, 0]);
+    }
+    assert_eq!(h.finish(d), b"9183");
+}
