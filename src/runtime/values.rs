@@ -6,7 +6,7 @@ use super::{
     CLOSE, COMMA_SPACE, EMPTY_LIST, LIST_OF, NO, NOTHING, NUMBER, OPEN, QUOTE, SPACE, TEXT, TRUTH,
     WITH, YES,
 };
-use crate::ir::Cond::{Eq, Ge, Le, Lt, Ne};
+use crate::ir::Cond::{Eq, Ge, Le, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, Inst::*, IntOp, Shift};
@@ -128,8 +128,8 @@ fn kind_of(s: &mut Asm, slot: u32) {
 
 /// The tag of a work entry that shows a value.
 const ENTRY_SHOW: i64 = 0;
-/// The tag of a work entry that writes a text.
-const ENTRY_WRITE: i64 = 1;
+/// The tag of a work entry that continues a record or list at an index.
+const ENTRY_RESUME: i64 = 1;
 
 /// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
 fn push_work(s: &mut Asm) {
@@ -147,10 +147,15 @@ fn pop_work(s: &mut Asm, slot: u32) {
     s.i(StoreSlot(slot, A));
 }
 
-/// Pushes the entry "write the text whose address is in `A`": the address, then the tag.
-fn push_write(s: &mut Asm) {
-    push_work(s);
-    s.i(Const(A, ENTRY_WRITE));
+/// Pushes the entry "continue the container in slots 4 (value) and 3 (descriptor) with the
+/// nesting in slot 5 at the index in slot 6". The words go on in reverse, so they come out as
+/// the tag, the value, the descriptor, the nesting, the index.
+fn push_resume(s: &mut Asm) {
+    for slot in [6, 5, 3, 4] {
+        s.i(LoadSlot(A, slot));
+        push_work(s);
+    }
+    s.i(Const(A, ENTRY_RESUME));
     push_work(s);
 }
 
@@ -245,9 +250,11 @@ fn out_type_name() -> Function {
 
 /// `show_value(value, desc, line)`: a record, a list, or a scalar, of any depth. The pending
 /// work is a stack of entries on a work list on the heap, so nothing recurses. An entry is
-/// either `show (value, desc, nested)` or `write text`, told apart by a tag word. A scalar is
-/// written at once. A record writes its leading scalar fields at once, then pushes the rest in
-/// reverse so they come out in order; a list does the same with its items. A nested record or
+/// either `show (value, desc, nested)` or `continue (value, desc, nested, index)`, told apart
+/// by a tag word. A scalar is written at once. A record or list that is shown leaves one
+/// `continue` entry at index 0; popping it writes the scalar fields or items from the index on,
+/// and at one that is not a scalar leaves a `continue` for the rest and a `show` for it on top.
+/// So the work list is as deep as the value is, not as wide. A nested record or
 /// non-empty list is in parentheses, an empty list never, and a text is in quotes unless it is
 /// the whole value shown.
 /// A `T or nothing` writes `nothing` when it is 0 and otherwise shows as a `T`, reading the word
@@ -257,7 +264,7 @@ fn out_type_name() -> Function {
 /// `line` is the source line an out-of-memory failure names.
 /// Slots: 1 the work list, 2 the address of `Global::ShowWork`, 3 the descriptor, 4 the value,
 /// 5 nested (and the tag), 6 the field or item index, 7 the count, 8 a field's or item's value,
-/// 9 the word to push, 10 its descriptor, 11 the index while pushing, 12 a list's items.
+/// 9 the word to push, 10 its descriptor, 12 a list's items.
 fn show_value() -> Function {
     let mut s = Asm::default();
     let (again, done, plain, reuse, made, record, list, quoted) = (
@@ -270,7 +277,7 @@ fn show_value() -> Function {
         s.label(),
         s.label(),
     );
-    let (open, fields, first, defer, last, backward, no_comma, close) = (
+    let (open, fields, first, defer, close, filled, bare, items) = (
         s.label(),
         s.label(),
         s.label(),
@@ -280,16 +287,7 @@ fn show_value() -> Function {
         s.label(),
         s.label(),
     );
-    let (filled, bare, items, one, behind, from_last, back, no_separator) = (
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-    );
+    let (one, no_separator, resume, resume_record) = (s.label(), s.label(), s.label(), s.label());
     let (dispatch, maybe, some, boxed) = (s.label(), s.label(), s.label(), s.label());
     s.i(AddressOf(A, Data::Global(Global::ShowWork)));
     s.i(StoreSlot(2, A));
@@ -327,12 +325,8 @@ fn show_value() -> Function {
     s.jump_if(Eq, done);
     pop_work(&mut s, 5);
     s.i(LoadSlot(A, 5));
-    s.i(Const(B, ENTRY_WRITE));
-    s.jump_if(Ne, plain);
-    pop_work(&mut s, 4);
-    s.push_slot(4);
-    s.call("out_text");
-    s.i(Jump(again));
+    s.i(Const(B, ENTRY_SHOW));
+    s.jump_if(Ne, resume);
     s.i(Mark(plain));
     for slot in [4, 3, 5] {
         pop_work(&mut s, slot);
@@ -407,56 +401,7 @@ fn show_value() -> Function {
     out_const(&mut s, OPEN);
     s.i(Mark(bare));
     out_const(&mut s, LIST_OF);
-    s.i(Const(A, 0));
-    s.i(StoreSlot(6, A));
-    s.i(Mark(items));
-    s.i(LoadSlot(A, 6));
-    s.i(LoadSlot(B, 7));
-    s.jump_if(Ge, close);
-    kind_of(&mut s, 10);
-    s.i(Const(B, i64::from(DESC_RECORD)));
-    s.jump_if(Ge, behind);
-    s.i(LoadSlot(A, 6));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, one);
-    out_const(&mut s, COMMA_SPACE);
-    s.i(Mark(one));
-    item(&mut s, 6);
-    s.push_slot(8);
-    s.push_slot(10);
-    s.call("show_in_record");
-    s.i(LoadSlot(A, 6));
-    s.i(AddImm(A, 1));
-    s.i(StoreSlot(6, A));
     s.i(Jump(items));
-    // An item that is not a scalar: it and every item after it go on the work list, last
-    // first, each with its comma.
-    s.i(Mark(behind));
-    s.i(LoadSlot(A, 5));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, from_last);
-    s.i(AddressOf(A, Data::Text(CLOSE)));
-    push_write(&mut s);
-    s.i(Mark(from_last));
-    s.i(LoadSlot(A, 7));
-    s.i(AddImm(A, -1));
-    s.i(StoreSlot(11, A));
-    s.i(Mark(back));
-    s.i(LoadSlot(A, 11));
-    s.i(LoadSlot(B, 6));
-    s.jump_if(Lt, again);
-    item(&mut s, 11);
-    push_show(&mut s, 1, 8, 10);
-    s.i(LoadSlot(A, 11));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, no_separator);
-    s.i(AddressOf(A, Data::Text(COMMA_SPACE)));
-    push_write(&mut s);
-    s.i(Mark(no_separator));
-    s.i(LoadSlot(A, 11));
-    s.i(AddImm(A, -1));
-    s.i(StoreSlot(11, A));
-    s.i(Jump(back));
     s.i(Mark(record));
     s.i(LoadSlot(A, 5));
     s.i(Const(B, 0));
@@ -469,29 +414,47 @@ fn show_value() -> Function {
     s.call("out_text");
     s.i(LoadSlot(A, 3));
     load(&mut s, A, A, 16);
-    s.i(StoreSlot(7, A));
     s.i(Const(B, 0));
     s.jump_if(Eq, close);
     out_const(&mut s, WITH);
+    // One entry stands for all of a container's elements, from index 0.
+    s.i(Mark(items));
     s.i(Const(A, 0));
     s.i(StoreSlot(6, A));
+    push_resume(&mut s);
+    s.i(Jump(again));
+    // `continue container at index`: writes elements from the index on, scalars at once. At
+    // the first one that is not a scalar it leaves an entry for the elements after it, then
+    // the element itself on top, and goes on from the work list.
+    s.i(Mark(resume));
+    for slot in [4, 3, 5, 6] {
+        pop_work(&mut s, slot);
+    }
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Eq, resume_record);
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(7, A));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(12, A));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(10, A));
     s.i(Mark(fields));
     s.i(LoadSlot(A, 6));
     s.i(LoadSlot(B, 7));
     s.jump_if(Ge, close);
-    field(&mut s, 6);
+    s.i(LoadSlot(A, 6));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, one);
+    out_const(&mut s, COMMA_SPACE);
+    s.i(Mark(one));
+    item(&mut s, 6);
     kind_of(&mut s, 10);
     s.i(Const(B, i64::from(DESC_RECORD)));
     s.jump_if(Ge, defer);
-    s.i(LoadSlot(A, 6));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, first);
-    out_const(&mut s, COMMA_SPACE);
-    s.i(Mark(first));
-    field_name(&mut s, 6);
-    s.i(Push(A));
-    s.call("out_text");
-    out_const(&mut s, SPACE);
     s.push_slot(8);
     s.push_slot(10);
     s.call("show_in_record");
@@ -499,38 +462,41 @@ fn show_value() -> Function {
     s.i(AddImm(A, 1));
     s.i(StoreSlot(6, A));
     s.i(Jump(fields));
-    // A field that is not a scalar: it and every field after it go on the work list, last
-    // first, each with the text before it.
+    s.i(Mark(resume_record));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(7, A));
+    s.i(Mark(first));
+    s.i(LoadSlot(A, 6));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, close);
+    field(&mut s, 6);
+    s.i(LoadSlot(A, 6));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, no_separator);
+    out_const(&mut s, COMMA_SPACE);
+    s.i(Mark(no_separator));
+    field_name(&mut s, 6);
+    s.i(Push(A));
+    s.call("out_text");
+    out_const(&mut s, SPACE);
+    kind_of(&mut s, 10);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Ge, defer);
+    s.push_slot(8);
+    s.push_slot(10);
+    s.call("show_in_record");
+    s.i(LoadSlot(A, 6));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(6, A));
+    s.i(Jump(first));
     s.i(Mark(defer));
-    s.i(LoadSlot(A, 5));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, last);
-    s.i(AddressOf(A, Data::Text(CLOSE)));
-    push_write(&mut s);
-    s.i(Mark(last));
-    s.i(LoadSlot(A, 7));
-    s.i(AddImm(A, -1));
-    s.i(StoreSlot(11, A));
-    s.i(Mark(backward));
-    s.i(LoadSlot(A, 11));
-    s.i(LoadSlot(B, 6));
-    s.jump_if(Lt, again);
-    field(&mut s, 11);
+    s.i(LoadSlot(A, 6));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(6, A));
+    push_resume(&mut s);
     push_show(&mut s, 1, 8, 10);
-    s.i(AddressOf(A, Data::Text(SPACE)));
-    push_write(&mut s);
-    field_name(&mut s, 11);
-    push_write(&mut s);
-    s.i(LoadSlot(A, 11));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, no_comma);
-    s.i(AddressOf(A, Data::Text(COMMA_SPACE)));
-    push_write(&mut s);
-    s.i(Mark(no_comma));
-    s.i(LoadSlot(A, 11));
-    s.i(AddImm(A, -1));
-    s.i(StoreSlot(11, A));
-    s.i(Jump(backward));
+    s.i(Jump(again));
     s.i(Mark(close));
     s.i(LoadSlot(A, 5));
     s.i(Const(B, 0));
