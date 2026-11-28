@@ -121,3 +121,62 @@ fn a_show_allocates_only_the_shared_work_list_once() {
     let record = "R with a 1, b 2";
     assert_eq!(out, format!("{record}0.0152{record}0list of {ones}0"));
 }
+
+/// A cell holds a number and the next cell or nothing: the descriptors of a cell and of a
+/// `Cell or nothing`.
+fn cells(d: &mut Module) -> (u32, u32) {
+    let number = d.desc(Desc::Number);
+    let cell = d.reserve_desc();
+    let next = d.desc(Desc::Maybe(cell));
+    let fields = vec![("value".into(), number), ("next".into(), next)];
+    let name = "Cell".into();
+    d.set_desc(cell, Desc::Record { name, fields });
+    (cell, next)
+}
+
+#[test]
+fn cells_show_their_source_form() {
+    let out = shows(|h, d| {
+        let (cell, _) = cells(d);
+        let last = h.block(&[W::N(30_000), W::N(0)]);
+        let second = h.block(&[W::N(20_000), W::S(last)]);
+        (h.block(&[W::N(10_000), W::S(second)]), cell)
+    });
+    let want =
+        "Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing))";
+    assert_eq!(out, want);
+}
+
+#[test]
+fn a_lone_nothing() {
+    let out = shows(|h, d| {
+        let (_, next) = cells(d);
+        (h.nothing(), next)
+    });
+    assert_eq!(out, "nothing");
+}
+
+#[test]
+fn a_boxed_number_or_truth_shows_its_value() {
+    let out = shows(|h, d| {
+        let (number, truth) = (d.desc(Desc::Number), d.desc(Desc::Truth));
+        let (maybe_number, maybe_truth) = (d.desc(Desc::Maybe(number)), d.desc(Desc::Maybe(truth)));
+        let flags = [("n", maybe_number), ("t", maybe_truth), ("m", maybe_number)];
+        let both = record(d, "B", &flags);
+        let (n, t) = (h.block(&[W::N(30_000)]), h.block(&[W::N(1)]));
+        (h.block(&[W::S(n), W::S(t), W::N(0)]), both)
+    });
+    assert_eq!(out, "B with n 3, t yes, m nothing");
+}
+
+#[test]
+fn text_is_quoted_inside() {
+    let out = shows(|h, d| {
+        let text = d.desc(Desc::Text);
+        (
+            h.list(&[W::T(2), W::T(0), W::T(3)]),
+            d.desc(Desc::List(text)),
+        )
+    });
+    assert_eq!(out, "list of \"x\", \"a\"\"b\", \"y\"");
+}
