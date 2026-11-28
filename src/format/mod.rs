@@ -304,6 +304,15 @@ mod tests {
     }
 
     #[test]
+    fn nested_types_round_trip() {
+        let s = "record Cell\n  next as Cell or nothing\n  lines as list of Line\n  \
+                 grid as list of list of number\n  rest as list of Cell or nothing\n\n\
+                 feature f\n  needs grid as list of list of number, tail as Cell or nothing\n  \
+                 set e to empty list of list of number\n";
+        assert_eq!(fmt(s), s);
+    }
+
+    #[test]
     fn note_blocks_round_trip() {
         let s = "note\n  Walks the list.\n\n    Indented more.\nfeature start\n  show 1\n";
         assert_eq!(fmt(s), s);

@@ -1,7 +1,6 @@
 use super::Parser;
 use crate::ast::program::*;
 use crate::ast::stmt::{Note, StmtKind};
-use crate::ast::{ItemType, PlainType, Type};
 use crate::diag::Diagnostic;
 use crate::lexer::{Kw, Tok, Token};
 use crate::source::Source;
@@ -83,7 +82,7 @@ impl Parser<'_> {
             let line = self.line();
             let name = self.parse_name("a field")?;
             self.expect_word("a field", Kw::As)?;
-            let ty = self.plain_type()?;
+            let ty = self.parse_type()?;
             self.end_line()?;
             let field = FieldDecl {
                 line,
@@ -135,20 +134,6 @@ impl Parser<'_> {
         let example = self.example_line(self.pos, &format!("\"{found}\""), true);
         let problem = "The file name is written in quotes";
         self.err(problem).suggest(example)
-    }
-
-    fn plain_type(&mut self) -> Result<Type, Diagnostic> {
-        let ty = match self.peek() {
-            Some(Tok::Kw(Kw::Number)) => PlainType::Number,
-            Some(Tok::Kw(Kw::Text)) => PlainType::Text,
-            Some(Tok::Kw(Kw::Truth)) => PlainType::Truth,
-            _ => return Err(self.err("A record field is a number, text or truth")),
-        };
-        self.pos += 1;
-        Ok(Type {
-            item: ItemType::Plain(ty),
-            or_nothing: false,
-        })
     }
 
     fn feature(&mut self, line: u32) -> Result<FeatureDecl, Diagnostic> {
@@ -215,16 +200,7 @@ impl Parser<'_> {
             if matches!(self.peek(), Some(Tok::Newline) | None) {
                 return Err(self.err(format!("{name} needs a type after as")));
             }
-            let ty = if self.eat_kw(Kw::List) {
-                self.expect_word("list", Kw::Of)?;
-                ItemType::List(Box::new(self.parse_item_type()?))
-            } else {
-                self.parse_item_type()?
-            };
-            let ty = Type {
-                item: ty,
-                or_nothing: false,
-            };
+            let ty = self.parse_type()?;
             inputs.push(InputDecl { line, name, ty });
             if !self.eat_sym(crate::lexer::Sym::Comma) {
                 break;
@@ -363,12 +339,55 @@ mod tests {
         let p = parse(text).unwrap();
         let f = p.features().next().unwrap();
         let list = ItemType::List(Box::new(ItemType::Record("S".into())));
-        let want = Type {
-            item: list,
-            or_nothing: false,
-        };
-        assert_eq!(f.needs[0].ty, want);
+        assert_eq!(f.needs[0].ty, ty(list, false));
         assert_eq!(f.body.len(), 2);
+    }
+
+    fn ty(item: ItemType, or_nothing: bool) -> Type {
+        Type { item, or_nothing }
+    }
+
+    fn list_of(item: ItemType) -> ItemType {
+        ItemType::List(Box::new(item))
+    }
+
+    #[test]
+    fn nested_types_parse() {
+        let number = || ItemType::Plain(PlainType::Number);
+        let cell = || ItemType::Record("Cell".into());
+        let text = "record Cell\n  next as Cell or nothing\n  lines as list of Line\nfeature f\n  needs grid as list of list of number\n  set e to empty list of list of number\n";
+        let p = parse(text).unwrap();
+        let fields: Vec<_> = p.records().next().unwrap().fields().collect();
+        assert_eq!(fields[0].ty, ty(cell(), true));
+        assert_eq!(
+            fields[1].ty,
+            ty(list_of(ItemType::Record("Line".into())), false)
+        );
+        let f = p.features().next().unwrap();
+        assert_eq!(f.needs[0].ty, ty(list_of(list_of(number())), false));
+        let crate::ast::stmt::StmtKind::Set { value, .. } = &f.body[0].kind else {
+            panic!("a set");
+        };
+        let crate::ast::ExprKind::EmptyList(item) = &value.kind else {
+            panic!("an empty list");
+        };
+        assert_eq!(*item, list_of(number()));
+    }
+
+    #[test]
+    fn or_nothing_covers_the_whole_type() {
+        let p = parse("record Cell\n  next as list of Cell or nothing\n").unwrap();
+        let f = p.records().next().unwrap().fields().next().unwrap();
+        assert_eq!(f.ty, ty(list_of(ItemType::Record("Cell".into())), true));
+    }
+
+    #[test]
+    fn a_bad_field_type_is_an_item_type_error() {
+        let e = parse("record E\n  a as 5\n").unwrap_err().render();
+        assert_eq!(
+            e,
+            "line 2: a as 5. Expected number, text, truth or a record name."
+        );
     }
 
     #[test]
@@ -426,8 +445,8 @@ mod tests {
             "line 1: record E. record E needs at least one field under it."
         );
         assert_eq!(
-            e("record E\n  a as list of number\n"),
-            "line 2: a as list of number. A record field is a number, text or truth."
+            e("record E\n  a as 5\n"),
+            "line 2: a as 5. Expected number, text, truth or a record name."
         );
     }
 
