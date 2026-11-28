@@ -273,7 +273,8 @@ mod tests {
             Push(A),
             AddressOf(A, Data::Desc(4)),
         ]);
-        after.extend([Push(A), Call("show_value".into()), Call("flush".into())]);
+        after.extend([Push(A), Const(A, 7), Push(A)]);
+        after.extend([Call("show_value".into()), Call("flush".into())]);
         let o = with_cursor(input.as_bytes(), after);
         let text = |bytes| String::from_utf8(bytes).unwrap();
         (o.status, text(o.stdout), text(o.stderr))
@@ -366,6 +367,7 @@ mod file_tests {
             AddressOf(A, Data::Desc(list)),
             Push(A),
         ]);
+        body.extend([Const(A, 7), Push(A)]);
         body.extend([Call("show_value".into()), Call("flush".into())]);
         let mut m = program(body, &[b"e.csv\0", b"data/e.csv"]);
         m.descs = descs.descs;
@@ -530,6 +532,7 @@ mod file_tests {
         body.extend([Const(A, 7), Push(A), LoadSlot(A, 1), Push(A)]);
         body.extend([Call("table_rows".into()), Push(A)]);
         body.extend([AddressOf(A, Data::Desc(list)), Push(A)]);
+        body.extend([Const(A, 7), Push(A)]);
         body.extend([Call("show_value".into()), Call("flush".into())]);
         let mut m = program(body, &[text.as_bytes(), b"e.csv"]);
         m.descs = descs.descs;

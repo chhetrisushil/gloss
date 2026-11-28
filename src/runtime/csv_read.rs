@@ -719,6 +719,8 @@ pub(super) mod tests {
             after.extend([
                 AddressOf(A, Data::Desc(1)),
                 Push(A),
+                Const(A, 7),
+                Push(A),
                 Call("show_value".into()),
             ]);
             after.extend([
