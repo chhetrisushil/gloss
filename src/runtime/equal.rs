@@ -1,23 +1,52 @@
 //! Comparing two values of one type by its descriptor (see `ir::Desc`): a record field by
-//! field, a list item by item. Nothing here recurses (lists hold records, records scalars).
+//! field, a list item by item. Nothing here recurses `equal_values` keeps its pending
+//! pairs on a work list (`work.rs`).
 
 use super::asm::Asm;
-use crate::ir::Cond::{Eq, Ge, Ne};
+use crate::ir::Cond::{Eq, Ge, Gt, Ne};
 use crate::ir::Reg::{self, A, B};
-use crate::ir::{Function, Inst::*, IntOp, Shift};
+use crate::ir::{Data, Function, Global, Inst::*, IntOp, Label, Shift};
 
 /// Loads the word at `base + offset` into `to`.
 fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
     s.i(Load { to, base, offset });
 }
 
-/// Calls `callee` with this routine's three arguments, and returns its answer.
-fn pass_on(s: &mut Asm, callee: &str) {
-    for arg in [1, 2, 3] {
-        s.push_arg(arg);
-    }
-    s.call(callee);
-    s.i(Return);
+/// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
+fn push_work(s: &mut Asm) {
+    s.i(StoreSlot(9, A));
+    s.push_slot(1);
+    s.push_slot(9);
+    s.push_const(0);
+    s.call("list_push");
+}
+
+/// Pops the last word of the work list into `slot`.
+fn pop_work(s: &mut Asm, slot: u32) {
+    s.push_slot(1);
+    s.call("work_pop");
+    s.i(StoreSlot(slot, A));
+}
+
+/// Jumps to `differ` unless the scalars in slots `a` and `b` are equal; `desc` is the slot that
+/// holds their descriptor. A text is compared by its bytes, a number or truth by its word.
+fn scalar_pair(s: &mut Asm, (a, b, desc): (u32, u32, u32), differ: Label) {
+    let (text, next) = (s.label(), s.label());
+    s.i(LoadSlot(A, desc));
+    load(s, A, A, 0);
+    s.i(Const(B, 1));
+    s.jump_if(Eq, text);
+    s.i(LoadSlot(A, a));
+    s.i(LoadSlot(B, b));
+    s.jump_if(Ne, differ);
+    s.i(Jump(next));
+    s.i(Mark(text));
+    s.push_slot(a);
+    s.push_slot(b);
+    s.call("text_equal");
+    s.i(Const(B, 0));
+    s.jump_if(Eq, differ);
+    s.i(Mark(next));
 }
 
 /// `equal_scalar(x, y, desc)`: a number or truth by value, a text by its bytes.
@@ -141,22 +170,92 @@ fn equal_list() -> Function {
     s.finish("equal_list", 3, 3)
 }
 
-/// `equal_values(x, y, desc)`: 1 when the two values of the type `desc` describes are equal.
+/// `equal_values(x, y, desc)`: 1 when the two values of the type `desc` describes are equal. The
+/// pending work is a stack of triples (x, y, descriptor) on a work list on the heap. A number,
+/// text or truth is compared at once; a record or list is still compared by `equal_fields` and
+/// `equal_list`.
+/// All compares share one work list, made by the first and emptied by each one; that is safe
+/// only because `equal_values` never calls itself. It is separate from the copies' work list.
+/// Slots: 1 the work list, 2 the address of `Global::EqualWork`, 3 y, 4 the descriptor, 5 x,
+/// 9 the word to push.
 fn equal_values() -> Function {
     let mut s = Asm::default();
-    let (record, list) = (s.label(), s.label());
-    s.i(LoadArg(A, 3));
+    let (again, done, differ, record, list, bad, reuse, made) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+    );
+    s.i(AddressOf(A, Data::Global(Global::EqualWork)));
+    s.i(StoreSlot(2, A));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 0));
+    s.jump_if(Ne, reuse);
+    s.push_const(16);
+    s.push_const(0);
+    s.call("list_new");
+    s.i(LoadSlot(B, 2));
+    s.i(Store {
+        base: B,
+        offset: 0,
+        from: A,
+    });
+    s.i(Jump(made));
+    s.i(Mark(reuse));
+    s.i(Const(B, 0));
+    s.i(Store {
+        base: A,
+        offset: 0,
+        from: B,
+    });
+    s.i(Mark(made));
+    s.i(StoreSlot(1, A));
+    for arg in [1, 2, 3] {
+        s.i(LoadArg(A, arg));
+        push_work(&mut s);
+    }
+    s.i(Mark(again));
+    s.i(LoadSlot(A, 1));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 0));
+    s.jump_if(Eq, done);
+    for slot in [4, 3, 5] {
+        pop_work(&mut s, slot);
+    }
+    s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 0);
     s.i(Const(B, 3));
     s.jump_if(Eq, record);
     s.i(Const(B, 4));
     s.jump_if(Eq, list);
-    pass_on(&mut s, "equal_scalar");
-    s.i(Mark(record));
-    pass_on(&mut s, "equal_fields");
-    s.i(Mark(list));
-    pass_on(&mut s, "equal_list");
-    s.finish("equal_values", 3, 0)
+    // Any other kind than a number, text or truth is a bug: fail loudly (a read from address 0
+    // faults) rather than call two values equal.
+    s.i(Const(B, 2));
+    s.jump_if(Gt, bad);
+    scalar_pair(&mut s, (5, 3, 4), differ);
+    s.i(Jump(again));
+    s.i(Mark(bad));
+    s.i(Const(A, 0));
+    load(&mut s, A, A, 0);
+    for (kind, callee) in [(record, "equal_fields"), (list, "equal_list")] {
+        s.i(Mark(kind));
+        for slot in [5, 3, 4] {
+            s.push_slot(slot);
+        }
+        s.call(callee);
+        s.i(Const(B, 0));
+        s.jump_if(Ne, again);
+        s.i(Jump(differ));
+    }
+    s.i(Mark(done));
+    s.i(Const(A, 1));
+    s.i(Return);
+    s.i(Mark(differ));
+    s.finish("equal_values", 3, 9)
 }
 
 pub(super) fn routines() -> Vec<Function> {
