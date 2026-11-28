@@ -173,7 +173,7 @@ pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
 
 /// A feature used as a value must give one.
 pub fn as_value(ctx: &mut Ctx, e: &Expr, feature: &str, ty: Ty) -> Ty {
-    if ty != Ty::Nothing {
+    if ty != Ty::NoValue {
         return ty;
     }
     let msg =
@@ -183,7 +183,7 @@ pub fn as_value(ctx: &mut Ctx, e: &Expr, feature: &str, ty: Ty) -> Ty {
 
 /// `run` of a feature that gives a value: say how to use the value, from the user's own call.
 pub fn check_run(ctx: &mut Ctx, line: Line, feature: &str, inputs: &[Expr], ty: &Ty) {
-    if matches!(ty, Ty::Nothing | Ty::Error) {
+    if matches!(ty, Ty::NoValue | Ty::Error) {
         return;
     }
     let args: Vec<String> = inputs.iter().map(print::expr).collect();

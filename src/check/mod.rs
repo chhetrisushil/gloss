@@ -31,7 +31,8 @@ pub enum Ty {
         table: String,
         record: String,
     },
-    Nothing,
+    /// A feature that gives no value.
+    NoValue,
     /// `T or nothing`: the value, or no value.
     Maybe(Box<Ty>),
     Error,
