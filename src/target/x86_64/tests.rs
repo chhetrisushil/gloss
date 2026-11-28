@@ -89,6 +89,7 @@ fn every_global_prints_its_name() {
         (Global::TraceState, "trace_state"),
         (Global::CopyWork, "copy_work"),
         (Global::EqualWork, "equal_work"),
+        (Global::ShowWork, "show_work"),
     ];
     for (g, name) in names {
         let x = X::Lea(R::Rax, Mem::Rip(Sym::Global(g)));

@@ -3,7 +3,7 @@
 
 use crate::ir::{
     COPY_WORK_BYTES, Data, EQUAL_WORK_BYTES, Global, IO_BUF_BYTES, Module, NUMBER_BUF_BYTES,
-    TEST_STATE_BYTES, TRACE_STATE_BYTES, rodata,
+    SHOW_WORK_BYTES, TEST_STATE_BYTES, TRACE_STATE_BYTES, rodata,
 };
 use std::collections::HashMap;
 
@@ -18,7 +18,7 @@ const MAP_LIMIT: i64 = 1 << 40;
 const GLOBAL_BASE: u64 = 0x2000_0000;
 
 /// The globals in the order they are laid out, the same as the executable's.
-pub(crate) const GLOBALS: [Global; 15] = [
+pub(crate) const GLOBALS: [Global; 16] = [
     Global::HeapNext,
     Global::HeapEnd,
     Global::StackLimit,
@@ -34,6 +34,7 @@ pub(crate) const GLOBALS: [Global; 15] = [
     Global::TraceState,
     Global::CopyWork,
     Global::EqualWork,
+    Global::ShowWork,
 ];
 
 fn global_size(g: Global) -> u64 {
@@ -43,6 +44,7 @@ fn global_size(g: Global) -> u64 {
         Global::TraceState => TRACE_STATE_BYTES as u64,
         Global::CopyWork => COPY_WORK_BYTES as u64,
         Global::EqualWork => EQUAL_WORK_BYTES as u64,
+        Global::ShowWork => SHOW_WORK_BYTES as u64,
         Global::OutBuf | Global::InBuf => IO_BUF_BYTES as u64,
         Global::HeapNext
         | Global::HeapEnd
