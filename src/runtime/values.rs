@@ -369,18 +369,68 @@ fn field_name(s: &mut Asm, index: u32) {
     load(s, A, A, 24);
 }
 
+/// Loads item `index` (a slot) of the list whose items block is in slot 12 into slot 8.
+fn item(s: &mut Asm, index: u32) {
+    s.i(LoadSlot(A, index));
+    s.i(Shift(Shift::Left, 3));
+    s.i(LoadSlot(B, 12));
+    s.i(Int(IntOp::Add));
+    load(s, A, A, 0);
+    s.i(StoreSlot(8, A));
+}
+
+/// `out_type_name(desc)`: the name of the type `desc` describes, as `empty list of` writes it
+/// after the words: `number`, `text`, `truth`, a record's name, or `list of` and the item
+/// type's name, to any depth. A list never holds a maybe, so none is named here. Slot 1 is the
+/// descriptor being named.
+fn out_type_name() -> Function {
+    let mut s = Asm::default();
+    let (again, base) = (s.label(), s.label());
+    s.i(LoadArg(A, 1));
+    s.i(StoreSlot(1, A));
+    s.i(Mark(again));
+    kind_of(&mut s, 1);
+    s.i(Const(B, i64::from(DESC_LIST)));
+    s.jump_if(Ne, base);
+    out_const(&mut s, LIST_OF);
+    s.i(LoadSlot(A, 1));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(1, A));
+    s.i(Jump(again));
+    s.i(Mark(base));
+    for (kind, text) in [
+        (DESC_NUMBER, NUMBER),
+        (DESC_TEXT, TEXT),
+        (DESC_TRUTH, TRUTH),
+    ] {
+        let next = s.label();
+        kind_of(&mut s, 1);
+        s.i(Const(B, i64::from(kind)));
+        s.jump_if(Ne, next);
+        out_const(&mut s, text);
+        s.i(Return);
+        s.i(Mark(next));
+    }
+    s.i(LoadSlot(A, 1));
+    load(&mut s, A, A, 8);
+    s.i(Push(A));
+    s.call("out_text");
+    s.finish("out_type_name", 1, 1)
+}
+
 /// `show_value(value, desc, line)`: a record, a list, or a scalar, of any depth. The pending
 /// work is a stack of entries on a work list on the heap, so nothing recurses. An entry is
 /// either `show (value, desc, nested)` or `write text`, told apart by a tag word. A scalar is
 /// written at once. A record writes its leading scalar fields at once, then pushes the rest in
-/// reverse so they come out in order. A nested record is in parentheses, and a text is in
-/// quotes unless it is the whole value shown.
+/// reverse so they come out in order; a list does the same with its items. A nested record or
+/// non-empty list is in parentheses, an empty list never, and a text is in quotes unless it is
+/// the whole value shown.
 /// All shows share one work list, made by the first and emptied by each one; that is safe only
 /// because `show_value` never calls itself. It is separate from the copies' and compares'.
 /// `line` is the source line an out-of-memory failure names.
 /// Slots: 1 the work list, 2 the address of `Global::ShowWork`, 3 the descriptor, 4 the value,
-/// 5 nested (and the tag), 6 the field index, 7 the field count, 8 a field's value, 9 the word
-/// to push, 10 a field's descriptor, 11 the index while pushing.
+/// 5 nested (and the tag), 6 the field or item index, 7 the count, 8 a field's or item's value,
+/// 9 the word to push, 10 its descriptor, 11 the index while pushing, 12 a list's items.
 fn show_value() -> Function {
     let mut s = Asm::default();
     let (again, done, plain, reuse, made, record, list, quoted) = (
@@ -394,6 +444,16 @@ fn show_value() -> Function {
         s.label(),
     );
     let (open, fields, first, defer, last, backward, no_comma, close) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+    );
+    let (filled, bare, items, one, behind, from_last, back, no_separator) = (
         s.label(),
         s.label(),
         s.label(),
@@ -470,10 +530,80 @@ fn show_value() -> Function {
     s.call("show_in_record");
     s.i(Jump(again));
     s.i(Mark(list));
-    s.push_slot(4);
-    s.push_slot(3);
-    s.call("show_list");
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(7, A));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(12, A));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(10, A));
+    s.i(LoadSlot(A, 7));
+    s.i(Const(B, 0));
+    s.jump_if(Ne, filled);
+    // An empty list is never in parentheses: `empty list of` and the item type's name.
+    out_const(&mut s, EMPTY_LIST);
+    s.push_slot(10);
+    s.call("out_type_name");
     s.i(Jump(again));
+    s.i(Mark(filled));
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, bare);
+    out_const(&mut s, OPEN);
+    s.i(Mark(bare));
+    out_const(&mut s, LIST_OF);
+    s.i(Const(A, 0));
+    s.i(StoreSlot(6, A));
+    s.i(Mark(items));
+    s.i(LoadSlot(A, 6));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, close);
+    kind_of(&mut s, 10);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Ge, behind);
+    s.i(LoadSlot(A, 6));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, one);
+    out_const(&mut s, COMMA_SPACE);
+    s.i(Mark(one));
+    item(&mut s, 6);
+    s.push_slot(8);
+    s.push_slot(10);
+    s.call("show_in_record");
+    s.i(LoadSlot(A, 6));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(6, A));
+    s.i(Jump(items));
+    // An item that is not a scalar: it and every item after it go on the work list, last
+    // first, each with its comma.
+    s.i(Mark(behind));
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, from_last);
+    s.i(AddressOf(A, Data::Text(CLOSE)));
+    push_write(&mut s);
+    s.i(Mark(from_last));
+    s.i(LoadSlot(A, 7));
+    s.i(AddImm(A, -1));
+    s.i(StoreSlot(11, A));
+    s.i(Mark(back));
+    s.i(LoadSlot(A, 11));
+    s.i(LoadSlot(B, 6));
+    s.jump_if(Lt, again);
+    item(&mut s, 11);
+    push_show(&mut s, 1, 8, 10);
+    s.i(LoadSlot(A, 11));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, no_separator);
+    s.i(AddressOf(A, Data::Text(COMMA_SPACE)));
+    push_write(&mut s);
+    s.i(Mark(no_separator));
+    s.i(LoadSlot(A, 11));
+    s.i(AddImm(A, -1));
+    s.i(StoreSlot(11, A));
+    s.i(Jump(back));
     s.i(Mark(record));
     s.i(LoadSlot(A, 5));
     s.i(Const(B, 0));
@@ -555,7 +685,7 @@ fn show_value() -> Function {
     out_const(&mut s, CLOSE);
     s.i(Jump(again));
     s.i(Mark(done));
-    s.finish("show_value", 3, 11)
+    s.finish("show_value", 3, 12)
 }
 
 pub(super) fn routines() -> Vec<Function> {
@@ -565,6 +695,7 @@ pub(super) fn routines() -> Vec<Function> {
         show_fields(),
         show_list(),
         show_value(),
+        out_type_name(),
     ]
 }
 
