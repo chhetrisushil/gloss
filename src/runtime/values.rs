@@ -3,11 +3,12 @@
 use super::asm::Asm;
 use super::copy::load;
 use super::{
-    CLOSE, COMMA_SPACE, EMPTY_LIST, LIST_OF, NO, NUMBER, OPEN, QUOTE, SPACE, TEXT, TRUTH, WITH, YES,
+    CLOSE, COMMA_SPACE, EMPTY_LIST, LIST_OF, NO, NOTHING, NUMBER, OPEN, QUOTE, SPACE, TEXT, TRUTH,
+    WITH, YES,
 };
 use crate::ir::Cond::{Eq, Ge, Le, Lt, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{DESC_LIST, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
+use crate::ir::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, Inst::*, IntOp, Shift};
 
 /// Writes the runtime text `n` to standard output.
@@ -249,6 +250,8 @@ fn out_type_name() -> Function {
 /// reverse so they come out in order; a list does the same with its items. A nested record or
 /// non-empty list is in parentheses, an empty list never, and a text is in quotes unless it is
 /// the whole value shown.
+/// A `T or nothing` writes `nothing` when it is 0 and otherwise shows as a `T`, reading the word
+/// of a number's or truth's one-word box first.
 /// All shows share one work list, made by the first and emptied by each one; that is safe only
 /// because `show_value` never calls itself. It is separate from the copies' and compares'.
 /// `line` is the source line an out-of-memory failure names.
@@ -287,6 +290,7 @@ fn show_value() -> Function {
         s.label(),
         s.label(),
     );
+    let (dispatch, maybe, some, boxed) = (s.label(), s.label(), s.label(), s.label());
     s.i(AddressOf(A, Data::Global(Global::ShowWork)));
     s.i(StoreSlot(2, A));
     load(&mut s, A, A, 0);
@@ -333,7 +337,10 @@ fn show_value() -> Function {
     for slot in [4, 3, 5] {
         pop_work(&mut s, slot);
     }
+    s.i(Mark(dispatch));
     kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_MAYBE)));
+    s.jump_if(Eq, maybe);
     s.i(Const(B, i64::from(DESC_RECORD)));
     s.jump_if(Eq, record);
     s.i(Const(B, i64::from(DESC_LIST)));
@@ -353,6 +360,28 @@ fn show_value() -> Function {
     s.push_slot(3);
     s.call("show_in_record");
     s.i(Jump(again));
+    // A `T or nothing`: `nothing` is 0; any other is shown as a `T`. A number or truth is the
+    // address of a one-word box, so its word is read first.
+    s.i(Mark(maybe));
+    s.i(LoadSlot(A, 4));
+    s.i(Const(B, 0));
+    s.jump_if(Ne, some);
+    out_const(&mut s, NOTHING);
+    s.i(Jump(again));
+    s.i(Mark(some));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(3, A));
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_NUMBER)));
+    s.jump_if(Eq, boxed);
+    s.i(Const(B, i64::from(DESC_TRUTH)));
+    s.jump_if(Ne, dispatch);
+    s.i(Mark(boxed));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(4, A));
+    s.i(Jump(dispatch));
     s.i(Mark(list));
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 0);
