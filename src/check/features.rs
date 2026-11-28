@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::expr::{report, ty_of};
-use super::types::fits;
 use super::uses::{self, Exits};
 use super::walking::called;
 use super::{Ctx, FeatureInfo, Ty, order, stmt};
@@ -48,10 +47,16 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
         .collect();
     for group in order::components(&edges) {
         let cyclic = group.len() > 1 || edges[group[0]].contains(&group[0]);
-        // A changing pass settles a result or moves it to an earlier give's type, at most once
-        // per give; two more passes see no change and cover features with no give.
+        // Every changing pass changes at least one result. A result changes at most twice
+        // by growing (`Error`, then `T`, then `T or nothing`) and otherwise only by moving to
+        // an earlier give's type, at most once per give. So `2 * features + gives` passes can
+        // change something; two more see no change and cover features with no give.
         let gives: usize = group.iter().map(|&i| gives_in(&features[i].body)).sum();
-        let passes = if cyclic { gives + 2 } else { 1 };
+        let passes = if cyclic {
+            2 * group.len() + gives + 2
+        } else {
+            1
+        };
         let mut converged = false;
         for _ in 0..passes {
             let mut changed = false;
@@ -103,7 +108,9 @@ fn gives_in(body: &[Stmt]) -> usize {
 pub fn check_result(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo, kept: usize) {
     // A cycle is reported even beside unrelated errors, unless a give already has its own.
     // A feature merely waiting on a broken one is not in a cycle; the broken one reports itself.
-    let unknown = checked.cycle || (checked.result == Ty::Error && ctx.diags.len() == kept);
+    let only_nothing = checked.gives.iter().all(|(_, t)| *t == Ty::NothingLit);
+    let unknown = !only_nothing
+        && (checked.cycle || (checked.result == Ty::Error && ctx.diags.len() == kept));
     if unknown && reaches_itself(ctx, &f.name) {
         let name = &f.name;
         let msg =
@@ -152,9 +159,18 @@ pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
         }
         return;
     }
-    let mut known = checked.gives.iter().filter(|(_, t)| *t != Ty::Error);
+    let strip = |t: &Ty| match t {
+        Ty::Maybe(inner) => (**inner).clone(),
+        _ => t.clone(),
+    };
+    let mut known = checked
+        .gives
+        .iter()
+        .filter(|(_, t)| !matches!(t, Ty::Error | Ty::NothingLit));
     if let Some((first, want)) = known.next() {
-        for (line, got) in known.filter(|(_, t)| !fits(t, want)) {
+        // `nothing` and `T or nothing` agree with `T`, in any order.
+        let same = |t: &Ty| strip(t) == strip(want);
+        for (line, got) in known.filter(|(_, t)| !same(t)) {
             let msg = format!(
                 "Every give in {} must give the same type: line {first} gives {}, this line gives {}",
                 f.name,
@@ -163,6 +179,14 @@ pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
             );
             error(*line, msg);
         }
+    }
+    let only_nothing = checked.gives.iter().all(|(_, t)| *t == Ty::NothingLit);
+    if let (Some((line, _)), true) = (checked.gives.first(), only_nothing) {
+        let msg = format!(
+            "cannot work out what {} gives; add a give with a value",
+            f.name
+        );
+        error(*line, msg);
     }
     if !checked.gives.is_empty() && !uses::diverges(&f.body, Exits::Give) {
         error(
@@ -326,5 +350,95 @@ mod tests {
             diags(p),
             ["line 2: run f with 1, 2. f gives a number; use it, as in set result to f with 1, 2."]
         );
+    }
+
+    fn result_of(text: &str, feature: &str) -> String {
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).unwrap();
+        let info = crate::check::check(&program, &src)
+            .types
+            .expect("checks clean");
+        info.features[feature].result.described()
+    }
+
+    const FIND: &str = "record Student\n  name as text\n  marks as number\nfeature find\n  needs students as list of Student, wanted as text\n  for each s in students\n    if name of s is wanted\n      give s\n  give nothing\nfeature start\n  set students to list of (Student with name \"Asha\", marks 82)\n  set hit to find with students, \"Ravi\"\n  show hit\n";
+
+    #[test]
+    fn find_gives_student_or_nothing() {
+        assert_eq!(result_of(FIND, "find"), "Student or nothing");
+        let first = FIND.replace(
+            "  for each s in students\n    if name of s is wanted\n      give s\n  give nothing\n",
+            "  if wanted is \"\"\n    give nothing\n  for each s in students\n    give s\n  give nothing\n",
+        );
+        assert_eq!(result_of(&first, "find"), "Student or nothing");
+        let wrong = FIND.replace("  give nothing\nfeature start", "  give 3\nfeature start");
+        assert_eq!(
+            diags(&wrong),
+            [
+                "line 9: give 3. Every give in find must give the same type: line 8 gives Student, this line gives a number."
+            ]
+        );
+    }
+
+    #[test]
+    fn give_nothing_alone() {
+        let p = "feature start\n  show (find with 1)\nfeature find\n  needs n as number\n  if n is 1\n    give nothing\n  give nothing\n";
+        assert_eq!(
+            diags(p),
+            ["line 6: give nothing. cannot work out what find gives; add a give with a value."]
+        );
+    }
+
+    #[test]
+    fn recursive_results_converge() {
+        let p = "feature start\n  show (f with 3)\nfeature f\n  needs n as number\n  if n is 0\n    give 1\n  if n is 1\n    give nothing\n  give f with n - 1\n";
+        assert_eq!(result_of(p, "f"), "number or nothing");
+        let insert = "record Node\n  value as number\n  left as Node or nothing\nfeature insert\n  needs tree as Node or nothing, v as number\n  if tree is nothing\n    give Node with value v, left nothing\n  set t to tree\n  give insert with tree, v\nfeature start\n  show 1\n";
+        assert_eq!(result_of(insert, "insert"), "Node");
+    }
+
+    #[test]
+    fn gives_into_a_maybe_result_are_boxed() {
+        use crate::ast::stmt::StmtKind as K;
+        let p = "feature f\n  needs n as number\n  if n is 0\n    give n\n  give nothing\nfeature h\n  needs n as number\n  if n is 1\n    give yes\n  give nothing\nfeature g\n  needs n as number\n  give n\nfeature start\n  show (f with 1), (g with 1), (h with 1)\n";
+        let src = crate::source::Source::new(p);
+        let program = crate::parse_source(&src).unwrap();
+        let info = crate::check::check(&program, &src).types.expect("clean");
+        let gives = |name: &str| {
+            let mut ids = Vec::new();
+            let f = program.features().find(|f| f.name == name).unwrap();
+            crate::ast::walk::for_each_stmt(&f.body, &mut |s| {
+                if let K::Give(v) = &s.kind {
+                    ids.push(v.id);
+                }
+            });
+            ids
+        };
+        let f = gives("f");
+        assert!(info.boxed.contains(&f[0]));
+        assert!(!info.boxed.contains(&f[1]));
+        assert!(info.boxed.contains(&gives("h")[0]));
+        assert!(!info.boxed.contains(&gives("h")[1]));
+        assert!(!info.boxed.contains(&gives("g")[0]));
+    }
+
+    #[test]
+    fn a_ring_passes_nothing_to_every_feature() {
+        // `a` gives nothing, `b1` to `b6` each give the next, `c` gives a number and closes the
+        // ring: the number reaches the ring first and `nothing` must travel round after it.
+        let mut p = String::from("feature start\n  show (a with 1)\n");
+        p += "feature a\n  needs n as number\n  if n is 0\n    give nothing\n  give b1 with n\n";
+        for i in 1..=6 {
+            let next = if i == 6 {
+                "c".to_string()
+            } else {
+                format!("b{}", i + 1)
+            };
+            p += &format!("feature b{i}\n  needs n as number\n  give {next} with n\n");
+        }
+        p += "feature c\n  needs n as number\n  if n is 1\n    give 1\n  give a with n\n";
+        for f in ["a", "b1", "b6", "c"] {
+            assert_eq!(result_of(&p, f), "number or nothing");
+        }
     }
 }
