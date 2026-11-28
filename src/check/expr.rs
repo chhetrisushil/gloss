@@ -67,6 +67,8 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Text(_) => Ty::Text,
         ExprKind::Truth(_) => Ty::Truth,
         ExprKind::Name(name) => name_type(ctx, env, e, name),
+        // Task 5 types the literal; until then it has no type and no diagnostic.
+        ExprKind::Nothing(_) => Ty::Error,
         ExprKind::Shown if env.in_test => Ty::List(Box::new(Ty::Text)),
         ExprKind::Shown => report(ctx, e, "shown can only be used inside a test".into(), None),
         ExprKind::EmptyList(item) => {

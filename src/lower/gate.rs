@@ -4,7 +4,7 @@
 use crate::ast::program::{FieldDecl, Program};
 use crate::ast::stmt::Stmt;
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
-use crate::ast::{ItemType, Line};
+use crate::ast::{ExprKind, ItemType, Line};
 use crate::check::{Ty, TypeInfo};
 
 /// Whether a type holds a `Maybe`, or a list inside a list.
@@ -36,9 +36,10 @@ pub(crate) fn first_nested(program: &Program, types: &TypeInfo) -> Option<Line> 
     let mut body = |stmts: &[Stmt]| {
         for_each_stmt(stmts, &mut |s| {
             for_each_expr_of(&s.kind, &mut |e| {
-                if let Some(Some(ty)) = types.expr_types.get(e.id.0 as usize)
-                    && nested(ty)
-                {
+                let typed = matches!(types.expr_types.get(e.id.0 as usize),
+                    Some(Some(ty)) if nested(ty));
+                // The literal may have no recorded type, so it is counted as it is written.
+                if typed || matches!(e.kind, ExprKind::Nothing(_)) {
                     lines.push(e.line);
                 }
             });
@@ -75,6 +76,12 @@ mod tests {
         // the checker until Task 6; the empty list takes the same path, through its type.)
         let built = "feature start\n  set g to empty list of list of number\n  show 1\n";
         assert_eq!(first(built), Some(2));
+    }
+
+    #[test]
+    fn a_nothing_literal_is_counted_even_without_a_type() {
+        let text = "record Cell\n  value as number\nfeature start\n  show 1\n  show nothing\n";
+        assert_eq!(first(text), Some(5));
     }
 
     #[test]

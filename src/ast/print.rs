@@ -18,6 +18,8 @@ pub fn expr_with(e: &Expr, sub: &dyn Fn(&Expr) -> Option<String>) -> String {
         K::Name(n) => n.clone(),
         K::Shown => "shown".into(),
         K::EmptyList(t) => format!("empty list of {}", item_type_text(t)),
+        K::Nothing(None) => "nothing".into(),
+        K::Nothing(Some(t)) => format!("nothing as {}", item_type_text(t)),
         K::Paren(x) => format!("({})", expr(x)),
         K::FieldOf { field, of } => format!("{field} of {}", expr(of)),
         K::Fact { fact, of } => format!("{} of {}", fact_word(*fact), expr(of)),

@@ -79,7 +79,8 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         | ExprKind::Truth(_)
         | ExprKind::Name(_)
         | ExprKind::Shown
-        | ExprKind::EmptyList(_) => Vec::new(),
+        | ExprKind::EmptyList(_)
+        | ExprKind::Nothing(_) => Vec::new(),
     }
 }
 

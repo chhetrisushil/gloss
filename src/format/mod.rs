@@ -183,6 +183,12 @@ mod tests {
     }
 
     #[test]
+    fn nothing_forms_round_trip() {
+        let text = "feature start\n  set head to nothing as Cell\n  set head to Cell with value 3, next head\n  set grid to list of (list of 1, 2), (list of 3, 4)\n  if head is not nothing\n    show 1\n  if head is nothing\n    show 2\n";
+        assert_eq!(fmt(text), text);
+    }
+
+    #[test]
     fn rewrites() {
         assert_eq!(
             fmt("feature start\n  set t to 1\n  set t to t + 2\n  set t to 3 * t\n  show t\n"),

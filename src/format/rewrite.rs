@@ -40,7 +40,13 @@ fn expr(e: &mut Expr) {
         (K::Paren(x), Some(before)) => {
             let bare = matches!(
                 x.kind,
-                K::Name(_) | K::Number(_) | K::Text(_) | K::Truth(_) | K::Shown | K::Paren(_)
+                K::Name(_)
+                    | K::Number(_)
+                    | K::Text(_)
+                    | K::Truth(_)
+                    | K::Shown
+                    | K::Nothing(_)
+                    | K::Paren(_)
             );
             bare && std::mem::discriminant(&x.kind) != before
         }

@@ -218,6 +218,11 @@ impl Parser<'_> {
             Some(Tok::Name(name)) => self.reject_open_form(&name).map(|()| K::Name(name))?,
             Some(Tok::RecordName(name)) => return Err(self.record_value_error(&name)),
             Some(Tok::Kw(Kw::Empty)) => self.empty_list()?,
+            Some(Tok::Kw(Kw::Nothing)) => K::Nothing(if self.eat_kw(Kw::As) {
+                Some(self.parse_item_type()?)
+            } else {
+                None
+            }),
             Some(Tok::Sym(Sym::LParen)) => self.parenthesized()?,
             Some(other) => {
                 let found = format!("Expected a value but found {other}");
@@ -406,6 +411,21 @@ mod tests {
         };
         let big = std::thread::Builder::new().stack_size(64 << 20);
         big.spawn(run).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn nothing_and_nothing_as_parse() {
+        assert_eq!(sx("nothing"), "nothing");
+        assert_eq!(sx("nothing as Cell"), "(nothing Cell)");
+        // A type, not a conversion: `primary` reads it before `converted` can.
+        assert_eq!(sx("nothing as number"), "(nothing number)");
+        assert_eq!(sx("nothing as list of Cell"), "(nothing list of Cell)");
+    }
+
+    #[test]
+    fn is_not_nothing_is_a_comparison() {
+        assert_eq!(sx("head is nothing"), "(is head nothing)");
+        assert_eq!(sx("head is not nothing"), "(is-not head nothing)");
     }
 
     #[test]
