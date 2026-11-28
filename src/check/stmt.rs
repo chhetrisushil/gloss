@@ -124,13 +124,8 @@ impl Walk<'_, '_> {
 
     /// Like `ty`, for a value that is needed: a `T or nothing` is an error to check first.
     fn value(&mut self, e: &Expr) -> Ty {
-        match self.ty(e) {
-            Ty::Maybe(_) => {
-                let msg = narrow::needs_check(&print::expr(e));
-                self.report(e.line, msg, None)
-            }
-            t => t,
-        }
+        let t = self.ty(e);
+        narrow::require_value(self.ctx, &self.vars, e, t)
     }
 
     /// Like `ty`, for a value that may be a bare `nothing` checked against a wanted type.
@@ -204,7 +199,7 @@ impl Walk<'_, '_> {
                 }
             },
             Target::Item { position, of } => {
-                let p = self.ty(position);
+                let p = self.value(position);
                 if !matches!(p, Ty::Number | Ty::Error) {
                     let msg = format!(
                         "The position in item must be a number; {} is {}",
@@ -236,7 +231,7 @@ impl Walk<'_, '_> {
                 *inner
             }
             Ty::Maybe(_) => {
-                let msg = narrow::needs_check(&target_text(of));
+                let msg = narrow::needs_check(&target_text(of), narrow::target_path(of).is_some());
                 self.report(line, msg, None)
             }
             t => t,
@@ -263,7 +258,7 @@ impl Walk<'_, '_> {
             );
             self.report(line, msg, None);
         }
-        let t = self.target_ty(line, target);
+        let t = self.holder(line, target);
         let name = target_text(target);
         match (&t, target) {
             (Ty::Number | Ty::Error, _) => {}
@@ -548,7 +543,7 @@ impl Walk<'_, '_> {
             return;
         }
         let v = self.ty(value);
-        let t = self.target_ty(line, &Target::Var(list.into()));
+        let t = self.holder(line, &Target::Var(list.into()));
         let unchecked = narrow::unchecked(value, &v, &t.item().unwrap_or(Ty::Error), &self.vars);
         let Some(item) = t.item() else {
             if t != Ty::Error {

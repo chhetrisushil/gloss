@@ -60,6 +60,17 @@ pub fn report_at(ctx: &mut Ctx, line: Line, problem: String, suggest: Option<&st
 pub fn type_of(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
     let ty = infer(ctx, env, e, types);
     let ty = narrow::read(ctx, env.checked, env.vars, e, ty);
+    record(e, ty, types)
+}
+
+/// Like `type_of`, for a path judged by its declared type, as `is nothing` and `is` do: a
+/// check already made on it does not make it a `T`.
+fn type_declared(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
+    let ty = infer(ctx, env, e, types);
+    record(e, ty, types)
+}
+
+fn record(e: &Expr, ty: Ty, types: &mut Vec<Option<Ty>>) -> Ty {
     let slot = e.id.0 as usize;
     if types.len() <= slot {
         types.resize(slot + 1, None);
@@ -71,10 +82,8 @@ pub fn type_of(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) 
 /// Like `type_of`, for an operand that must be a value: a `T or nothing` is reported once, on
 /// the operand, and is an error, so the expression around it stays silent.
 pub(crate) fn type_value(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
-    match type_of(ctx, env, e, types) {
-        Ty::Maybe(_) => report(ctx, e, narrow::needs_check(&print::expr(e)), None),
-        t => t,
-    }
+    let t = type_of(ctx, env, e, types);
+    narrow::require_value(ctx, env.vars, e, t)
 }
 
 /// The message for a bare `nothing` where no type is known, as in `set best to nothing as R`
@@ -168,8 +177,11 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         }
         ExprKind::Compare { op, left, right } => {
             let is = matches!(op, CompareOp::Is | CompareOp::IsNot);
-            let one = |ctx: &mut Ctx, x, types: &mut Vec<Option<Ty>>| match is {
-                true => type_of_loose(ctx, env, x, types),
+            let one = |ctx: &mut Ctx, x: &Expr, types: &mut Vec<Option<Ty>>| match is {
+                true if matches!(x.kind, ExprKind::Nothing(None)) => {
+                    type_of_loose(ctx, env, x, types)
+                }
+                true => type_declared(ctx, env, x, types),
                 false => type_value(ctx, env, x, types),
             };
             let (l, r) = (one(ctx, left, types), one(ctx, right, types));
