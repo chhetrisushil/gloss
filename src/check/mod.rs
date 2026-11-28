@@ -4,6 +4,7 @@ mod features;
 mod flow;
 mod mutation;
 pub mod names;
+mod narrow;
 mod order;
 pub mod rules;
 mod saving;
@@ -86,6 +87,8 @@ pub struct TypeInfo {
     /// Each expression of type number or truth that is stored, passed or compared where a
     /// `T or nothing` is wanted. Lowering puts exactly these in a box.
     pub boxed: BTreeSet<ExprId>,
+    /// Each read of a `T or nothing` path inside a check, recorded in `expr_types` as `T`.
+    pub narrowed: BTreeSet<ExprId>,
     /// One entry per test, in source order.
     pub tests: Vec<TestInfo>,
 }
@@ -103,6 +106,7 @@ pub struct Ctx<'a> {
     pub pending: usize,
     pub names: BTreeMap<ExprId, NameKind>,
     pub boxed: BTreeSet<ExprId>,
+    pub narrowed: BTreeSet<ExprId>,
     features: HashMap<&'a str, &'a FeatureDecl>,
     declared: HashMap<&'a str, &'static str>,
 }
@@ -128,6 +132,7 @@ impl<'a> Ctx<'a> {
             pending: 0,
             names: BTreeMap::new(),
             boxed: BTreeSet::new(),
+            narrowed: BTreeSet::new(),
             features,
             declared,
         }
@@ -198,6 +203,7 @@ fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
     saving::check_saving(ctx);
     info.names = std::mem::take(&mut ctx.names);
     info.boxed = std::mem::take(&mut ctx.boxed);
+    info.narrowed = std::mem::take(&mut ctx.narrowed);
     info
 }
 
