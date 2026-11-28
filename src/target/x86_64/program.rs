@@ -7,13 +7,14 @@ use super::encode::encode;
 use super::inst::{Sym, X};
 use super::lower::lower_function;
 use crate::ir::{
-    self, Global, IO_BUF_BYTES, Module, NUMBER_BUF_BYTES, TEST_STATE_BYTES, TRACE_STATE_BYTES,
+    self, COPY_WORK_BYTES, Global, IO_BUF_BYTES, Module, NUMBER_BUF_BYTES, TEST_STATE_BYTES,
+    TRACE_STATE_BYTES,
 };
 use crate::target::elf::{Image, RODATA_BASE, write};
 
 /// The globals in the order the executable lays them out; `irsim` lays them out the same
 /// way (a test in `irsim/memory.rs` checks the order and the sizes).
-pub(crate) const GLOBALS: [Global; 13] = [
+pub(crate) const GLOBALS: [Global; 14] = [
     Global::HeapNext,
     Global::HeapEnd,
     Global::StackLimit,
@@ -27,6 +28,7 @@ pub(crate) const GLOBALS: [Global; 13] = [
     Global::NumBuf,
     Global::TestState,
     Global::TraceState,
+    Global::CopyWork,
 ];
 
 pub(crate) fn global_size(g: Global) -> usize {
@@ -34,6 +36,7 @@ pub(crate) fn global_size(g: Global) -> usize {
         Global::NumBuf => NUMBER_BUF_BYTES,
         Global::TestState => TEST_STATE_BYTES,
         Global::TraceState => TRACE_STATE_BYTES,
+        Global::CopyWork => COPY_WORK_BYTES,
         Global::OutBuf | Global::InBuf => IO_BUF_BYTES,
         Global::HeapNext
         | Global::HeapEnd
@@ -135,9 +138,9 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
         .get("_start")
         .ok_or("the module has no _start function")?;
     let (rodata, symbols) = rodata(m);
-    // `TestState` and `TraceState` are the last globals, so leaving one out moves no other
-    // one. Only a test (or trace) executable refers to its own; a real one stays as M3 laid
-    // it out.
+    // `TestState`, `TraceState` and `CopyWork` are the last globals, so leaving one out moves
+    // no other one. Only an executable that uses one lays it out; a program that never copies
+    // stays as M3 laid it out.
     let uses = |global| {
         m.functions
             .iter()
@@ -145,12 +148,14 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
             .any(|i| matches!(i, ir::Inst::AddressOf(_, ir::Data::Global(g)) if *g == global))
     };
     let (uses_test_state, uses_trace_state) = (uses(Global::TestState), uses(Global::TraceState));
+    let uses_copy_work = uses(Global::CopyWork);
     let mut globals = HashMap::new();
     let mut data_size = 0;
     for g in GLOBALS {
         let unused = match g {
             Global::TestState => !uses_test_state,
             Global::TraceState => !uses_trace_state,
+            Global::CopyWork => !uses_copy_work,
             _ => false,
         };
         if unused {

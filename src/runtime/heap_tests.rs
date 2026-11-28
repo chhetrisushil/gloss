@@ -2,7 +2,7 @@
 
 use super::tests::{program, run};
 use crate::ir::Reg::{A, B};
-use crate::ir::{Data, Inst, Inst::*, Module};
+use crate::ir::{Data, Global, Inst, Inst::*, IntOp, Module};
 
 /// A word of a block: a number or truth, a runtime text by index, or the block in a slot.
 pub(super) enum W {
@@ -124,6 +124,37 @@ impl Heap {
             });
         }
         self.body.extend([Push(A), Call("out_number".into())]);
+    }
+
+    /// Puts the heap pointer in a new slot; the slot.
+    pub fn mark(&mut self) -> u32 {
+        self.slots += 1;
+        self.body.extend([
+            AddressOf(A, Data::Global(Global::HeapNext)),
+            Load {
+                to: A,
+                base: A,
+                offset: 0,
+            },
+            StoreSlot(self.slots, A),
+        ]);
+        self.slots
+    }
+
+    /// Prints the bytes the heap has grown by since `mark` (a number: that many ten-thousandths).
+    pub fn print_growth(&mut self, mark: u32) {
+        self.body.extend([
+            AddressOf(A, Data::Global(Global::HeapNext)),
+            Load {
+                to: A,
+                base: A,
+                offset: 0,
+            },
+            LoadSlot(B, mark),
+            Int(IntOp::Sub),
+            Push(A),
+            Call("out_number".into()),
+        ]);
     }
 
     /// Calls `routine` on the block in slot `block` and prints its result as a number.
