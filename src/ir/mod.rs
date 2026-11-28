@@ -152,6 +152,9 @@ pub enum Global {
     /// The address of the work list every `equal_values` shares (0 until the first compare).
     /// See `EQUAL_WORK_BYTES`.
     EqualWork,
+    /// The address of the work list every `show_value` shares (0 until the first `show` of a
+    /// record or list). See `SHOW_WORK_BYTES`.
+    ShowWork,
 }
 
 /// The size in bytes of `Global::OutBuf` and of `Global::InBuf`.
@@ -168,6 +171,9 @@ pub const COPY_WORK_BYTES: usize = 16;
 
 /// The size in bytes of `Global::EqualWork`.
 pub const EQUAL_WORK_BYTES: usize = 8;
+
+/// The size in bytes of `Global::ShowWork`.
+pub const SHOW_WORK_BYTES: usize = 8;
 
 /// The size in bytes of `Global::TraceState`.
 pub const TRACE_STATE_BYTES: usize = 32;
@@ -191,6 +197,7 @@ impl Global {
             Global::TraceState => "trace_state",
             Global::CopyWork => "copy_work",
             Global::EqualWork => "equal_work",
+            Global::ShowWork => "show_work",
         }
     }
 }
