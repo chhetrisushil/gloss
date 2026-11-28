@@ -133,7 +133,144 @@ pub(crate) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::stmt::StmtKind;
     use crate::source::Source;
+
+    /// The condition of the first `if` in a feature body.
+    fn cond(text: &str) -> Expr {
+        let src = Source::new(&format!("feature start\n  if {text}\n    show 1\n"));
+        let program = crate::parse_source(&src).unwrap();
+        match &program.features().next().unwrap().body[0].kind {
+            StmtKind::If { branches, .. } => branches[0].0.clone(),
+            _ => panic!("not an if"),
+        }
+    }
+
+    fn key(root: &str, steps: &[Step]) -> PathKey {
+        PathKey {
+            root: root.into(),
+            steps: steps.to_vec(),
+        }
+    }
+
+    #[test]
+    fn keys_follow_names_fields_and_items() {
+        let of = |t: &str| facts(&cond(&format!("{t} is not nothing"))).when_true.pop();
+        let field = |f: &str| Step::Field(f.into());
+        assert_eq!(of("c"), Some(key("c", &[])));
+        assert_eq!(of("next of c"), Some(key("c", &[field("next")])));
+        let item = |p: &str| Step::Item(p.into());
+        assert_eq!(
+            of("(next of item 2 of cs)"),
+            Some(key("cs", &[item("2"), field("next")]))
+        );
+        assert_eq!(
+            of("next of item i of cs"),
+            Some(key("cs", &[item("i"), field("next")]))
+        );
+        // A position that can change meaning, and a call, are not paths.
+        assert_eq!(of("next of item (i + 1) of cs"), None);
+        assert_eq!(of("next of (f with 1)"), None);
+        let ExprKind::Compare { left, .. } = cond("c is 1").kind else {
+            panic!("not a comparison")
+        };
+        let vars = BTreeMap::from([("c".to_string(), Ty::Number)]);
+        assert!(key_of(&left, &vars).is_some());
+        assert!(key_of(&left, &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn facts_say_what_a_condition_proves() {
+        let f = |t: &str| {
+            let f = facts(&cond(t));
+            (f.when_true, f.when_false)
+        };
+        let (x, nx) = (key("x", &[]), key("x", &[Step::Field("next".into())]));
+        assert_eq!(f("x is not nothing"), (vec![x.clone()], vec![]));
+        assert_eq!(f("x is nothing"), (vec![], vec![x.clone()]));
+        assert_eq!(f("nothing is x"), (vec![], vec![x.clone()]));
+        assert_eq!(f("not (x is nothing)"), (vec![x.clone()], vec![]));
+        assert_eq!(f("not (x is not nothing)"), (vec![], vec![x.clone()]));
+        let both = f("x is not nothing and next of x is not nothing and y is nothing");
+        assert_eq!(both, (vec![x, nx], vec![]));
+        assert_eq!(f("x is not nothing or y is not nothing"), (vec![], vec![]));
+        assert_eq!(f("x is 3"), (vec![], vec![]));
+        assert_eq!(f("nothing is nothing"), (vec![], vec![]));
+    }
+
+    const CELL: &str =
+        "record Cell\n  value as number\n  left as Cell or nothing\n  right as Cell or nothing\n";
+    /// `c` is always a cell; `m` may be nothing.
+    fn run(lines: &str) -> Vec<String> {
+        let start = "  set c to Cell with value 1, left nothing, right nothing\n  set m to nothing as Cell\n  show c, m\n";
+        let text = format!("{CELL}feature start\n{start}{lines}");
+        crate::check_source(&text)
+            .iter()
+            .map(|d| d.render())
+            .collect()
+    }
+
+    #[test]
+    fn a_check_covers_a_path_and_no_other() {
+        let under = |body: &str| format!("  if right of c is not nothing\n{body}");
+        assert!(run(&under("    show value of right of c\n")).is_empty());
+        // Another path under the same root is not covered, and nor is a path inside it.
+        assert!(!run(&under("    show value of left of c\n")).is_empty());
+        assert!(!run(&under("    show value of right of right of c\n")).is_empty());
+        let deep = "  if right of c is not nothing\n    if right of right of c is not nothing\n      show value of right of right of c\n";
+        assert!(run(deep).is_empty());
+    }
+
+    #[test]
+    fn a_check_holds_in_its_block_only() {
+        assert!(run("  if m is not nothing\n    show value of m\n").is_empty());
+        assert!(!run("  if m is not nothing\n    show 1\n  show value of m\n").is_empty());
+        assert!(!run("  if m is nothing\n    show value of m\n").is_empty());
+        let after = "  if m is nothing\n    show 0\n  otherwise\n    show value of m\n";
+        assert!(run(after).is_empty());
+        let inner =
+            "  if m is not nothing\n    if 1 is 2\n      show value of m\n    show value of m\n";
+        assert!(run(inner).is_empty());
+    }
+
+    #[test]
+    fn otherwise_after_is_nothing() {
+        let hit = "record Student\n  marks as number\nfeature start\n  set hit to nothing as Student\n  show hit\n";
+        let chain =
+            |c: &str| format!("{hit}  if {c}\n    show 0\n  otherwise\n    show marks of hit\n");
+        assert_eq!(crate::check_source(&chain("hit is nothing")), []);
+        // An `if` that is not a test of nothing proves nothing for its `otherwise`.
+        assert_eq!(crate::check_source(&chain("1 is 2")).len(), 1);
+        let more = format!(
+            "{hit}  if 1 is 2\n    show 0\n  otherwise if hit is nothing\n    show 1\n  otherwise\n    show marks of hit\n"
+        );
+        assert_eq!(crate::check_source(&more), []);
+        let earlier = format!(
+            "{hit}  if hit is nothing\n    show 0\n  otherwise if 1 is 2\n    show marks of hit\n"
+        );
+        assert_eq!(crate::check_source(&earlier), []);
+    }
+
+    #[test]
+    fn repeat_while_checks_its_body() {
+        let list = "  repeat while right of c is not nothing\n    show value of right of c\n    add 1 to value of c\n";
+        assert!(run(list).is_empty());
+        assert!(!run("  repeat while 1 is 2\n    show value of m\n").is_empty());
+        assert!(
+            !run("  repeat while m is not nothing\n    show 1\n  show value of m\n").is_empty()
+        );
+    }
+
+    #[test]
+    fn the_rest_of_an_and_is_checked() {
+        let and = |c: &str| run(&format!("  if {c}\n    show 1\n"));
+        assert!(and("m is not nothing and value of m is 3").is_empty());
+        assert!(and("not (m is nothing) and value of m is 3").is_empty());
+        // The check only reaches the parts after it, and `or` proves nothing.
+        assert_eq!(and("value of m is 3 and m is not nothing").len(), 1);
+        assert_eq!(and("m is not nothing or value of m is 3").len(), 1);
+        assert_eq!(and("m is nothing and value of m is 3").len(), 1);
+    }
 
     #[test]
     fn the_linked_list_checks_and_its_reads_are_recorded() {

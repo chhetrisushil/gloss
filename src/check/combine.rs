@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::expr::{Env, needs_a_type, report, report_at, ty_of, type_of, type_of_loose};
+use super::narrow;
 use super::types::fits;
 use super::{Ctx, Ty, similar};
 use crate::ast::print;
@@ -102,8 +103,32 @@ pub fn type_args(ctx: &mut Ctx, env: &Env, es: &[Expr], types: &mut Vec<Option<T
         .collect()
 }
 
-pub fn type_all(ctx: &mut Ctx, env: &Env, es: &[Expr], types: &mut Vec<Option<Ty>>) -> Vec<Ty> {
-    es.iter().map(|x| type_of(ctx, env, x, types)).collect()
+/// Types the parts of an `and` or `or`, left to right. In an `and`, each part is read with
+/// the checks of the parts before it.
+pub fn type_all(
+    ctx: &mut Ctx,
+    env: &Env,
+    es: &[Expr],
+    types: &mut Vec<Option<Ty>>,
+    is_and: bool,
+) -> Vec<Ty> {
+    let mut checked = env.checked.clone();
+    let mut tys = Vec::new();
+    for x in es {
+        tys.push(type_of(
+            ctx,
+            &Env {
+                checked: &checked,
+                ..*env
+            },
+            x,
+            types,
+        ));
+        if is_and {
+            checked.add(&narrow::facts(x).when_true);
+        }
+    }
+    tys
 }
 
 pub fn names(list: &[&str]) -> String {
