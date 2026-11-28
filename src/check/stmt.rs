@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 mod prepass;
 
 use super::expr::{self, Env};
-use super::narrow::{self, Checked, PathKey};
+use super::narrow::{self, Checked};
 use super::rules::target_text;
 use super::types::fits;
 use super::{Ctx, FeatureInfo, LoopVar, Ty, similar};
@@ -391,24 +391,21 @@ impl Walk<'_, '_> {
                 // A check holds in a block: the true facts of its own condition, and the false
                 // facts of the conditions before it.
                 let outer = self.checked.clone();
-                let mut earlier: Vec<PathKey> = Vec::new();
-                for (cond, body) in branches {
+                let conds: Vec<&Expr> = branches.iter().map(|(c, _)| c).collect();
+                for (i, (cond, body)) in branches.iter().enumerate() {
+                    self.checked = narrow::chain(&outer, &conds, i, false);
                     self.condition(cond.line, cond, "if");
-                    let facts = narrow::facts(cond);
-                    self.checked.add(&earlier);
-                    self.checked.add(&facts.when_true);
+                    self.checked = narrow::chain(&outer, &conds, i, true);
                     self.stmts(body);
-                    self.checked = outer.clone();
-                    earlier.extend(facts.when_false);
                 }
-                self.checked.add(&earlier);
+                self.checked = narrow::chain(&outer, &conds, conds.len(), true);
                 self.stmts(otherwise.as_deref().unwrap_or_default());
                 self.checked = outer;
             }
             StmtKind::RepeatWhile { cond, body } => {
                 self.condition(stmt.line, cond, "repeat while");
                 let outer = self.checked.clone();
-                self.checked.add(&narrow::facts(cond).when_true);
+                self.checked = outer.with(&narrow::facts(cond).when_true);
                 self.in_loop(body);
                 self.checked = outer;
             }

@@ -111,6 +111,27 @@ impl Checked {
     pub(crate) fn add(&mut self, keys: &[PathKey]) {
         self.0.extend_from_slice(keys);
     }
+
+    /// These checks and `keys` as well.
+    pub(crate) fn with(&self, keys: &[PathKey]) -> Checked {
+        let mut all = self.clone();
+        all.add(keys);
+        all
+    }
+}
+
+/// The checks in force at a point of an `if` chain whose conditions are `conds`: the false facts
+/// of the conditions before `i`, and for the block (not the condition) of `i` its own true facts.
+/// `i == conds.len()` is the `otherwise` block.
+pub(crate) fn chain(outer: &Checked, conds: &[&Expr], i: usize, block: bool) -> Checked {
+    let mut all = outer.clone();
+    for earlier in &conds[..i] {
+        all.add(&facts(earlier).when_false);
+    }
+    match conds.get(i) {
+        Some(own) if block => all.with(&facts(own).when_true),
+        _ => all,
+    }
 }
 
 /// The message for a `T or nothing` used where a value is needed. It names the check that
@@ -462,6 +483,39 @@ mod tests {
             .collect();
         let want = "line 21: run need with (find with c). The input x of need is Cell; (find with c) is Cell or nothing.";
         assert_eq!(got, [want]);
+    }
+
+    #[test]
+    fn a_variable_set_from_a_checked_read_has_the_type_of_the_read() {
+        let set = "  if m is not nothing\n    set v to value of m\n";
+        let count = format!("{set}    show count of v\n");
+        let want = "line 11: show count of v. count of works on lists and tables; v is a number.";
+        assert_eq!(run(&count), [want]);
+        let again = format!("{set}    set v to \"text now\"\n    show v\n");
+        let want = "line 11: set v to \"text now\". v is a number, so it cannot be set to text (line 10 made it a number).";
+        assert_eq!(run(&again), [want]);
+        // A variable set to the checked name is a Cell, not a maybe.
+        assert_eq!(
+            run("  if m is not nothing\n    set v to m\n    show value of v\n"),
+            Vec::<String>::new()
+        );
+        // A loop variable over a checked list has the item type.
+        let list = "feature start\n  set xs to nothing as list of number\n  show xs\n  if xs is not nothing\n    for each x in xs\n      set y to x\n      show count of y\n";
+        let got = crate::check_source(list);
+        let want = "line 7: show count of y. count of works on lists and tables; y is a number.";
+        assert_eq!(got.iter().map(|d| d.render()).collect::<Vec<_>>(), [want]);
+    }
+
+    #[test]
+    fn an_otherwise_if_condition_has_the_false_facts_before_it() {
+        let chain = |first: &str| {
+            let body =
+                format!("  if {first}\n    show 0\n  otherwise if value of m is 3\n    show 1\n");
+            run(&body)
+        };
+        assert_eq!(chain("m is nothing"), Vec::<String>::new());
+        let want = "line 11: otherwise if value of m is 3. m may be nothing here. Check it with if m is not nothing first.";
+        assert_eq!(chain("1 is 2"), [want]);
     }
 
     #[test]
