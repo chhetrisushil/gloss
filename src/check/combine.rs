@@ -15,6 +15,8 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
         if let Some(msg) = nothing_problem(ctx, &l, &r) {
             return report(ctx, e, msg, None);
         }
+        ctx.mark_boxed(l.0, &l.1, &r.1);
+        ctx.mark_boxed(r.0, &r.1, &l.1);
         (!fits(&l.1, &r.1) && !fits(&r.1, &l.1)).then(|| {
             format!(
                 "{word} compares two values of the same type; {} is {} and {} is {}",
@@ -161,6 +163,8 @@ pub fn call_type(
                 )
             };
             report_at(ctx, line, msg, None);
+        } else {
+            ctx.mark_boxed(arg, got, &want);
         }
     }
     match results.get(feature) {
@@ -208,6 +212,8 @@ pub fn record_type(ctx: &mut Ctx, e: &Expr, record: &str, given: &[(&str, &Expr,
                 )
             };
             report(ctx, e, msg, None);
+        } else {
+            ctx.mark_boxed(arg, got, &want);
         }
     }
     // A misspelt field is the field its suggestion names, so that one is not also missing.

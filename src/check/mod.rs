@@ -13,10 +13,10 @@ mod types;
 pub mod uses;
 mod walking;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::ExprId;
 use crate::ast::program::{FeatureDecl, Program};
+use crate::ast::{Expr, ExprId};
 use crate::diag::{self, Diagnostic};
 use crate::source::Source;
 
@@ -83,6 +83,9 @@ pub struct TypeInfo {
     pub features: BTreeMap<String, FeatureInfo>,
     /// What each `Name` expression refers to.
     pub names: BTreeMap<ExprId, NameKind>,
+    /// Each expression of type number or truth that is stored, passed or compared where a
+    /// `T or nothing` is wanted. Lowering puts exactly these in a box.
+    pub boxed: BTreeSet<ExprId>,
     /// One entry per test, in source order.
     pub tests: Vec<TestInfo>,
 }
@@ -99,6 +102,7 @@ pub struct Ctx<'a> {
     /// How many times a feature result that is still unknown was looked up.
     pub pending: usize,
     pub names: BTreeMap<ExprId, NameKind>,
+    pub boxed: BTreeSet<ExprId>,
     features: HashMap<&'a str, &'a FeatureDecl>,
     declared: HashMap<&'a str, &'static str>,
 }
@@ -123,8 +127,17 @@ impl<'a> Ctx<'a> {
             diags: Vec::new(),
             pending: 0,
             names: BTreeMap::new(),
+            boxed: BTreeSet::new(),
             features,
             declared,
+        }
+    }
+
+    /// Records that `e`, of type `got`, is stored where `want` is wanted, so lowering boxes it
+    /// when `want` is `T or nothing` and `got` is a plain number or truth.
+    pub fn mark_boxed(&mut self, e: &Expr, got: &Ty, want: &Ty) {
+        if types::boxes(got, want) {
+            self.boxed.insert(e.id);
         }
     }
 
@@ -184,6 +197,7 @@ fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
     walking::check_walking(ctx);
     saving::check_saving(ctx);
     info.names = std::mem::take(&mut ctx.names);
+    info.boxed = std::mem::take(&mut ctx.boxed);
     info
 }
 
