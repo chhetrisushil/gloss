@@ -11,6 +11,7 @@ impl Ty {
             Ty::List(item) => format!("list of {}", item.describe()),
             Ty::Table { table, .. } => format!("table {table}"),
             Ty::Nothing => "nothing".into(),
+            Ty::Maybe(inner) => format!("{} or nothing", inner.describe()),
             Ty::Error => "an error".into(),
         }
     }
@@ -29,6 +30,7 @@ impl Ty {
     pub fn norm(self) -> Ty {
         match self {
             Ty::Table { record, .. } => Ty::List(Box::new(Ty::Record(record))),
+            Ty::Maybe(inner) => Ty::Maybe(Box::new(inner.norm())),
             other => other,
         }
     }
@@ -64,5 +66,16 @@ mod tests {
         assert_eq!(Ty::Text.described(), "text");
         assert_eq!(list.described(), "a list of number");
         assert_eq!(table.described(), "the table es");
+    }
+
+    #[test]
+    fn maybe_describes_and_has_no_item() {
+        let cell = Ty::Maybe(Box::new(Ty::Record("Cell".into())));
+        assert_eq!(cell.describe(), "Cell or nothing");
+        assert_eq!(cell.described(), "Cell or nothing");
+        assert_eq!(cell.item(), None);
+        let grid = Ty::List(Box::new(Ty::List(Box::new(Ty::Number))));
+        assert_eq!(grid.describe(), "list of list of number");
+        assert_eq!(cell.clone().norm(), cell);
     }
 }
