@@ -68,6 +68,15 @@ pub fn type_of(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) 
     ty
 }
 
+/// Like `type_of`, for an operand that must be a value: a `T or nothing` is reported once, on
+/// the operand, and is an error, so the expression around it stays silent.
+pub(crate) fn type_value(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
+    match type_of(ctx, env, e, types) {
+        Ty::Maybe(_) => report(ctx, e, narrow::needs_check(&print::expr(e)), None),
+        t => t,
+    }
+}
+
 /// The message for a bare `nothing` where no type is known, as in `set best to nothing as R`
 /// with `R` the first record declared, or `number` when there is none.
 pub(crate) fn needs_a_type(var: &str, ctx: &Ctx) -> String {
@@ -119,20 +128,21 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         }
         ExprKind::Paren(inner) => type_of(ctx, env, inner, types),
         ExprKind::FieldOf { field, of } => {
-            let t = type_of(ctx, env, of, types);
+            let t = type_value(ctx, env, of, types);
             field_type(ctx, e, field, of, t)
         }
         ExprKind::Fact { fact, of } => {
-            let t = type_of(ctx, env, of, types);
+            let t = type_value(ctx, env, of, types);
             fact_type(ctx, e, *fact, of, t)
         }
         ExprKind::ItemOf { position, of } => {
-            let p = type_of(ctx, env, position, types);
-            let t = type_of(ctx, env, of, types);
+            let p = type_value(ctx, env, position, types);
+            let t = type_value(ctx, env, of, types);
             item_of_type(ctx, e, (position, p), (of, t))
         }
         ExprKind::Remainder { of, by } => {
-            let (a, b) = (type_of(ctx, env, of, types), type_of(ctx, env, by, types));
+            let a = type_value(ctx, env, of, types);
+            let b = type_value(ctx, env, by, types);
             let (a, b) = (
                 number_only(ctx, e, "remainder of", of, a),
                 number_only(ctx, e, "remainder of", by, b),
@@ -144,35 +154,33 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             }
         }
         ExprKind::Negate(inner) => {
-            let t = type_of(ctx, env, inner, types);
+            let t = type_value(ctx, env, inner, types);
             number_only(ctx, e, "negation", inner, t)
         }
         ExprKind::Convert { value, to } => {
-            let t = type_of(ctx, env, value, types);
+            let t = type_value(ctx, env, value, types);
             convert_type(ctx, e, *to, value, t)
         }
         ExprKind::Binary { op, left, right } => {
-            let (l, r) = (
-                type_of(ctx, env, left, types),
-                type_of(ctx, env, right, types),
-            );
+            let l = type_value(ctx, env, left, types);
+            let r = type_value(ctx, env, right, types);
             binary_type(ctx, e, *op, (left, l), (right, r))
         }
         ExprKind::Compare { op, left, right } => {
             let is = matches!(op, CompareOp::Is | CompareOp::IsNot);
             let one = |ctx: &mut Ctx, x, types: &mut Vec<Option<Ty>>| match is {
                 true => type_of_loose(ctx, env, x, types),
-                false => type_of(ctx, env, x, types),
+                false => type_value(ctx, env, x, types),
             };
             let (l, r) = (one(ctx, left, types), one(ctx, right, types));
             combine::compare_type(ctx, e, *op, (left, l), (right, r))
         }
         ExprKind::IsNumber { value, negated } => {
-            let t = type_of(ctx, env, value, types);
+            let t = type_value(ctx, env, value, types);
             combine::is_number_type(ctx, e, value, *negated, t)
         }
         ExprKind::Not(inner) => {
-            let t = type_of(ctx, env, inner, types);
+            let t = type_value(ctx, env, inner, types);
             combine::condition_type(ctx, e, "not works on a condition", &[(inner, t)])
         }
         ExprKind::And(parts) | ExprKind::Or(parts) => {

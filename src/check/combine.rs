@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::expr::{Env, needs_a_type, report, report_at, ty_of, type_of, type_of_loose};
+use super::expr::{Env, needs_a_type, report, report_at, ty_of, type_of_loose, type_value};
 use super::narrow;
 use super::types::fits;
 use super::{Ctx, Ty, similar};
@@ -115,15 +115,11 @@ pub fn type_all(
     let mut checked = env.checked.clone();
     let mut tys = Vec::new();
     for x in es {
-        tys.push(type_of(
-            ctx,
-            &Env {
-                checked: &checked,
-                ..*env
-            },
-            x,
-            types,
-        ));
+        let env = Env {
+            checked: &checked,
+            ..*env
+        };
+        tys.push(type_value(ctx, &env, x, types));
         if is_and {
             checked.add(&narrow::facts(x).when_true);
         }
