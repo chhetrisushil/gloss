@@ -12,7 +12,7 @@ fn push_work(s: &mut Asm) {
     s.i(StoreSlot(9, A));
     s.push_slot(1);
     s.push_slot(9);
-    s.push_const(0);
+    s.push_arg(4);
     s.call("list_push");
 }
 
@@ -71,7 +71,7 @@ fn element_equal(s: &mut Asm, (a_slot, b_slot): (u32, u32), differ: Label) {
     s.i(Mark(next));
 }
 
-/// `equal_values(x, y, desc)`: 1 when the two values of the type `desc` describes are equal, at
+/// `equal_values(x, y, desc, line)`: 1 when the two values of the type `desc` describes are equal, at
 /// any depth. The pending work is a stack of triples (x, y, descriptor) on a work list on the
 /// heap. A `T or nothing` is equal to another only if both are `nothing`, or neither is and the
 /// `T`s are equal; a record is compared field by field and a list by count, then item by item.
@@ -79,6 +79,7 @@ fn element_equal(s: &mut Asm, (a_slot, b_slot): (u32, u32), differ: Label) {
 /// first difference ends the walk with 0.
 /// All compares share one work list, made by the first and emptied by each one; that is safe
 /// only because `equal_values` never calls itself. It is separate from the copies' work list.
+/// `line` is the source line an out-of-memory failure names.
 /// Slots: 1 the work list, 2 the address of `Global::EqualWork`, 3 y, 4 the descriptor, 5 x,
 /// 7 the field or item count, 8 the index, 9 the word to push, 10 and 11 the items (or the
 /// fields) of y and x, 12 the element's descriptor, 13 and 14 an element of x and of y.
@@ -121,7 +122,7 @@ fn equal_values() -> Function {
     s.i(Const(B, 0));
     s.jump_if(Ne, reuse);
     s.push_const(16);
-    s.push_const(0);
+    s.push_arg(4);
     s.call("list_new");
     s.i(LoadSlot(B, 2));
     s.i(Store {
@@ -248,7 +249,7 @@ fn equal_values() -> Function {
     s.i(Const(A, 1));
     s.i(Return);
     s.i(Mark(differ));
-    s.finish("equal_values", 3, 14)
+    s.finish("equal_values", 4, 14)
 }
 
 pub(super) fn routines() -> Vec<Function> {
@@ -270,6 +271,8 @@ mod tests {
             AddressOf(A, Data::Text(u32::from(x != y))),
             Push(A),
             AddressOf(A, Data::Desc(0)),
+            Push(A),
+            Const(A, 7),
             Push(A),
             Call("equal_values".into()),
             Push(A),

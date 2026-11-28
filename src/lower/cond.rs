@@ -77,7 +77,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// Both values are pushed for `equal_values` with the descriptor of their type.
+    /// Both values are pushed for `equal_values` with the descriptor of their type and the line.
     fn compare_values(
         &mut self,
         negate: bool,
@@ -91,6 +91,8 @@ impl Lowerer<'_> {
         self.expr(right)?;
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
+        self.emit(Inst::Push(Reg::A));
+        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
         self.emit(Inst::Push(Reg::A));
         self.call("equal_values");
         if negate {
