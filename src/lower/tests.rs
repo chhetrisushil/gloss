@@ -1764,3 +1764,10 @@ fn a_comparison_of_records_passes_its_source_line() {
     let t = start_text(&lowered(rec).unwrap());
     assert!(t.contains("a = 6\n  push a\n  call equal_values"), "{t}");
 }
+
+#[test]
+fn a_show_of_a_record_passes_its_source_line() {
+    let rec = "record B\n  n as number\n\nfeature start\n  set a to B with n 1\n  show a\n";
+    let t = start_text(&lowered(rec).unwrap());
+    assert!(t.contains("a = 6\n  push a\n  call show_value"), "{t}");
+}

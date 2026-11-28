@@ -300,7 +300,8 @@ fn show_list() -> Function {
     s.finish("show_list", 2, 3)
 }
 
-/// `show_value(value, desc)`: a record, a list, or a scalar.
+/// `show_value(value, desc, line)`: a record, a list, or a scalar. `line` is for the out-of-memory
+/// failures of the work list that comes next.
 fn show_value() -> Function {
     let mut s = Asm::default();
     let (record, list) = (s.label(), s.label());
@@ -327,7 +328,7 @@ fn show_value() -> Function {
     s.push_arg(1);
     s.push_arg(2);
     s.call("show_list");
-    s.finish("show_value", 2, 0)
+    s.finish("show_value", 3, 0)
 }
 
 pub(super) fn routines() -> Vec<Function> {
@@ -392,6 +393,7 @@ mod tests {
             AddressOf(A, Data::Desc(at)),
             Push(A),
         ]);
+        body.extend([Const(A, 7), Push(A)]);
         body.extend([Call("show_value".into()), Call("flush".into())]);
         let mut m = program(body, texts);
         m.functions[0].slots = 1;
@@ -471,6 +473,7 @@ mod tests {
             AddressOf(A, Data::Desc(list)),
             Push(A),
         ]);
+        body.extend([Const(A, 7), Push(A)]);
         body.extend([Call("show_value".into()), Call("flush".into())]);
         let mut m = program(body, &[]);
         m.functions[0].slots = 1;

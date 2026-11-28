@@ -142,6 +142,7 @@ mod tests {
         ]);
         body.extend([Call("pretend_read".into()), Push(A)]);
         body.extend([AddressOf(A, Data::Desc(list)), Push(A)]);
+        body.extend([Const(A, 7), Push(A)]);
         body.extend([Call("show_value".into()), Call("flush".into())]);
         let texts: [&[u8]; 2] = [b"e.csv", file.map_or("", |f| f.1).as_bytes()];
         let mut m = program(body, &texts);
@@ -267,7 +268,7 @@ mod save_tests {
                     body.extend(push(Data::Desc(record)));
                     body.extend([Const(A, 7), Push(A), Call("pretend_read".into()), Push(A)]);
                     body.extend(push(Data::Desc(list)));
-                    body.push(Call("show_value".into()));
+                    body.extend([Const(A, 7), Push(A), Call("show_value".into())]);
                 }
                 Step::Word(at) => {
                     body.extend([LoadSlot(A, 1), AddImm(A, 24 * *at as i32 + 16)]);

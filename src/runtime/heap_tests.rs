@@ -81,7 +81,8 @@ impl Heap {
             LoadSlot(A, copy),
             Push(A),
         ]);
-        self.body.extend([at, Push(A), Call("show_value".into())]);
+        self.body
+            .extend([at, Push(A), Const(A, 7), Push(A), Call("show_value".into())]);
         self.call("flush", &[], desc, d)
     }
 
@@ -224,7 +225,7 @@ impl Heap {
             self.body.extend([LoadSlot(A, *s), Push(A)]);
         }
         self.body.extend([AddressOf(A, Data::Desc(desc)), Push(A)]);
-        if routine == "equal_values" {
+        if routine == "equal_values" || routine == "show_value" {
             self.body.extend([Const(A, 7), Push(A)]);
         }
         self.body.push(Call(routine.into()));
