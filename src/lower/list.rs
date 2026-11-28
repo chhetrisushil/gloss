@@ -14,6 +14,7 @@ const COUNT: i32 = 0;
 const ITEMS: i32 = 16;
 
 /// The position and list name of an item target on a list variable, `item p of xs`.
+#[allow(dead_code)] // Replaced by `place`; removed in the next change.
 pub fn item_target(target: &Target) -> Option<(&Expr, &str)> {
     match target {
         Target::Item { position, of } => match &**of {
@@ -29,6 +30,7 @@ const MIN_ROOM: usize = 4;
 
 impl Lowerer<'_> {
     /// The position, list name and field offset of `field of item p of xs`, a target.
+    #[allow(dead_code)] // Replaced by `place`; removed in the next change.
     pub fn item_field<'t>(&self, target: &'t Target) -> Option<(&'t Expr, &'t str, i32)> {
         let Target::Field { field, of } = target else {
             return None;
@@ -265,6 +267,7 @@ impl Lowerer<'_> {
     /// in the first slot returned (the second holds the whole position), and leaves its value
     /// in `a` and the new value in `b`. With a `field`, the address is that field's of the
     /// item's record.
+    #[allow(dead_code)] // Replaced by `place`; removed in the next change.
     pub fn load_item(
         &mut self,
         position: &Expr,
@@ -286,6 +289,7 @@ impl Lowerer<'_> {
     }
 
     /// Stores the value in `a` into the item whose address is in slot `at`.
+    #[allow(dead_code)] // Replaced by `place`; removed in the next change.
     pub fn store_item(&mut self, at: u32) {
         self.emit(Inst::Move {
             to: Reg::B,
