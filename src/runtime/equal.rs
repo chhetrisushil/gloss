@@ -1,17 +1,11 @@
-//! Comparing two values of one type by its descriptor (see `ir::Desc`): a record field by
-//! field, a list item by item. Nothing here recurses `equal_values` keeps its pending
-//! pairs on a work list (`work.rs`).
+//! Comparing two values of one type by its descriptor (see `ir::Desc`), at any depth. Nothing
+//! here recurses: `equal_values` keeps its pending pairs on a work list (`work.rs`).
 
 use super::asm::Asm;
-use super::copy::element;
+use super::copy::{element, load};
 use crate::ir::Cond::{Eq, Ge, Gt, Ne};
-use crate::ir::Reg::{self, A, B};
-use crate::ir::{Data, Function, Global, Inst::*, IntOp, Label, Shift};
-
-/// Loads the word at `base + offset` into `to`.
-fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
-    s.i(Load { to, base, offset });
-}
+use crate::ir::Reg::{A, B};
+use crate::ir::{Data, Function, Global, Inst::*, Label};
 
 /// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
 fn push_work(s: &mut Asm) {
@@ -50,70 +44,6 @@ fn scalar_pair(s: &mut Asm, (a, b, desc): (u32, u32, u32), differ: Label) {
     s.i(Mark(next));
 }
 
-/// `equal_scalar(x, y, desc)`: a number or truth by value, a text by its bytes.
-fn equal_scalar() -> Function {
-    let mut s = Asm::default();
-    let text = s.label();
-    s.i(LoadArg(A, 3));
-    load(&mut s, A, A, 0);
-    s.i(Const(B, 1));
-    s.jump_if(Eq, text);
-    s.i(LoadArg(A, 1));
-    s.i(LoadArg(B, 2));
-    s.i(Compare);
-    s.i(SetIf(Eq));
-    s.i(Return);
-    s.i(Mark(text));
-    s.push_arg(1);
-    s.push_arg(2);
-    s.call("text_equal");
-    s.i(Return);
-    s.finish("equal_scalar", 3, 0)
-}
-
-/// `equal_fields(x, y, desc)`: two records of one type, field by field. Slots: 1 the field
-/// index, 2 the field count.
-fn equal_fields() -> Function {
-    let mut s = Asm::default();
-    let (again, differ, done) = (s.label(), s.label(), s.label());
-    s.i(LoadArg(A, 3));
-    load(&mut s, A, A, 16);
-    s.i(StoreSlot(2, A));
-    s.i(Const(A, 0));
-    s.i(StoreSlot(1, A));
-    s.i(Mark(again));
-    s.i(LoadSlot(A, 1));
-    s.i(LoadSlot(B, 2));
-    s.jump_if(Ge, done);
-    for arg in [1, 2] {
-        s.i(LoadSlot(A, 1));
-        s.i(Shift(Shift::Left, 3));
-        s.i(LoadArg(B, arg));
-        s.i(Int(IntOp::Add));
-        load(&mut s, A, A, 0);
-        s.i(Push(A));
-    }
-    // The field's descriptor sits at `desc + 32 + 16 * i`.
-    s.i(LoadSlot(A, 1));
-    s.i(Shift(Shift::Left, 4));
-    s.i(LoadArg(B, 3));
-    s.i(Int(IntOp::Add));
-    load(&mut s, A, A, 32);
-    s.i(Push(A));
-    s.call("equal_scalar");
-    s.i(Const(B, 0));
-    s.jump_if(Eq, differ);
-    s.i(LoadSlot(A, 1));
-    s.i(AddImm(A, 1));
-    s.i(StoreSlot(1, A));
-    s.i(Jump(again));
-    s.i(Mark(done));
-    s.i(Const(A, 1));
-    s.i(Return);
-    s.i(Mark(differ));
-    s.finish("equal_fields", 3, 2)
-}
-
 /// Compares element `index` (slot 8) of the blocks in `a_slot` and `b_slot`, whose descriptor is
 /// in slot 12. A number, text or truth is compared at once (jumping to `differ` if unequal); a
 /// record, list or `T or nothing` goes on the work list as a triple.
@@ -143,17 +73,18 @@ fn element_equal(s: &mut Asm, (a_slot, b_slot): (u32, u32), differ: Label) {
 
 /// `equal_values(x, y, desc)`: 1 when the two values of the type `desc` describes are equal. The
 /// pending work is a stack of triples (x, y, descriptor) on a work list on the heap. A number,
-/// text or truth is compared at once, and so is each scalar item of a list; a record is still
-/// compared by `equal_fields`. A list is equal when it has the same count and every item is equal;
-/// the first difference ends the walk with 0.
+/// text or truth is compared at once, and so is each scalar field or item. A record is compared
+/// field by field and a list by count, then item by item; a field or item that is a record or
+/// list goes on the work list as a triple. The first difference ends the walk with 0.
 /// All compares share one work list, made by the first and emptied by each one; that is safe
 /// only because `equal_values` never calls itself. It is separate from the copies' work list.
 /// Slots: 1 the work list, 2 the address of `Global::EqualWork`, 3 y, 4 the descriptor, 5 x,
-/// 7 the item count, 8 the index, 9 the word to push, 10 and 11 the items of y and x, 12 the
-/// item descriptor, 13 and 14 an item of x and of y.
+/// 7 the field or item count, 8 the index, 9 the word to push, 10 and 11 the items of y and x, 12 the
+/// element descriptor, 13 and 14 an element of x and of y.
 fn equal_values() -> Function {
     let mut s = Asm::default();
-    let (again, done, differ, record, list, items, bad, reuse, made) = (
+    let (again, done, differ, record, list, items, fields, bad, reuse, made) = (
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -244,13 +175,24 @@ fn equal_values() -> Function {
     s.i(StoreSlot(8, A));
     s.i(Jump(items));
     s.i(Mark(record));
-    for slot in [5, 3, 4] {
-        s.push_slot(slot);
-    }
-    s.call("equal_fields");
-    s.i(Const(B, 0));
-    s.jump_if(Ne, again);
-    s.i(Jump(differ));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(7, A));
+    s.i(Const(A, 0));
+    s.i(StoreSlot(8, A));
+    s.i(Mark(fields));
+    s.i(LoadSlot(A, 8));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, again);
+    // The field's descriptor sits at `desc + 32 + 16 * i`.
+    element(&mut s, 4, 4);
+    load(&mut s, A, A, 32);
+    s.i(StoreSlot(12, A));
+    element_equal(&mut s, (5, 3), differ);
+    s.i(LoadSlot(A, 8));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(8, A));
+    s.i(Jump(fields));
     s.i(Mark(done));
     s.i(Const(A, 1));
     s.i(Return);
@@ -259,7 +201,7 @@ fn equal_values() -> Function {
 }
 
 pub(super) fn routines() -> Vec<Function> {
-    vec![equal_scalar(), equal_fields(), equal_values()]
+    vec![equal_values()]
 }
 
 #[cfg(test)]

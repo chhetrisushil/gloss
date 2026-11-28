@@ -54,6 +54,49 @@ fn a_long_list_of_lists_grows_the_work_list_and_still_compares_every_item() {
     assert_eq!(compare(|h| [a(h), b(h)], list_of_lists), DIFFER);
 }
 
+/// A record of a number and a list of numbers, and the descriptor of a list of it.
+fn with_list(d: &mut Module) -> [u32; 2] {
+    let number = d.desc(Desc::Number);
+    let numbers = d.desc(Desc::List(number));
+    let fields = vec![("n".into(), number), ("l".into(), numbers)];
+    let record = d.desc(Desc::Record {
+        name: "R".into(),
+        fields,
+    });
+    [record, d.desc(Desc::List(record))]
+}
+
+fn record(h: &mut Heap, items: &[i64]) -> u32 {
+    let list = h.list(&items.iter().map(|n| W::N(*n)).collect::<Vec<_>>());
+    h.block(&[W::N(7), W::S(list)])
+}
+
+#[test]
+fn records_with_list_fields_compare() {
+    let desc = |d: &mut Module| with_list(d)[0];
+    let same = compare(|h| [record(h, &[1, 2]), record(h, &[1, 2])], desc);
+    assert_eq!(same, EQUAL);
+    let item = compare(|h| [record(h, &[1, 2]), record(h, &[1, 3])], desc);
+    assert_eq!(item, DIFFER);
+    let count = compare(|h| [record(h, &[1, 2]), record(h, &[1, 2, 3])], desc);
+    assert_eq!(count, DIFFER);
+}
+
+#[test]
+fn lists_of_records_with_list_fields_compare() {
+    let desc = |d: &mut Module| with_list(d)[1];
+    let build = |last: i64| {
+        move |h: &mut Heap| {
+            let items = [record(h, &[1]), record(h, &[2, last])];
+            h.list(&items.map(W::S))
+        }
+    };
+    let (a, b) = (build(3), build(3));
+    assert_eq!(compare(|h| [a(h), b(h)], desc), EQUAL);
+    let (a, b) = (build(3), build(4));
+    assert_eq!(compare(|h| [a(h), b(h)], desc), DIFFER);
+}
+
 /// What the heap grows by for two compares, as the text of two numbers (ten-thousandths of
 /// bytes), of the two values `build` makes.
 fn growth(build: impl Fn(&mut Heap) -> [u32; 2], desc: impl Fn(&mut Module) -> u32) -> Vec<u8> {
