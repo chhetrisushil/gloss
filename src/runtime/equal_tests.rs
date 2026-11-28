@@ -97,6 +97,71 @@ fn lists_of_records_with_list_fields_compare() {
     assert_eq!(compare(|h| [a(h), b(h)], desc), DIFFER);
 }
 
+/// `Maybe` of a number or of a record of a number, by the descriptor `desc` makes.
+fn maybe(d: &mut Module, record: bool) -> u32 {
+    let number = d.desc(Desc::Number);
+    let fields = vec![("n".into(), number)];
+    let cell = d.desc(Desc::Record {
+        name: "C".into(),
+        fields,
+    });
+    d.desc(Desc::Maybe(if record { cell } else { number }))
+}
+
+/// Whether two values that may be nothing (`None`) are equal: a box holds a number, and a
+/// record holds one number, so each is built separately for each side.
+fn maybes(x: Option<i64>, y: Option<i64>, record: bool) -> Vec<u8> {
+    let build = |h: &mut Heap| {
+        [x, y].map(|v| match v {
+            Some(n) => h.block(&[W::N(n)]),
+            None => h.nothing(),
+        })
+    };
+    compare(build, |d| maybe(d, record))
+}
+
+#[test]
+fn nothing_equals_only_nothing() {
+    for record in [false, true] {
+        assert_eq!(maybes(None, None, record), EQUAL);
+        assert_eq!(maybes(None, Some(0), record), DIFFER);
+        assert_eq!(maybes(Some(0), None, record), DIFFER);
+        assert_eq!(maybes(Some(5), Some(5), record), EQUAL);
+        assert_eq!(maybes(Some(5), Some(6), record), DIFFER);
+    }
+}
+
+#[test]
+fn boxed_numbers_compare_by_value() {
+    // Two separate boxes of 5: equal although their addresses differ.
+    assert_eq!(maybes(Some(5), Some(5), false), EQUAL);
+    assert_eq!(maybes(Some(5), Some(6), false), DIFFER);
+}
+
+#[test]
+fn a_list_of_values_that_may_be_nothing_compares_each_item() {
+    let desc = |d: &mut Module| {
+        let item = maybe(d, false);
+        d.desc(Desc::List(item))
+    };
+    let build = |last: Option<i64>| {
+        move |h: &mut Heap| {
+            let mut items = vec![h.block(&[W::N(1)]), h.nothing()];
+            items.push(match last {
+                Some(n) => h.block(&[W::N(n)]),
+                None => h.nothing(),
+            });
+            h.list(&items.into_iter().map(W::S).collect::<Vec<_>>())
+        }
+    };
+    let (a, b) = (build(Some(2)), build(Some(2)));
+    assert_eq!(compare(|h| [a(h), b(h)], desc), EQUAL);
+    let (a, b) = (build(Some(2)), build(Some(3)));
+    assert_eq!(compare(|h| [a(h), b(h)], desc), DIFFER);
+    let (a, b) = (build(Some(2)), build(None));
+    assert_eq!(compare(|h| [a(h), b(h)], desc), DIFFER);
+}
+
 /// What the heap grows by for two compares, as the text of two numbers (ten-thousandths of
 /// bytes), of the two values `build` makes.
 fn growth(build: impl Fn(&mut Heap) -> [u32; 2], desc: impl Fn(&mut Module) -> u32) -> Vec<u8> {

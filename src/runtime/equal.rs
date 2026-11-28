@@ -71,19 +71,39 @@ fn element_equal(s: &mut Asm, (a_slot, b_slot): (u32, u32), differ: Label) {
     s.i(Mark(next));
 }
 
-/// `equal_values(x, y, desc)`: 1 when the two values of the type `desc` describes are equal. The
-/// pending work is a stack of triples (x, y, descriptor) on a work list on the heap. A number,
-/// text or truth is compared at once, and so is each scalar field or item. A record is compared
-/// field by field and a list by count, then item by item; a field or item that is a record or
-/// list goes on the work list as a triple. The first difference ends the walk with 0.
+/// `equal_values(x, y, desc)`: 1 when the two values of the type `desc` describes are equal, at
+/// any depth. The pending work is a stack of triples (x, y, descriptor) on a work list on the
+/// heap. A `T or nothing` is equal to another only if both are `nothing`, or neither is and the
+/// `T`s are equal; a record is compared field by field and a list by count, then item by item.
+/// Fields and items that are numbers, texts or truths are compared at once, with no triple. The
+/// first difference ends the walk with 0.
 /// All compares share one work list, made by the first and emptied by each one; that is safe
 /// only because `equal_values` never calls itself. It is separate from the copies' work list.
 /// Slots: 1 the work list, 2 the address of `Global::EqualWork`, 3 y, 4 the descriptor, 5 x,
-/// 7 the field or item count, 8 the index, 9 the word to push, 10 and 11 the items of y and x, 12 the
-/// element descriptor, 13 and 14 an element of x and of y.
+/// 7 the field or item count, 8 the index, 9 the word to push, 10 and 11 the items (or the
+/// fields) of y and x, 12 the element's descriptor, 13 and 14 an element of x and of y.
 fn equal_values() -> Function {
     let mut s = Asm::default();
-    let (again, done, differ, record, list, items, fields, bad, reuse, made) = (
+    let (
+        again,
+        done,
+        differ,
+        dispatch,
+        plain,
+        some,
+        boxed,
+        record,
+        list,
+        items,
+        fields,
+        bad,
+        reuse,
+        made,
+    ) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -131,8 +151,39 @@ fn equal_values() -> Function {
     for slot in [4, 3, 5] {
         pop_work(&mut s, slot);
     }
+    s.i(Mark(dispatch));
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 0);
+    s.i(Const(B, 5));
+    s.jump_if(Ne, plain);
+    // Two `nothing`s are equal, `nothing` and a value are not, and two values compare as `T`s.
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Ne, some);
+    s.i(LoadSlot(A, 3));
+    s.jump_if(Eq, again);
+    s.i(Jump(differ));
+    s.i(Mark(some));
+    s.i(LoadSlot(A, 3));
+    s.jump_if(Eq, differ);
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(4, A));
+    // A number or truth that may be nothing is the address of a one-word box: compare the
+    // words in the boxes, never the addresses.
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 0));
+    s.jump_if(Eq, boxed);
+    s.i(Const(B, 2));
+    s.jump_if(Ne, dispatch);
+    s.i(Mark(boxed));
+    for slot in [5, 3] {
+        s.i(LoadSlot(A, slot));
+        load(&mut s, A, A, 0);
+        s.i(StoreSlot(slot, A));
+    }
+    s.i(Jump(dispatch));
+    s.i(Mark(plain));
     s.i(Const(B, 3));
     s.jump_if(Eq, record);
     s.i(Const(B, 4));

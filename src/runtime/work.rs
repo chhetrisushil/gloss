@@ -160,10 +160,9 @@ mod tests {
     fn no_runtime_routine_recurses() {
         for backend in [Backend::Real, Backend::Test, Backend::Trace] {
             let g = graph(backend);
-            assert!(
-                g.contains_key("copy_value"),
-                "{backend:?} has no copy_value"
-            );
+            for routine in ["copy_value", "equal_values"] {
+                assert!(g.contains_key(routine), "{backend:?} has no {routine}");
+            }
             assert_eq!(
                 on_a_cycle(&g),
                 allowed(backend),
