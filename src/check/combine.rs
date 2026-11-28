@@ -145,13 +145,21 @@ pub fn call_type(
     for (input, (arg, got)) in decl.needs.iter().zip(args) {
         let want = ty_of(&input.ty);
         if *got != Ty::Error && !fits(got, &want) {
-            let msg = format!(
-                "The input {} of {feature} is {}; {} is {}",
-                input.name,
-                want.described(),
-                print::expr(arg),
-                got.described()
-            );
+            let msg = if *got == Ty::NothingLit {
+                let name = &input.name;
+                format!(
+                    "The input {name} of {feature} is {}, so it cannot be nothing",
+                    want.described()
+                )
+            } else {
+                format!(
+                    "The input {} of {feature} is {}; {} is {}",
+                    input.name,
+                    want.described(),
+                    print::expr(arg),
+                    got.described()
+                )
+            };
             report_at(ctx, line, msg, None);
         }
     }
@@ -188,12 +196,17 @@ pub fn record_type(ctx: &mut Ctx, e: &Expr, record: &str, given: &[(&str, &Expr,
         };
         let want = ty_of(&f.ty);
         if *got != Ty::Error && !fits(got, &want) {
-            let msg = format!(
-                "The field {field} of {record} is {}; {} is {}",
-                want.described(),
-                print::expr(arg),
-                got.described()
-            );
+            let msg = if *got == Ty::NothingLit {
+                let want = want.described();
+                format!("The field {field} of {record} is {want}, so it cannot be nothing")
+            } else {
+                format!(
+                    "The field {field} of {record} is {}; {} is {}",
+                    want.described(),
+                    print::expr(arg),
+                    got.described()
+                )
+            };
             report(ctx, e, msg, None);
         }
     }

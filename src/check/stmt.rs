@@ -231,16 +231,28 @@ impl Walk<'_, '_> {
                         let msg = expr::needs_a_type(name, self.ctx);
                         return self.error(stmt.line, msg);
                     }
+                    if ty == Ty::NothingLit {
+                        let have = self.vars.get(name).cloned();
+                        let plain = |t: &Ty| !matches!(t, Ty::Maybe(_) | Ty::Error);
+                        if let Some(have) = have.filter(plain) {
+                            let msg =
+                                format!("{name} is {}, so it cannot be nothing", have.described());
+                            return self.error(stmt.line, msg);
+                        }
+                    }
                     let action = format!("be set to {}", ty.described());
                     self.bind(stmt.line, name, ty, &action);
                 } else {
                     let have = self.target_ty(stmt.line, target);
                     if have != Ty::Error && ty != Ty::Error && !fits(&ty, &have) {
+                        let cannot = match ty {
+                            Ty::NothingLit => "be nothing".to_string(),
+                            _ => format!("be set to {}", ty.described()),
+                        };
                         let msg = format!(
-                            "{} is {}, so it cannot be set to {}",
+                            "{} is {}, so it cannot {cannot}",
                             target_text(target),
-                            have.described(),
-                            ty.described()
+                            have.described()
                         );
                         self.error(stmt.line, msg);
                     }
@@ -849,11 +861,31 @@ mod tests {
         assert_eq!(nested("  run take with nothing\n"), Vec::<String>::new());
         assert_eq!(
             nested("  run need with nothing\n"),
-            ["line 19: run need with nothing. The input x of need is Student; nothing is nothing."]
+            [
+                "line 19: run need with nothing. The input x of need is Student, so it cannot be nothing."
+            ]
         );
         assert_eq!(
             nested("  set b to Box with s nothing, m nothing\n"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn nothing_cannot_go_where_a_value_is_wanted() {
+        assert_eq!(
+            nested("  set a of p to nothing\n"),
+            ["line 19: set a of p to nothing. a of p is Student, so it cannot be nothing."]
+        );
+        assert_eq!(
+            nested("  set st to nothing\n"),
+            ["line 19: set st to nothing. st is Student, so it cannot be nothing."]
+        );
+        assert_eq!(
+            nested("  set q to Pair with a nothing\n  show q\n"),
+            [
+                "line 19: set q to Pair with a nothing. The field a of Pair is Student, so it cannot be nothing."
+            ]
         );
     }
 
