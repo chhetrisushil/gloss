@@ -62,7 +62,7 @@ pub fn check_body(
     let known = walk.gives.iter().find(|(_, t)| *t != Ty::Error);
     let result = match (known, walk.gives.is_empty()) {
         (Some((_, t)), _) => t.clone(),
-        (None, true) => Ty::Nothing,
+        (None, true) => Ty::NoValue,
         (None, false) => Ty::Error,
     };
     FeatureInfo {

@@ -10,7 +10,7 @@ impl Ty {
             Ty::Record(name) => name.clone(),
             Ty::List(item) => format!("list of {}", item.describe()),
             Ty::Table { table, .. } => format!("table {table}"),
-            Ty::Nothing => "nothing".into(),
+            Ty::NoValue => "nothing".into(),
             Ty::Maybe(inner) => format!("{} or nothing", inner.describe()),
             Ty::Error => "an error".into(),
         }
@@ -58,7 +58,7 @@ mod tests {
             record: "E".into(),
         };
         assert_eq!(table.describe(), "table es");
-        assert_eq!(Ty::Nothing.describe(), "nothing");
+        assert_eq!(Ty::NoValue.describe(), "nothing");
         assert_eq!(list.item(), Some(Ty::Number));
         assert_eq!(table.item(), Some(Ty::Record("E".into())));
         assert_eq!(Ty::Text.item(), None);

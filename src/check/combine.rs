@@ -213,7 +213,7 @@ pub fn list_type(ctx: &mut Ctx, e: &Expr, items: &[(&Expr, Ty)]) -> Ty {
     };
     let not_an_item = known
         .iter()
-        .find(|(_, t)| matches!(t, Ty::Table { .. } | Ty::Nothing));
+        .find(|(_, t)| matches!(t, Ty::Table { .. } | Ty::NoValue));
     let msg = if matches!(first.1, Ty::List(_)) {
         "Lists of lists are not part of v0".to_string()
     } else if let Some((x, t)) = not_an_item {

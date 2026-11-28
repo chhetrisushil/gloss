@@ -393,7 +393,7 @@ impl Lowerer<'_> {
     /// (left there; the event has no `result` when the feature gives nothing).
     pub(super) fn leave_event(&mut self, feature: &str) {
         let ty = self.types.features[feature].result.clone();
-        let slot = (ty != Ty::Nothing).then(|| self.new_temp());
+        let slot = (ty != Ty::NoValue).then(|| self.new_temp());
         if let Some(slot) = slot {
             self.emit(Inst::StoreSlot(slot, Reg::A));
         }
