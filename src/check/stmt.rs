@@ -78,6 +78,15 @@ pub fn check_body(
 
 impl Walk<'_, '_> {
     fn ty(&mut self, e: &Expr) -> Ty {
+        self.typed(e, false)
+    }
+
+    /// Like `ty`, for a value that may be a bare `nothing` checked against a wanted type.
+    fn ty_loose(&mut self, e: &Expr) -> Ty {
+        self.typed(e, true)
+    }
+
+    fn typed(&mut self, e: &Expr, loose: bool) -> Ty {
         let env = Env {
             vars: &self.vars,
             results: self.results,
@@ -85,7 +94,17 @@ impl Walk<'_, '_> {
             inputs: &self.input_names,
             loops: &self.loop_vars,
         };
-        expr::type_of(self.ctx, &env, e, self.types)
+        if loose {
+            expr::type_of_loose(self.ctx, &env, e, self.types)
+        } else {
+            expr::type_of(self.ctx, &env, e, self.types)
+        }
+    }
+
+    /// True when `line` is where `name` is first set and its type is still unknown.
+    fn first_set(&self, line: Line, name: &str) -> bool {
+        let made = self.made_at.get(name).map(|&i| &self.made[i]);
+        made.is_some_and(|m| m.2 == line) && self.vars.get(name) == Some(&Ty::Error)
     }
 
     fn error(&mut self, line: Line, problem: String) {
@@ -206,8 +225,12 @@ impl Walk<'_, '_> {
     fn stmt(&mut self, stmt: &Stmt) {
         match &stmt.kind {
             StmtKind::Set { target, value } => {
-                let ty = self.ty(value).norm();
+                let ty = self.ty_loose(value).norm();
                 if let Target::Var(name) = target {
+                    if ty == Ty::NothingLit && self.first_set(stmt.line, name) {
+                        let msg = expr::needs_a_type(name, self.ctx);
+                        return self.error(stmt.line, msg);
+                    }
                     let action = format!("be set to {}", ty.described());
                     self.bind(stmt.line, name, ty, &action);
                 } else {
@@ -251,7 +274,7 @@ impl Walk<'_, '_> {
                 self.gives.push((stmt.line, ty.norm()));
             }
             StmtKind::Run { feature, inputs } => {
-                let args: Vec<(&Expr, Ty)> = inputs.iter().map(|i| (i, self.ty(i))).collect();
+                let args: Vec<(&Expr, Ty)> = inputs.iter().map(|i| (i, self.ty_loose(i))).collect();
                 let kept = self.ctx.diags.len();
                 let ty =
                     super::combine::call_type(self.ctx, self.results, stmt.line, feature, &args);
@@ -773,6 +796,80 @@ mod tests {
             [
                 "line 19: set r to st is m of b. is compares two values of the same type; st is Student and m of b is number or nothing."
             ]
+        );
+    }
+
+    #[test]
+    fn a_new_variable_fits_its_maybe_and_not_the_reverse() {
+        let at = |lines: &str| {
+            diags(&format!(
+                "record Student\n  n as number\nfeature start\n{lines}"
+            ))
+        };
+        assert_eq!(
+            at(
+                "  set best to nothing as Student\n  set s to Student with n 1\n  set best to s\n  set best to nothing\n  show best\n"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            at(
+                "  set s to Student with n 1\n  set best to s\n  set best to nothing as Student\n  show best\n"
+            ),
+            [
+                "line 6: set best to nothing as Student. best is Student, so it cannot be set to Student or nothing (line 5 made it Student)."
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_needs_a_type() {
+        let at = |records: &str, lines: &str| diags(&format!("{records}feature start\n{lines}"));
+        let student = "record Student\n  n as number\n";
+        assert_eq!(
+            at(student, "  set best to nothing\n  show best\n"),
+            [
+                "line 4: set best to nothing. nothing needs a type here, as in set best to nothing as Student."
+            ]
+        );
+        assert_eq!(
+            at("", "  show nothing\n"),
+            ["line 2: show nothing. nothing needs a type here, as in set x to nothing as number."]
+        );
+        assert_eq!(
+            at(student, "  set x to nothing + 1\n  show x\n"),
+            [
+                "line 4: set x to nothing + 1. nothing needs a type here, as in set x to nothing as Student."
+            ]
+        );
+    }
+
+    #[test]
+    fn inputs_take_nothing() {
+        assert_eq!(nested("  run take with nothing\n"), Vec::<String>::new());
+        assert_eq!(
+            nested("  run need with nothing\n"),
+            ["line 19: run need with nothing. The input x of need is Student; nothing is nothing."]
+        );
+        assert_eq!(
+            nested("  set b to Box with s nothing, m nothing\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn only_maybes_are_nothing() {
+        assert_eq!(
+            nested("  set r to s of b is nothing\n  set q to m of b is not nothing\n  show r, q\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            nested("  set r to st is nothing\n  show r\n"),
+            ["line 19: set r to st is nothing. st is Student, so it is never nothing."]
+        );
+        assert_eq!(
+            nested("  set r to 5 is not nothing\n  show r\n"),
+            ["line 19: set r to 5 is not nothing. 5 is a number, so it is never nothing."]
         );
     }
 }

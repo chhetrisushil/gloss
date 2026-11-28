@@ -79,8 +79,8 @@ mod tests {
     }
 
     #[test]
-    fn a_nothing_literal_is_counted_even_without_a_type() {
-        let text = "record Cell\n  value as number\nfeature start\n  show 1\n  show nothing\n";
+    fn a_nothing_literal_is_counted() {
+        let text = "record Cell\n  value as number\nfeature start\n  show 1\n  set c to nothing as Cell\n  show c\n";
         assert_eq!(first(text), Some(5));
     }
 
