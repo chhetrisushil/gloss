@@ -3,6 +3,57 @@
 use super::heap_tests::{Heap, W};
 use crate::ir::{Desc, Module};
 
+const EQUAL: &[u8] = b"0.0001";
+const DIFFER: &[u8] = b"0";
+
+/// `equal_values` on the two values `build` makes, by the descriptor `desc` makes.
+fn compare(build: impl Fn(&mut Heap) -> [u32; 2], desc: impl Fn(&mut Module) -> u32) -> Vec<u8> {
+    let mut d = Module::default();
+    let desc = desc(&mut d);
+    let mut h = Heap::default();
+    let [x, y] = build(&mut h);
+    h.call("equal_values", &[x, y], desc, d)
+}
+
+/// A list of lists of numbers: `[[1, 2], [3, last]]`.
+fn nested(h: &mut Heap, last: i64) -> u32 {
+    let first = h.list(&[W::N(1), W::N(2)]);
+    let second = h.list(&[W::N(3), W::N(last)]);
+    h.list(&[W::S(first), W::S(second)])
+}
+
+fn list_of_lists(d: &mut Module) -> u32 {
+    let number = d.desc(Desc::Number);
+    let inner = d.desc(Desc::List(number));
+    d.desc(Desc::List(inner))
+}
+
+#[test]
+fn nested_lists_compare_deep() {
+    let same = compare(|h| [nested(h, 4), nested(h, 4)], list_of_lists);
+    assert_eq!(same, EQUAL);
+    // Only the last item of the last inner list differs.
+    let last = compare(|h| [nested(h, 4), nested(h, 5)], list_of_lists);
+    assert_eq!(last, DIFFER);
+}
+
+#[test]
+fn a_long_list_of_lists_grows_the_work_list_and_still_compares_every_item() {
+    // 40 inner lists push 120 words, far past the work list's first 16.
+    let build = |last: i64| {
+        move |h: &mut Heap| {
+            let inner: Vec<W> = (0..40)
+                .map(|n| W::S(h.list(&[W::N(n), W::N(last)])))
+                .collect();
+            h.list(&inner)
+        }
+    };
+    let (a, b) = (build(1), build(1));
+    assert_eq!(compare(|h| [a(h), b(h)], list_of_lists), EQUAL);
+    let (a, b) = (build(1), build(2));
+    assert_eq!(compare(|h| [a(h), b(h)], list_of_lists), DIFFER);
+}
+
 /// What the heap grows by for two compares, as the text of two numbers (ten-thousandths of
 /// bytes), of the two values `build` makes.
 fn growth(build: impl Fn(&mut Heap) -> [u32; 2], desc: impl Fn(&mut Module) -> u32) -> Vec<u8> {

@@ -36,7 +36,7 @@ fn pop_work(s: &mut Asm, slot: u32) {
 
 /// Puts the address of element `index` (slot 8) of the block in `base_slot` in `A`; `shift` is
 /// the log of the element size.
-fn element(s: &mut Asm, base_slot: u32, shift: u8) {
+pub(super) fn element(s: &mut Asm, base_slot: u32, shift: u8) {
     s.i(LoadSlot(A, 8));
     s.i(Shift(Shift::Left, shift));
     s.i(LoadSlot(B, base_slot));
