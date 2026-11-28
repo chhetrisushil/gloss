@@ -140,9 +140,9 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
         .get("_start")
         .ok_or("the module has no _start function")?;
     let (rodata, symbols) = rodata(m);
-    // `TestState`, `TraceState`, `CopyWork` and `EqualWork` are the last globals, so leaving one out moves
-    // no other one. Only an executable that uses one lays it out; a program that never copies
-    // stays as M3 laid it out.
+    // `TestState`, `TraceState`, `CopyWork` and `EqualWork` are the last globals, so leaving
+    // one out moves no other one. Only an executable that uses one lays it out; a program that
+    // never copies or compares stays as M3 laid it out.
     let uses = |global| {
         m.functions
             .iter()

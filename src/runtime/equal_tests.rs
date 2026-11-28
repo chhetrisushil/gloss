@@ -205,3 +205,89 @@ fn a_compare_allocates_only_the_shared_work_list_once() {
     );
     assert_eq!(numbers, b"0.01520");
 }
+
+/// A text of one byte `b` built on the heap: a length word, then the byte.
+fn text(h: &mut Heap, b: i64) -> u32 {
+    h.block(&[W::N(1), W::N(b)])
+}
+
+#[test]
+fn texts_with_the_same_bytes_at_different_addresses_are_equal() {
+    let desc = |d: &mut Module| d.desc(Desc::Text);
+    assert_eq!(compare(|h| [text(h, 97), text(h, 97)], desc), EQUAL);
+    assert_eq!(compare(|h| [text(h, 97), text(h, 98)], desc), DIFFER);
+    // The same inside a record inside a list.
+    let in_list = |d: &mut Module| {
+        let (text, number) = (d.desc(Desc::Text), d.desc(Desc::Number));
+        let fields = vec![("t".into(), text), ("n".into(), number)];
+        let record = d.desc(Desc::Record {
+            name: "T".into(),
+            fields,
+        });
+        d.desc(Desc::List(record))
+    };
+    let build = |b: i64| {
+        move |h: &mut Heap| {
+            let t = text(h, b);
+            let record = h.block(&[W::S(t), W::N(1)]);
+            h.list(&[W::S(record)])
+        }
+    };
+    let (a, b) = (build(97), build(97));
+    assert_eq!(compare(|h| [a(h), b(h)], in_list), EQUAL);
+    let (a, b) = (build(97), build(98));
+    assert_eq!(compare(|h| [a(h), b(h)], in_list), DIFFER);
+}
+
+/// Compares values that may be nothing, of the type `desc` makes the `Maybe` of, built by `make`
+/// from a number: equal, unequal and one-sided nothing.
+fn maybe_cases(desc: fn(&mut Module) -> u32, make: fn(&mut Heap, i64) -> u32) {
+    let case = |x: Option<i64>, y: Option<i64>| {
+        let build = |h: &mut Heap| {
+            [x, y].map(|v| match v {
+                Some(n) => make(h, n),
+                None => h.nothing(),
+            })
+        };
+        compare(build, |d| {
+            let inner = desc(d);
+            d.desc(Desc::Maybe(inner))
+        })
+    };
+    assert_eq!(case(None, None), EQUAL);
+    assert_eq!(case(Some(1), Some(1)), EQUAL);
+    assert_eq!(case(Some(1), Some(2)), DIFFER);
+    assert_eq!(case(None, Some(1)), DIFFER);
+    assert_eq!(case(Some(1), None), DIFFER);
+}
+
+#[test]
+fn maybe_truth_list_and_text_compare() {
+    maybe_cases(|d| d.desc(Desc::Truth), |h, n| h.block(&[W::N(n)]));
+    maybe_cases(
+        |d| {
+            let number = d.desc(Desc::Number);
+            d.desc(Desc::List(number))
+        },
+        |h, n| h.list(&[W::N(n)]),
+    );
+    maybe_cases(|d| d.desc(Desc::Text), |h, n| text(h, 96 + n));
+}
+
+#[test]
+fn a_compare_that_ends_early_leaves_nothing_for_the_next_compare() {
+    let mut d = Module::default();
+    let desc = list_of_lists(&mut d);
+    let mut h = Heap::default();
+    let mut lists = |first: i64, last: i64| {
+        let a = h.list(&[W::N(first), W::N(2)]);
+        let b = h.list(&[W::N(3), W::N(last)]);
+        h.list(&[W::S(a), W::S(b)])
+    };
+    // The two differ in the first and the last inner list: the last is popped first, so the
+    // walk ends with the first still pending on the shared work list.
+    let (x, y, z, w) = (lists(1, 4), lists(9, 5), lists(1, 4), lists(1, 4));
+    h.print_equal(x, y, desc);
+    h.print_equal(z, w, desc);
+    assert_eq!(h.finish(d), b"00.0001");
+}

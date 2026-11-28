@@ -1757,3 +1757,10 @@ fn a_call_in_an_input_is_entered_and_left_before_the_outer_enter() {
         ]
     );
 }
+
+#[test]
+fn a_comparison_of_records_passes_its_source_line() {
+    let rec = "record B\n  n as number\n\nfeature start\n  set a to B with n 1\n  show (a is a)\n";
+    let t = start_text(&lowered(rec).unwrap());
+    assert!(t.contains("a = 6\n  push a\n  call equal_values"), "{t}");
+}

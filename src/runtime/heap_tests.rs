@@ -118,8 +118,16 @@ impl Heap {
             Push(A),
             AddressOf(A, Data::Desc(desc)),
             Push(A),
+            Const(A, 7),
+            Push(A),
             Call("equal_values".into()),
         ]);
+    }
+
+    /// `equal`, then prints its answer as a number.
+    pub fn print_equal(&mut self, x: u32, y: u32, desc: u32) {
+        self.equal(x, y, desc);
+        self.body.extend([Push(A), Call("out_number".into())]);
     }
 
     /// Sets word `offset` of the block in slot `block` to the number `n`.
@@ -216,6 +224,9 @@ impl Heap {
             self.body.extend([LoadSlot(A, *s), Push(A)]);
         }
         self.body.extend([AddressOf(A, Data::Desc(desc)), Push(A)]);
+        if routine == "equal_values" {
+            self.body.extend([Const(A, 7), Push(A)]);
+        }
         self.body.push(Call(routine.into()));
         if routine == "equal_values" {
             self.body.extend([Push(A), Call("out_number".into())]);
