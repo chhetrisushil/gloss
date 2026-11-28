@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::{DESC_LIST, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH, Desc, Module};
+use super::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH, Desc, Module};
 
 /// The read-only bytes and where each text and descriptor starts in them.
 pub struct Rodata {
@@ -25,6 +25,20 @@ fn desc_size(d: &Desc) -> usize {
         Desc::Number | Desc::Text | Desc::Truth => 8,
         Desc::Record { fields, .. } => 8 * (3 + 2 * fields.len()),
         Desc::List(_) => 16,
+        Desc::Maybe(_) => 24,
+    }
+}
+
+/// The inner type of a `Maybe` as Gloss writes it. A maybe never holds a maybe, and a record
+/// is named, so the walk ends.
+fn type_name(m: &Module, i: u32) -> String {
+    match &m.descs[i as usize] {
+        Desc::Number => "number".into(),
+        Desc::Text => "text".into(),
+        Desc::Truth => "truth".into(),
+        Desc::Record { name, .. } => name.clone(),
+        Desc::List(item) => format!("list of {}", type_name(m, *item)),
+        Desc::Maybe(inner) => type_name(m, *inner),
     }
 }
 
@@ -55,6 +69,15 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
             }
         }
     }
+    for d in &m.descs {
+        if let Desc::Maybe(inner) = d {
+            let name = type_name(m, *inner);
+            if !at.contains_key(name.as_bytes()) {
+                let start = add_text(&mut bytes, name.as_bytes());
+                at.insert(name.into_bytes(), start);
+            }
+        }
+    }
     let mut descs = Vec::new();
     let mut next = bytes.len();
     for d in &m.descs {
@@ -79,6 +102,11 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
             Desc::List(item) => {
                 push_word(&mut bytes, u64::from(DESC_LIST));
                 push_word(&mut bytes, address(descs[*item as usize]));
+            }
+            Desc::Maybe(inner) => {
+                push_word(&mut bytes, u64::from(DESC_MAYBE));
+                push_word(&mut bytes, address(descs[*inner as usize]));
+                push_word(&mut bytes, address(at[type_name(m, *inner).as_bytes()]));
             }
         }
     }
@@ -127,6 +155,27 @@ mod tests {
         let l = r.descs[list as usize];
         assert_eq!((word(&r, l), word(&r, l + 8)), (4, at(d)));
         assert_eq!(r.bytes.len(), l + 16);
+    }
+
+    #[test]
+    fn maybe_descriptors_are_laid_out() {
+        let mut m = Module::default();
+        let number = m.desc(Desc::Number);
+        let list = m.desc(Desc::List(number));
+        let (a, b) = (m.desc(Desc::Maybe(number)), m.desc(Desc::Maybe(list)));
+        let r = rodata(&m, 0x2000);
+        let at = |offset: usize| 0x2000 + offset as u64;
+        // The names `number` and `list of number` come first, 16 and 24 bytes.
+        let (n, l) = (0, 16);
+        assert_eq!(&r.bytes[n + 8..n + 14], b"number");
+        assert_eq!(&r.bytes[l + 8..l + 22], b"list of number");
+        for (d, inner, name) in [(a, number, n), (b, list, l)] {
+            let at_d = r.descs[d as usize];
+            assert_eq!(word(&r, at_d), 5);
+            assert_eq!(word(&r, at_d + 8), at(r.descs[inner as usize]));
+            assert_eq!(word(&r, at_d + 16), at(name));
+        }
+        assert_eq!(r.bytes.len(), r.descs[b as usize] + 24);
     }
 
     #[test]

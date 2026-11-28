@@ -74,6 +74,10 @@ impl Lowerer<'_> {
             Ty::Table { record, .. } => {
                 self.type_desc(&Ty::List(Box::new(Ty::Record(record.clone()))))
             }
+            Ty::Maybe(inner) => {
+                let inner = self.type_desc(inner);
+                self.module.desc(Desc::Maybe(inner))
+            }
             Ty::Text => self.module.desc(Desc::Text),
             Ty::Truth => self.module.desc(Desc::Truth),
             _ => self.module.desc(Desc::Number),

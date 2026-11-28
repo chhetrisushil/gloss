@@ -309,11 +309,12 @@ pub const DESC_TEXT: u8 = 1;
 pub const DESC_TRUTH: u8 = 2;
 pub const DESC_RECORD: u8 = 3;
 pub const DESC_LIST: u8 = 4;
+pub const DESC_MAYBE: u8 = 5;
 
 /// A type descriptor the runtime uses to print values.
 ///
 /// In memory (read-only), every field is 8 bytes. A descriptor starts with its kind:
-/// `DESC_NUMBER` 0, `DESC_TEXT` 1, `DESC_TRUTH` 2, `DESC_RECORD` 3, `DESC_LIST` 4. A record continues with the address of its
+/// `DESC_NUMBER` 0, `DESC_TEXT` 1, `DESC_TRUTH` 2, `DESC_RECORD` 3, `DESC_LIST` 4, `DESC_MAYBE` 5. A record continues with the address of its
 /// name text, its field count, then per field the address of the field-name text and of the
 /// field's descriptor. A list continues with the address of its item descriptor. Values:
 /// a text is the address of its 8-byte length, followed by the bytes; a list is the address
@@ -331,6 +332,9 @@ pub enum Desc {
     },
     /// The element descriptor, by index.
     List(u32),
+    /// `T or nothing`: the inner descriptor, by index. In memory it is `[5, inner descriptor
+    /// address, address of the inner type's name text]`, so a trace can write `{"nothing":"Cell"}`.
+    Maybe(u32),
 }
 
 /// A whole program.
@@ -388,6 +392,22 @@ impl Module {
             }
         };
         index as u32
+    }
+
+    /// Takes the next descriptor index for `set_desc` to fill. The empty record left in the
+    /// meantime has no name, so no interned lookup finds it.
+    pub fn reserve_desc(&mut self) -> u32 {
+        let empty = Desc::Record {
+            name: String::new(),
+            fields: Vec::new(),
+        };
+        self.descs.push(empty);
+        (self.descs.len() - 1) as u32
+    }
+
+    /// Fills a reserved index.
+    pub fn set_desc(&mut self, i: u32, d: Desc) {
+        self.descs[i as usize] = d;
     }
 }
 
