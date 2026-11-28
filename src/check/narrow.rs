@@ -284,26 +284,41 @@ mod tests {
     }
 
     #[test]
-    fn a_check_covers_a_path_and_no_other() {
-        let under = |body: &str| format!("  if right of c is not nothing\n{body}");
-        assert!(run(&under("    show value of right of c\n")).is_empty());
-        // Another path under the same root is not covered, and nor is a path inside it.
-        assert!(!run(&under("    show value of left of c\n")).is_empty());
-        assert!(!run(&under("    show value of right of right of c\n")).is_empty());
-        let deep = "  if right of c is not nothing\n    if right of right of c is not nothing\n      show value of right of right of c\n";
-        assert!(run(deep).is_empty());
+    fn a_check_covers_a_path() {
+        // The spec's own example: a check of a path covers changes deep inside it.
+        let body = "  if right of c is not nothing\n    set value of right of c to 9\n    add 1 to value of right of c\n";
+        assert_eq!(run(body), Vec::<String>::new());
+        // Another path under the same root, and a path inside the checked one, are not covered.
+        let under = |show: &str| {
+            run(&format!(
+                "  if right of c is not nothing\n    show {show}\n"
+            ))
+        };
+        let left = "value of left of c";
+        assert_eq!(under(left), [msg(10, &format!("show {left}"), "left of c")]);
+        let deep = "value of right of right of c";
+        let culprit = "right of right of c";
+        assert_eq!(under(deep), [msg(10, &format!("show {deep}"), culprit)]);
+        let nested = "  if right of c is not nothing\n    if right of right of c is not nothing\n      show value of right of right of c\n";
+        assert_eq!(run(nested), Vec::<String>::new());
     }
 
     #[test]
     fn a_check_holds_in_its_block_only() {
-        assert!(run("  if m is not nothing\n    show value of m\n").is_empty());
-        assert!(!run("  if m is not nothing\n    show 1\n  show value of m\n").is_empty());
-        assert!(!run("  if m is nothing\n    show value of m\n").is_empty());
-        let after = "  if m is nothing\n    show 0\n  otherwise\n    show value of m\n";
-        assert!(run(after).is_empty());
+        let value = "  show value of m\n";
+        assert_eq!(
+            run(&format!("  if m is not nothing\n  {value}")),
+            Vec::<String>::new()
+        );
+        let after = format!("  if m is not nothing\n    show 1\n{value}");
+        assert_eq!(run(&after), [msg(11, "show value of m", "m")]);
+        let wrong_way = format!("  if m is nothing\n  {value}");
+        assert_eq!(run(&wrong_way), [msg(10, "show value of m", "m")]);
+        let otherwise = format!("  if m is nothing\n    show 0\n  otherwise\n  {value}");
+        assert_eq!(run(&otherwise), Vec::<String>::new());
         let inner =
             "  if m is not nothing\n    if 1 is 2\n      show value of m\n    show value of m\n";
-        assert!(run(inner).is_empty());
+        assert_eq!(run(inner), Vec::<String>::new());
     }
 
     #[test]
@@ -311,38 +326,59 @@ mod tests {
         let hit = "record Student\n  marks as number\nfeature start\n  set hit to nothing as Student\n  show hit\n";
         let chain =
             |c: &str| format!("{hit}  if {c}\n    show 0\n  otherwise\n    show marks of hit\n");
-        assert_eq!(crate::check_source(&chain("hit is nothing")), []);
+        let says = |text: &str| {
+            let got = crate::check_source(text);
+            got.iter().map(|d| d.render()).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&chain("hit is nothing")), Vec::<String>::new());
         // An `if` that is not a test of nothing proves nothing for its `otherwise`.
-        assert_eq!(crate::check_source(&chain("1 is 2")).len(), 1);
+        let want = msg(9, "show marks of hit", "hit");
+        assert_eq!(says(&chain("1 is 2")), [want]);
         let more = format!(
             "{hit}  if 1 is 2\n    show 0\n  otherwise if hit is nothing\n    show 1\n  otherwise\n    show marks of hit\n"
         );
-        assert_eq!(crate::check_source(&more), []);
+        assert_eq!(says(&more), Vec::<String>::new());
         let earlier = format!(
             "{hit}  if hit is nothing\n    show 0\n  otherwise if 1 is 2\n    show marks of hit\n"
         );
-        assert_eq!(crate::check_source(&earlier), []);
+        assert_eq!(says(&earlier), Vec::<String>::new());
     }
 
     #[test]
     fn repeat_while_checks_its_body() {
         let list = "  repeat while right of c is not nothing\n    show value of right of c\n    add 1 to value of c\n";
-        assert!(run(list).is_empty());
-        assert!(!run("  repeat while 1 is 2\n    show value of m\n").is_empty());
-        assert!(
-            !run("  repeat while m is not nothing\n    show 1\n  show value of m\n").is_empty()
-        );
+        assert_eq!(run(list), Vec::<String>::new());
+        let other = run("  repeat while 1 is 2\n    show value of m\n");
+        assert_eq!(other, [msg(10, "show value of m", "m")]);
+        let after = run("  repeat while m is not nothing\n    show 1\n  show value of m\n");
+        assert_eq!(after, [msg(11, "show value of m", "m")]);
     }
 
     #[test]
-    fn the_rest_of_an_and_is_checked() {
+    fn the_rest_of_an_and() {
         let and = |c: &str| run(&format!("  if {c}\n    show 1\n"));
-        assert!(and("m is not nothing and value of m is 3").is_empty());
-        assert!(and("not (m is nothing) and value of m is 3").is_empty());
-        // The check only reaches the parts after it, and `or` proves nothing.
-        assert_eq!(and("value of m is 3 and m is not nothing").len(), 1);
-        assert_eq!(and("m is not nothing or value of m is 3").len(), 1);
-        assert_eq!(and("m is nothing and value of m is 3").len(), 1);
+        assert_eq!(
+            and("m is not nothing and value of m is 3"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            and("not (m is nothing) and value of m is 3"),
+            Vec::<String>::new()
+        );
+        // `or` and a test for nothing prove nothing for the rest.
+        for c in [
+            "m is not nothing or value of m is 3",
+            "m is nothing and value of m is 3",
+        ] {
+            assert_eq!(and(c), [msg(9, &format!("if {c}"), "m")], "{c}");
+        }
+    }
+
+    #[test]
+    fn not_before_and_is_not_a_check() {
+        let c = "value of m is 3 and m is not nothing";
+        let got = run(&format!("  if {c}\n    show 1\n"));
+        assert_eq!(got, [msg(9, &format!("if {c}"), "m")]);
     }
 
     #[test]
@@ -565,10 +601,17 @@ mod tests {
         assert_eq!(got, [want]);
     }
 
+    /// The first program of spec section 17, word for word.
+    const LINKED_LIST: &str = "record Cell\n  value as number\n  next as Cell or nothing\n\nfeature start\n  set head to nothing as Cell\n  set head to Cell with value 3, next head\n  set head to Cell with value 2, next head\n  set head to Cell with value 1, next head\n\n  set c to head\n  repeat while c is not nothing\n    show value of c\n    set c to next of c\n";
+
     #[test]
-    fn the_linked_list_checks_and_its_reads_are_recorded() {
-        let text = "record Cell\n  value as number\n  next as Cell or nothing\n\nfeature start\n  set head to nothing as Cell\n  set head to Cell with value 3, next head\n  set head to Cell with value 2, next head\n  set c to head\n  repeat while c is not nothing\n    show value of c\n    set c to next of c\n  show c\n";
-        let src = Source::new(text);
+    fn the_linked_list_checks() {
+        assert_eq!(crate::check_source(LINKED_LIST), []);
+    }
+
+    #[test]
+    fn narrowed_reads_are_recorded() {
+        let src = Source::new(LINKED_LIST);
         let program = crate::parse_source(&src).unwrap();
         let info = crate::check::check(&program, &src).types.expect("checks");
         let mut reads = Vec::new();
@@ -581,9 +624,9 @@ mod tests {
                 });
             });
         }
-        // The loop test, `value of c`, `next of c` and the last `show c`.
+        // The loop test, `value of c` and `next of c`.
         let narrowed: Vec<bool> = reads.iter().map(|id| info.narrowed.contains(id)).collect();
-        assert_eq!(narrowed, [false, true, true, false]);
+        assert_eq!(narrowed, [false, true, true]);
         let cell = Ty::Record("Cell".into());
         let at = |i: usize| info.expr_types[reads[i].0 as usize].clone();
         assert_eq!((at(1), at(2)), (Some(cell.clone()), Some(cell.clone())));
