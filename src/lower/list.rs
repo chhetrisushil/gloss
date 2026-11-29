@@ -82,7 +82,7 @@ impl Lowerer<'_> {
         self.call("list_new");
         self.emit(Inst::StoreSlot(head, Reg::A));
         for (i, item) in items.iter().enumerate() {
-            self.store_value(item)?;
+            self.own(item)?;
             self.emit(Inst::Move {
                 to: Reg::B,
                 from: Reg::A,
@@ -225,7 +225,7 @@ impl Lowerer<'_> {
     /// header, which never moves, so the item lands in the list the path names.
     pub fn append(&mut self, value: &Expr, target: &Target) -> Result<(), Diagnostic> {
         let item = self.new_temp();
-        self.store_value(value)?;
+        self.own(value)?;
         self.emit(Inst::StoreSlot(item, Reg::A));
         let slot = match target {
             Target::Var(name) if !self.by_address.contains(name) => self.list_slot(name),
