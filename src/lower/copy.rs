@@ -140,6 +140,50 @@ impl Lowerer<'_> {
         self.pending.push((slot, ty));
     }
 
+    /// Whether `e` is a value borrowed from a table (R30): a table, or a field or item under
+    /// one, or a loop variable that walks one. A callee can replace a table, so what it lends
+    /// must outlive the call. A value borrowed from a local stays unretained: the caller's
+    /// frame outlives the call and the callee cannot reach it.
+    pub fn table_rooted(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Paren(of)
+            | ExprKind::FieldOf { of, .. }
+            | ExprKind::ItemOf { of, .. }
+            | ExprKind::Fact {
+                fact: Fact::First | Fact::Last,
+                of,
+            } => self.table_rooted(of),
+            ExprKind::Name(name) => match self.types.names.get(&e.id) {
+                Some(NameKind::Table) => true,
+                Some(NameKind::LoopVariable) => self
+                    .walked
+                    .get(name)
+                    .is_some_and(|list| self.table_rooted(list)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Takes a reference to the borrowed value of `e`, in `a`, and keeps it to release with
+    /// the other pending values, so it outlives whatever runs before then.
+    pub fn hold_reference(&mut self, e: &Expr) {
+        // A number or truth read from a table row that is boxed on the way is owned already.
+        if self.ownership(e) != Ownership::Borrowed {
+            return self.hold(e);
+        }
+        let ty = match self.types.expr_types.get(e.id.0 as usize) {
+            Some(Some(
+                ty @ (Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Table { .. } | Ty::Maybe(_)),
+            )) => ty.clone(),
+            _ => return,
+        };
+        self.take_reference(e);
+        let slot = self.new_temp();
+        self.emit(Inst::StoreSlot(slot, Reg::A));
+        self.pending.push((slot, ty));
+    }
+
     /// Releases every value kept since `mark`, by the descriptor of its type, and clears its
     /// slot, so a path that skipped the read (a short-circuit) releases nothing. `a` is kept.
     pub fn release_pending(&mut self, mark: usize) {

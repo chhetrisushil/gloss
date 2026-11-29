@@ -420,7 +420,12 @@ impl Lowerer<'_> {
             self.loop_event(line, var, &item, (turn, value));
         }
         let was = !self.by_address.insert(var.to_string());
+        let before = self.walked.insert(var.to_string(), list.clone());
         let done = self.loop_body(var, item, (next, exit), body);
+        match before {
+            Some(list) => self.walked.insert(var.to_string(), list),
+            None => self.walked.remove(var),
+        };
         if !was {
             self.by_address.remove(var);
         }

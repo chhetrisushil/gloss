@@ -204,6 +204,8 @@ fn set_c_to_next_of_c_walks_without_copying() {
     assert_eq!(four.1, one.1 + 3);
 }
 
+const WIPE_HEAD: &str = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
+                         feature wipe\n  clear rows\n  append (Row with n 7) to rows\n  give 1\n\n";
 const WIPE: &str = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
                     feature wipe\n  clear rows\n  append (Row with n 7) to rows\n  give 1\n\n\
                     feature start\n  clear rows\n  append (Row with n 1) to rows\n";
@@ -279,4 +281,28 @@ fn only_an_index_that_can_run_code_is_spilled_into_a_hidden_slot() {
     };
     assert_eq!(two("one", "i"), two("i", "i") + 1);
     assert_eq!(two("i", "one"), two("i", "i") + 2);
+}
+
+#[test]
+fn an_argument_borrowed_from_a_table_outlives_a_call_that_replaces_the_table() {
+    // `h` reads its input while `wipe` clears the table the input came from. The input is its
+    // first row, as it was when `h` was called, and no freed block is read (R30).
+    let text = format!(
+        "{WIPE_HEAD}feature h\n  needs xs as list of Row\n  show n of item (wipe) of xs\n\n\
+         feature start\n  clear rows\n  append (Row with n 1) to rows\n  run h with rows\n  \
+         show rows\n"
+    );
+    let (_, o) = run(&text, &[]);
+    assert_eq!(o.stdout, b"1\nlist of (Row with n 7)\n");
+    // An item of the table and a loop variable that walks it are borrowed from it too.
+    let item = text.replace("run h with rows", "run g with item 1 of rows");
+    let walk = text.replace("run h with rows", "for each r in rows\n    run g with r");
+    let g = "feature g\n  needs row as Row\n  show n of row\n  show n of (item (wipe) of rows)\n\n";
+    for text in [item, walk] {
+        let (_, o) = run(
+            &text.replace("feature start", &format!("{g}feature start")),
+            &[],
+        );
+        assert_eq!(o.stdout, b"1\n7\nlist of (Row with n 7)\n");
+    }
 }

@@ -84,6 +84,9 @@ pub(crate) struct Lowerer<'a> {
     /// The loop variables of the `for each ... in` loops being lowered: each one's slot holds the
     /// address of the item's slot (D71), so reading it loads through the address.
     pub by_address: BTreeSet<String>,
+    /// The list each loop variable walks, by name: an argument that is a loop variable is
+    /// borrowed from a table when its list is (R30).
+    pub walked: BTreeMap<String, crate::ast::Expr>,
     /// The hidden slot that holds the value of an item position already worked out, by the
     /// position's expression id: a path's positions are all worked out before any container on
     /// it is loaded, so a call in one cannot leave a freed block loaded. `item_address` takes
@@ -196,6 +199,7 @@ impl<'a> Lowerer<'a> {
             made: BTreeMap::new(),
             describing: Vec::new(),
             by_address: BTreeSet::new(),
+            walked: BTreeMap::new(),
             positions: BTreeMap::new(),
         };
         let heap = |ty: &Ty| matches!(ty, Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Maybe(_));
