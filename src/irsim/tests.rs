@@ -1663,3 +1663,14 @@ fn run_source_runs_a_program_from_text() {
     let o = super::run_source("feature start\n  show 1\n", b"");
     assert_eq!((o.status, o.stdout), (0, b"1\n".to_vec()));
 }
+
+/// Features that call each other type a call as `number` in a silent pass and `number or
+/// nothing` in the last one. Only the last may decide what is boxed.
+#[test]
+fn mutually_recursive_maybe_results_are_boxed_once() {
+    let o = super::run_source(
+        "feature p\n  needs k as number\n  set m to nothing as number\n  set m to q with 3\n  show m\n  show (m is (q with 3))\n  if k is 0\n    give nothing\n  give q with k\n\nfeature q\n  needs k as number\n  if k is 5\n    give p with k\n  give k\n\nfeature start\n  set z to p with 1\n  show z\n",
+        b"",
+    );
+    assert_eq!((o.status, o.stdout), (0, b"3\nyes\n1\n".to_vec()));
+}

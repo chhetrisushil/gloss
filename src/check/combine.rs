@@ -278,7 +278,12 @@ pub fn no_record(ctx: &mut Ctx, e: &Expr, record: &str) -> Ty {
     report(ctx, e, format!("There is no record named {record}"), near)
 }
 
-pub fn list_type(ctx: &mut Ctx, e: &Expr, items: &[(&Expr, Ty)]) -> Ty {
+pub fn list_type(
+    ctx: &mut Ctx,
+    e: &Expr,
+    items: &[(&Expr, Ty)],
+    vars: &BTreeMap<String, Ty>,
+) -> Ty {
     // An item that is already an error is reported where it is; the others are still
     // compared with each other, but the list's own type is then unknown.
     let known: Vec<&(&Expr, Ty)> = items.iter().filter(|(_, t)| *t != Ty::Error).collect();
@@ -292,11 +297,18 @@ pub fn list_type(ctx: &mut Ctx, e: &Expr, items: &[(&Expr, Ty)]) -> Ty {
         )
     });
     let msg = if let Some((x, t)) = not_an_item {
-        format!(
-            "A list holds numbers, text, truths, lists or records; {} is {}",
-            print::expr(x),
-            t.described()
-        )
+        // A `T or nothing` at a path can be checked, so the check is asked for.
+        let check = match t {
+            Ty::Maybe(inner) => narrow::unchecked(x, t, inner, vars),
+            _ => None,
+        };
+        check.unwrap_or_else(|| {
+            format!(
+                "A list holds numbers, text, truths, lists or records; {} is {}",
+                print::expr(x),
+                t.described()
+            )
+        })
     } else if let Some((x, t)) = known.iter().find(|(_, t)| *t != first.1) {
         format!(
             "Every item of a list has the same type; {} is {} and {} is {}",

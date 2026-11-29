@@ -229,7 +229,7 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
                 .map(|x| type_of_loose(ctx, env, x, types))
                 .collect();
             let pairs: Vec<(&Expr, Ty)> = items.iter().zip(tys).collect();
-            combine::list_type(ctx, e, &pairs)
+            combine::list_type(ctx, e, &pairs, env.vars)
         }
     }
 }

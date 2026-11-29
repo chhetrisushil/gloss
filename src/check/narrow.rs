@@ -606,6 +606,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_maybe_in_a_list_literal_asks_for_the_check() {
+        let head = "record Cell\n  value as number\nfeature start\n  set c to nothing as Cell\n";
+        let got: Vec<String> = crate::check_source(&format!("{head}  show (list of c)\n"))
+            .iter()
+            .map(|d| d.render())
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "line 5: show (list of c). c may be nothing here. Check it with if c is not nothing first."
+            ]
+        );
+        let ok = format!("{head}  if c is not nothing\n    show (list of c)\n");
+        assert!(crate::check_source(&ok).is_empty());
+    }
+
     /// What a `T or nothing` may do outside a check: be stored, compared and shown, nothing else.
     #[test]
     fn a_maybe_is_not_a_value_in_an_expression() {

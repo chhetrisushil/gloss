@@ -45,6 +45,10 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
         .iter()
         .map(|f| (f.name.clone(), Ty::Error))
         .collect();
+    // The passes below are silent. They type a call as it is known so far, which can be a
+    // narrower type than the final one, so their marks may not hold. Only the final pass in
+    // `check_bodies` keeps its marks.
+    let (boxed, narrowed) = (ctx.boxed.clone(), ctx.narrowed.clone());
     for group in order::components(&edges) {
         let cyclic = group.len() > 1 || edges[group[0]].contains(&group[0]);
         // Every changing pass changes at least one result. A result changes at most twice
@@ -77,6 +81,7 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
         }
         debug_assert!(converged, "feature results did not settle");
     }
+    (ctx.boxed, ctx.narrowed) = (boxed, narrowed);
     results
 }
 
@@ -225,6 +230,9 @@ pub fn check_run(ctx: &mut Ctx, line: Line, feature: &str, inputs: &[Expr], ty: 
 
 #[cfg(test)]
 mod tests {
+    /// Two features that call each other, both giving `number or nothing`.
+    pub const CYCLE: &str = "feature p\n  needs k as number\n  set m to nothing as number\n  set m to q with 3\n  show m\n  show (m is (q with 3))\n  if k is 0\n    give nothing\n  give q with k\n\nfeature q\n  needs k as number\n  if k is 5\n    give p with k\n  give k\n\nfeature start\n  set z to p with 1\n  show z\n";
+
     fn diags(s: &str) -> Vec<String> {
         crate::check_source(s).iter().map(|d| d.render()).collect()
     }
@@ -420,6 +428,31 @@ mod tests {
         assert!(info.boxed.contains(&gives("h")[0]));
         assert!(!info.boxed.contains(&gives("h")[1]));
         assert!(!info.boxed.contains(&gives("g")[0]));
+    }
+
+    /// The silent passes type `q with 3` as a `number`, so they mark it boxed; only the final
+    /// pass types it as `number or nothing`, and its marks must be the only ones left.
+    #[test]
+    fn silent_passes_leave_no_stale_marks() {
+        let src = crate::source::Source::new(CYCLE);
+        let program = crate::parse_source(&src).unwrap();
+        let info = crate::check::check(&program, &src).types.expect("clean");
+        let call = |text: &str| {
+            let mut found = None;
+            crate::ast::walk::for_each_stmt(
+                &program.features().find(|f| f.name == "p").unwrap().body,
+                &mut |s| {
+                    crate::ast::walk::for_each_expr_of(&s.kind, &mut |e| {
+                        if crate::ast::print::expr(e) == text {
+                            found = Some(e.id);
+                        }
+                    });
+                },
+            );
+            found.expect(text)
+        };
+        assert!(!info.boxed.contains(&call("q with 3")));
+        assert!(!info.boxed.contains(&call("q with k")));
     }
 
     #[test]

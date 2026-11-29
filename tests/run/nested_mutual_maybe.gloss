@@ -1,0 +1,19 @@
+feature p
+  needs k as number
+  set m to nothing as number
+  set m to q with 3
+  show m
+  show (m is (q with 3))
+  if k is 0
+    give nothing
+  give q with k
+
+feature q
+  needs k as number
+  if k is 5
+    give p with k
+  give k
+
+feature start
+  set z to p with 1
+  show z
