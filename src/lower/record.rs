@@ -47,14 +47,7 @@ impl<'a> Lowerer<'a> {
             return index as u32;
         }
         if let Some(open) = self.describing.iter_mut().find(|(n, _)| n == name) {
-            let reserved = open.1;
-            let index = reserved.unwrap_or_else(|| self.module.reserve_desc());
-            self.describing
-                .iter_mut()
-                .find(|(n, _)| n == name)
-                .unwrap()
-                .1 = Some(index);
-            return index;
+            return *open.1.get_or_insert_with(|| self.module.reserve_desc());
         }
         self.describing.push((name.to_string(), None));
         let mut fields = Vec::new();
@@ -137,7 +130,7 @@ impl<'a> Lowerer<'a> {
 #[cfg(test)]
 mod tests {
     use crate::check::check;
-    use crate::ir::{Desc, Module};
+    use crate::ir::{Desc, Module, function_text};
     use crate::lower::lower;
     use crate::source::Source;
 
@@ -194,5 +187,127 @@ mod tests {
             },
         ];
         assert_eq!(m.descs, want);
+        // The instructions that build and show the record name those descriptor indices
+        // (`desc 2` is the record), not just the descriptors' order.
+        let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+        assert_eq!(
+            function_text(start),
+            concat!(
+                "function f_start, 0 params, 2 slots\n",
+                "  enter 2\n",
+                "line 5\n",
+                "  a = 16\n",
+                "  push a\n",
+                "  a = 5\n",
+                "  push a\n",
+                "  call alloc\n",
+                "  slot 2 = a\n",
+                "  a = address of text 0\n",
+                "  b = a\n",
+                "  a = slot 2\n",
+                "  [a] = b\n",
+                "  a = 10000\n",
+                "  b = a\n",
+                "  a = slot 2\n",
+                "  [a + 8] = b\n",
+                "  a = slot 2\n",
+                "  slot 1 = a\n",
+                "line 6\n",
+                "  a = slot 1\n",
+                "  push a\n",
+                "  a = address of desc 2\n",
+                "  push a\n",
+                "  a = 6\n",
+                "  push a\n",
+                "  call show_value\n",
+                "  a = address of text 1\n",
+                "  push a\n",
+                "  call out_text\n",
+                "line 4\n",
+                "  return\n",
+            )
+        );
+    }
+
+    /// The records of `m` by name, with their descriptor index.
+    fn records(m: &Module) -> Vec<(&str, u32)> {
+        let mut found = Vec::new();
+        for (i, d) in m.descs.iter().enumerate() {
+            if let Desc::Record { name, .. } = d {
+                found.push((name.as_str(), i as u32));
+            }
+        }
+        found
+    }
+
+    fn index_of(m: &Module, d: &Desc) -> u32 {
+        m.descs.iter().position(|x| x == d).expect("interned") as u32
+    }
+
+    #[test]
+    fn two_records_that_hold_each_other_have_one_descriptor_each() {
+        let text = "record A\n  b as B or nothing\nrecord B\n  a as A or nothing\nfeature show_it\n  needs a as A\n  show a\n\nfeature start\n  show 1\n";
+        let build = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| lowered(text))
+            .unwrap();
+        let m = build.join().expect("the build finishes");
+        let found = records(&m);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let at = |name: &str| found.iter().find(|r| r.0 == name).unwrap().1;
+        let (a, b) = (at("A"), at("B"));
+        assert_eq!(
+            m.descs[a as usize],
+            Desc::Record {
+                name: "A".into(),
+                fields: vec![("b".into(), index_of(&m, &Desc::Maybe(b)))],
+            }
+        );
+        assert_eq!(
+            m.descs[b as usize],
+            Desc::Record {
+                name: "B".into(),
+                fields: vec![("a".into(), index_of(&m, &Desc::Maybe(a)))],
+            }
+        );
+    }
+
+    #[test]
+    fn a_record_holding_a_list_of_itself_has_one_descriptor() {
+        let text = "record Node\n  children as list of Node\nfeature show_it\n  needs n as Node\n  show n\n\nfeature start\n  show 1\n";
+        let m = lowered(text);
+        let found = records(&m);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let node = found[0].1;
+        assert_eq!(
+            m.descs[node as usize],
+            Desc::Record {
+                name: "Node".into(),
+                fields: vec![("children".into(), index_of(&m, &Desc::List(node)))],
+            }
+        );
+    }
+
+    #[test]
+    fn equal_list_and_maybe_descriptors_are_interned_once() {
+        let text = "record P\n  a as list of number\n  b as list of number\n  c as number or nothing\n  d as number or nothing\nfeature show_it\n  needs p as P\n  show p\n\nfeature start\n  show 1\n";
+        let m = lowered(text);
+        let number = index_of(&m, &Desc::Number);
+        let list = index_of(&m, &Desc::List(number));
+        let maybe = index_of(&m, &Desc::Maybe(number));
+        let count = |d: Desc| m.descs.iter().filter(|x| **x == d).count();
+        assert_eq!(count(Desc::List(number)), 1);
+        assert_eq!(count(Desc::Maybe(number)), 1);
+        let found = records(&m);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let fields = ["a", "b", "c", "d"].map(String::from);
+        let kinds = [list, list, maybe, maybe];
+        assert_eq!(
+            m.descs[found[0].1 as usize],
+            Desc::Record {
+                name: "P".into(),
+                fields: fields.into_iter().zip(kinds).collect(),
+            }
+        );
     }
 }
