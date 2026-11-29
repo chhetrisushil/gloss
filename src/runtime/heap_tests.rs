@@ -168,6 +168,19 @@ impl Heap {
         ]);
     }
 
+    /// Writes the value in slot `value` (type `desc`) with `json_walk`.
+    pub fn json(&mut self, value: u32, desc: u32) {
+        self.body.extend([
+            LoadSlot(A, value),
+            Push(A),
+            AddressOf(A, Data::Desc(desc)),
+            Push(A),
+            Const(A, 7),
+            Push(A),
+            Call("json_walk".into()),
+        ]);
+    }
+
     /// Puts the heap pointer in a new slot; the slot.
     pub fn mark(&mut self) -> u32 {
         self.slots += 1;

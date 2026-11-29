@@ -4,14 +4,14 @@ use super::asm::Asm;
 use super::copy::load;
 use super::values::out_const;
 use super::values::{ENTRY_SHOW, kind_of, pop_work, push_resume, push_show};
-use super::values::{field, field_name};
+use super::values::{field, field_name, item};
 use super::{
-    JSON_BRACE, JSON_COLON, JSON_COMMA, JSON_FIELDS, JSON_NO, JSON_NUMBER, JSON_NUMBER_END,
-    JSON_RECORD, JSON_RECORD_END, JSON_TEXT, JSON_YES,
+    JSON_BRACE, JSON_COLON, JSON_COMMA, JSON_FIELDS, JSON_LIST, JSON_LIST_END, JSON_NO,
+    JSON_NUMBER, JSON_NUMBER_END, JSON_RECORD, JSON_RECORD_END, JSON_TEXT, JSON_YES,
 };
 use crate::ir::Cond::{Eq, Ge, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{DESC_RECORD, DESC_TEXT, DESC_TRUTH};
+use crate::ir::{DESC_LIST, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, Inst::*};
 
 /// `json_scalar(value, desc)`: a number, text or truth as a typed JSON value. It never calls
@@ -77,13 +77,23 @@ fn json_walk() -> Function {
         done,
         resume,
         record,
+        list,
         items,
         resume_record,
-        record_end,
+        loop_items,
         close,
+        item_comma,
+        fields,
+        record_end,
         comma,
         defer,
+        end_list,
     ) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -143,10 +153,15 @@ fn json_walk() -> Function {
     kind_of(&mut s, 3);
     s.i(Const(B, i64::from(DESC_RECORD)));
     s.jump_if(Eq, record);
+    s.i(Const(B, i64::from(DESC_LIST)));
+    s.jump_if(Eq, list);
     s.push_slot(4);
     s.push_slot(3);
     s.call("json_scalar");
     s.i(Jump(again));
+    s.i(Mark(list));
+    out_const(&mut s, JSON_LIST);
+    s.i(Jump(items));
     s.i(Mark(record));
     out_const(&mut s, JSON_RECORD);
     s.i(LoadSlot(A, 3));
@@ -167,6 +182,29 @@ fn json_walk() -> Function {
     for slot in [4, 3, 5, 6] {
         pop_work(&mut s, slot);
     }
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Eq, resume_record);
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(7, A));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(12, A));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(10, A));
+    s.i(Mark(loop_items));
+    s.i(LoadSlot(A, 6));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, close);
+    s.i(LoadSlot(A, 6));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, item_comma);
+    out_const(&mut s, JSON_COMMA);
+    s.i(Mark(item_comma));
+    item(&mut s, 6);
+    s.i(Jump(fields));
     s.i(Mark(resume_record));
     s.i(LoadSlot(A, 3));
     load(&mut s, A, A, 16);
@@ -185,6 +223,7 @@ fn json_walk() -> Function {
     s.i(Push(A));
     s.call("json_text");
     out_const(&mut s, JSON_COLON);
+    s.i(Mark(fields));
     // Slot 8 holds the element and slot 10 its descriptor; a record's field set slot 10 above.
     kind_of(&mut s, 10);
     s.i(Const(B, i64::from(DESC_RECORD)));
@@ -195,7 +234,10 @@ fn json_walk() -> Function {
     s.i(LoadSlot(A, 6));
     s.i(AddImm(A, 1));
     s.i(StoreSlot(6, A));
-    s.i(Jump(record_end));
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Eq, record_end);
+    s.i(Jump(loop_items));
     s.i(Mark(defer));
     s.i(LoadSlot(A, 6));
     s.i(AddImm(A, 1));
@@ -205,7 +247,13 @@ fn json_walk() -> Function {
     s.i(Jump(again));
     // The end of a container: `}}` for a record, `]}` for a list.
     s.i(Mark(close));
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Ne, end_list);
     out_const(&mut s, JSON_RECORD_END);
+    s.i(Jump(again));
+    s.i(Mark(end_list));
+    out_const(&mut s, JSON_LIST_END);
     s.i(Jump(again));
     s.i(Mark(done));
     s.finish("json_walk", 3, 12)

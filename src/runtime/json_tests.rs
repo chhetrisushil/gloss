@@ -266,3 +266,54 @@ fn the_work_list_writes_a_record_as_json_value_does() {
     let tea = h.block(&[W::T(0), W::N(25_000), W::N(0)]);
     assert_eq!(walked(h, tea, expense, d), TEA);
 }
+
+#[test]
+fn a_grid_and_the_fields_after_a_nested_one_come_out_in_order() {
+    let mut d = Module::default();
+    let number = d.desc(Desc::Number);
+    let row = d.desc(Desc::List(number));
+    let grid = d.desc(Desc::List(row));
+    let fields = vec![
+        ("a".into(), number),
+        ("g".into(), grid),
+        ("b".into(), number),
+    ];
+    let board = d.desc(Desc::Record {
+        name: "Board".into(),
+        fields,
+    });
+    let mut h = Heap::default();
+    let (r1, r2) = (h.list(&[W::N(10_000), W::N(20_000)]), h.list(&[]));
+    let g = h.list(&[W::S(r1), W::S(r2)]);
+    let b = h.block(&[W::N(30_000), W::S(g), W::N(40_000)]);
+    let n = |x: &str| format!(r#"{{"number":"{x}"}}"#);
+    let rows = format!(r#"{{"list":[{},{}]}}"#, n("1"), n("2"));
+    let grid = format!(r#"{{"list":[{rows},{{"list":[]}}]}}"#);
+    let want = format!(
+        r#"{{"record":"Board","fields":{{"a":{},"g":{grid},"b":{}}}}}"#,
+        n("3"),
+        n("4")
+    );
+    assert_eq!(walked(h, b, board, d), want);
+}
+
+#[test]
+fn writing_a_flat_record_and_a_long_list_allocates_only_the_work_list_once() {
+    // The work list (24 + 16 * 8) is made by the first write; scalars never push an entry.
+    let (d, [expense, numbers, _]) = types();
+    let mut h = Heap::default();
+    let tea = h.block(&[W::T(0), W::N(25_000), W::N(0)]);
+    let items: Vec<W> = (0..100).map(|_| W::N(10_000)).collect();
+    let long = h.list(&items);
+    for (value, desc) in [(tea, expense), (tea, expense), (long, numbers)] {
+        let mark = h.mark();
+        h.json(value, desc);
+        h.print_growth(mark);
+    }
+    let out = String::from_utf8(h.finish_with(&[b"tea"], d)).unwrap();
+    let number = r#"{"number":"1"}"#;
+    let list = format!(r#"{{"list":[{}]}}"#, vec![number; 100].join(","));
+    assert_eq!(out, format!("{TEA_ONLY}0.0152{TEA_ONLY}0{list}0"));
+}
+
+const TEA_ONLY: &str = r#"{"record":"Expense","fields":{"name":{"text":"tea"},"amount":{"number":"2.5"},"paid":{"truth":"no"}}}"#;
