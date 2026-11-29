@@ -307,6 +307,26 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_append_target_is_named() {
+        assert_eq!(
+            perr("append 7 to item 2 grid"),
+            "line 1: append 7 to item 2 grid. item needs of after its position."
+        );
+        assert_eq!(
+            perr("append 7 to"),
+            "line 1: append 7 to. append needs a name after it."
+        );
+        assert_eq!(
+            perr("append 7 to kids of"),
+            "line 1: append 7 to kids of. append needs a name after it."
+        );
+        assert_eq!(
+            perr("append 7 to Kids of node"),
+            "line 1: append 7 to Kids of node. Table and list names start with a lowercase letter. Did you mean append 7 to kids of node?"
+        );
+    }
+
+    #[test]
     fn simple_statements() {
         assert_eq!(
             ss(

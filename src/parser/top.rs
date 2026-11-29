@@ -391,6 +391,36 @@ mod tests {
     }
 
     #[test]
+    fn or_in_a_type_must_be_followed_by_nothing() {
+        let e = parse("record E\n  a as Cell or\n").unwrap_err().render();
+        assert_eq!(
+            e,
+            "line 2: a as Cell or. or in a type must be followed by nothing."
+        );
+        let e = parse("record E\n  a as Cell or text\n")
+            .unwrap_err()
+            .render();
+        assert_eq!(
+            e,
+            "line 2: a as Cell or text. or in a type must be followed by nothing."
+        );
+    }
+
+    #[test]
+    fn a_chain_of_list_of_is_refused_past_the_depth_limit() {
+        // Deep enough to hit the limit; the stack is big so the test does not depend on frames.
+        let run = || {
+            let deep = format!("record E\n  a as {}number\n", "list of ".repeat(10_000));
+            let e = parse(&deep).unwrap_err().problem;
+            assert_eq!(e, "This expression is nested too deeply");
+            let ok = format!("record E\n  a as {}number\n", "list of ".repeat(50));
+            assert!(parse(&ok).is_ok());
+        };
+        let big = std::thread::Builder::new().stack_size(64 << 20);
+        big.spawn(run).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn top_level_errors() {
         let e = |t: &str| parse(t).unwrap_err().render();
         assert_eq!(

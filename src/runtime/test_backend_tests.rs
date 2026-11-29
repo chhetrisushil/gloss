@@ -1,10 +1,10 @@
 //! Tests of the test backend, run on hand-made modules under `irsim`.
 
-use super::test_state::{ANSWERS, CURRENT_LINE};
+use super::test_state::{ANSWERS, CURRENT_LINE, SHOWN, SHOWN_LEN, SHOWN_ROOM};
 use super::tests::{program_for, run};
 use super::{Backend, routines_for, test_backend};
 use crate::ir::Reg::{A, B};
-use crate::ir::{Cond, Data, Global, Inst, Inst::*, Prim};
+use crate::ir::{Cond, Data, Global, Inst, Inst::*, IntOp, Prim};
 
 /// Pushes the runtime text `i`'s address.
 fn text(i: u32) -> Vec<Inst> {
@@ -532,4 +532,54 @@ fn shown_is_a_copy() {
 fn a_carriage_return_stays_in_the_line() {
     // A line ends at `\n` only: `a\r\n` is the item `a\r`.
     assert!(shown_items(&[b"a\r\n"], 1).starts_with("1a\r|\n"));
+}
+
+/// What the shown length gained, exit status of a test run: `test_fail` is replaced by a stub
+/// that exits with `SHOWN_LEN - 2^39`. The shown buffer is faked to hold 2^39 bytes with room
+/// for the 3 pending bytes (and a little more) but not for the room `shown_add` keeps free, so
+/// the flush of those bytes must grow it, and growing asks `alloc` for more than irsim maps.
+fn shown_gain_when_a_flush_runs_out_of_memory() -> i32 {
+    const BIG: i64 = 1 << 39;
+    let state = |word: u32, from| Store {
+        base: B,
+        offset: word as i32 * 8,
+        from,
+    };
+    let fake = [
+        call("alloc", &[number(BIG + 200), number(0)]),
+        vec![AddressOf(B, Data::Global(Global::TestState))],
+        vec![state(SHOWN, A), Const(A, BIG), state(SHOWN_LEN, A)],
+        vec![Const(A, BIG + 103), state(SHOWN_ROOM, A)],
+    ]
+    .concat();
+    let body = [
+        call("test_begin", &[text(0)]),
+        call("out_text", &[text(1)]),
+        fake,
+        call("flush", &[]),
+    ]
+    .concat();
+    let mut m = program_for(Backend::Test, body, &[b"t", b"abc"]);
+    let stub = vec![
+        Enter(0),
+        AddressOf(B, Data::Global(Global::TestState)),
+        Load {
+            to: A,
+            base: B,
+            offset: SHOWN_LEN as i32 * 8,
+        },
+        Const(B, BIG),
+        Int(IntOp::Sub),
+        Push(A),
+        System(Prim::Exit),
+    ];
+    let at = m.functions.iter().position(|f| f.name == "test_fail");
+    m.functions[at.unwrap()].body = stub;
+    m.functions[at.unwrap()].slots = 0;
+    run(&m).status
+}
+
+#[test]
+fn a_flush_that_runs_out_of_memory_adds_the_pending_bytes_to_shown_once() {
+    assert_eq!(shown_gain_when_a_flush_runs_out_of_memory(), 3);
 }
