@@ -2,8 +2,9 @@
 
 use super::free_tests::call;
 use super::heap_tests::{Heap, W};
-use crate::ir::Reg::A;
-use crate::ir::{Data, Desc, Inst::*, Module, Shift};
+use crate::ir::Cond::Eq;
+use crate::ir::Reg::{A, B};
+use crate::ir::{Data, Desc, Global, Inst, Inst::*, Label, Module, Shift};
 
 /// Prints the count (bits 0 to 31) of the header of the block in `slot`.
 fn print_count(h: &mut Heap, slot: u32) {
@@ -132,5 +133,126 @@ fn a_shared_child_survives_its_parent() {
     assert_eq!(
         String::from_utf8(h.finish_with(&[b"c"], d)).unwrap(),
         "0.00040.0002"
+    );
+}
+
+/// Runs `body` `n` times; a loop that uses the labels `base` and `base + 1`.
+fn repeat(h: &mut Heap, n: i64, base: u32, body: Vec<Inst>) {
+    let (top, end, count) = (Label(base), Label(base + 1), h.nothing());
+    h.run_code([Const(A, n), StoreSlot(count, A), Mark(top)]);
+    h.run_code([LoadSlot(A, count), Const(B, 0), Compare, JumpIf(Eq, end)]);
+    h.run_code(body);
+    h.run_code([LoadSlot(A, count), AddImm(A, -1), StoreSlot(count, A)]);
+    h.run_code([Jump(top), Mark(end)]);
+}
+
+/// Stores the block in slot `value` as word 0 of the block in slot `block`.
+fn link(block: u32, value: u32) -> [Inst; 3] {
+    let put = Store {
+        base: A,
+        offset: 0,
+        from: B,
+    };
+    [LoadSlot(A, block), LoadSlot(B, value), put]
+}
+
+#[test]
+fn a_list_releases_its_items_and_both_of_its_blocks() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let (text, number) = (d.desc(Desc::Text), d.desc(Desc::Number));
+    let fields = vec![("a".into(), text), ("n".into(), number)];
+    let item = d.desc(Desc::Record {
+        name: "E".into(),
+        fields,
+    });
+    let desc = d.desc(Desc::List(item));
+    let (a, b) = (h.block(&[W::N(0)]), h.block(&[W::N(0)]));
+    let (r1, r2) = (h.block(&[W::S(a), W::N(1)]), h.block(&[W::S(b), W::N(2)]));
+    let list = h.list(&[W::S(r1), W::N(0), W::S(r2)]);
+    h.run_code(release(list, desc));
+    h.live_blocks();
+    // Only the work list's two blocks are left: not the header, items, records or texts.
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "0.0002");
+}
+
+#[test]
+fn a_maybe_releases_what_it_holds_and_a_box_has_no_children() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let (text, number) = (d.desc(Desc::Text), d.desc(Desc::Number));
+    let (some_text, some_number) = (d.desc(Desc::Maybe(text)), d.desc(Desc::Maybe(number)));
+    let fields = [("t", some_text), ("b", some_number), ("u", some_text)];
+    let fields = fields.map(|(name, desc)| (name.into(), desc)).to_vec();
+    let desc = d.desc(Desc::Record {
+        name: "M".into(),
+        fields,
+    });
+    let (t, b) = (h.block(&[W::N(0)]), h.block(&[W::N(7)]));
+    let rec = h.block(&[W::S(t), W::S(b), W::N(0)]);
+    h.run_code(release(rec, desc));
+    h.live_blocks();
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "0.0002");
+}
+
+#[test]
+fn releasing_a_deep_chain_does_not_recurse() {
+    // `Cell` holds the next `Cell` or nothing: 100 000 of them are freed, 3 words of work each.
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let number = d.desc(Desc::Number);
+    let fields = vec![("next".into(), 2), ("n".into(), number)];
+    d.desc(Desc::Record {
+        name: "Cell".into(),
+        fields,
+    });
+    let desc = d.desc(Desc::Maybe(1));
+    let (head, cell) = (h.nothing(), h.nothing());
+    let mut body = call("alloc", &[Err(16), Err(0)], cell);
+    body.extend(link(cell, head));
+    body.extend([LoadSlot(A, cell), StoreSlot(head, A)]);
+    repeat(&mut h, 100_000, 1000, body);
+    h.run_code(release(head, desc));
+    h.live_blocks();
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "0.0002");
+}
+
+#[test]
+fn a_wide_list_releases_in_bounded_work() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let text = d.desc(Desc::Text);
+    let item = d.desc(Desc::Record {
+        name: "R".into(),
+        fields: vec![("t".into(), text)],
+    });
+    let desc = d.desc(Desc::List(item));
+    let (list, rec, ignored) = (h.nothing(), h.nothing(), h.nothing());
+    h.run_code(call("list_new", &[Err(16), Err(7)], list));
+    let mut body = call("alloc", &[Err(8), Err(0)], rec);
+    body.extend([LoadSlot(A, rec), AddressOf(B, Data::Text(0))]);
+    body.push(Store {
+        base: A,
+        offset: 0,
+        from: B,
+    });
+    body.extend(call("list_push", &[Ok(list), Ok(rec), Err(7)], ignored));
+    repeat(&mut h, 10_000, 2000, body);
+    h.run_code(release(list, desc));
+    h.live_blocks();
+    // The work list is still of its first size, 16 words, however many items there were.
+    h.run_code([AddressOf(A, Data::Global(Global::ReleaseWork))]);
+    h.run_code([
+        Load {
+            to: A,
+            base: A,
+            offset: 0,
+        },
+        Load {
+            to: A,
+            base: A,
+            offset: 8,
+        },
+    ]);
+    h.run_code([Push(A), Call("out_number".into())]);
+    assert_eq!(
+        String::from_utf8(h.finish_with(&[b"c"], d)).unwrap(),
+        "0.00020.0016"
     );
 }
