@@ -240,16 +240,15 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// A slot holding the list `name` names: a variable's own slot, or a hidden one loaded
-    /// from the table.
-    pub fn list_slot(&mut self, name: &str) -> u32 {
-        let Some(index) = self.table_index(name) else {
-            return self.slots[name];
-        };
-        let slot = self.new_temp();
-        self.load_table(index);
-        self.emit(Inst::StoreSlot(slot, Reg::A));
-        slot
+    /// Puts the address of the word that holds table `index`'s list in `a`.
+    pub fn table_slot(&mut self, index: usize) {
+        self.emit(Inst::AddressOf(Reg::A, Data::Global(Global::Tables)));
+        self.emit(Inst::Load {
+            to: Reg::A,
+            base: Reg::A,
+            offset: 0,
+        });
+        self.emit(Inst::AddImm(Reg::A, entry_bytes(self.mode) * index as i32));
     }
 }
 

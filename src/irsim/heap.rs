@@ -12,6 +12,8 @@ pub struct Heap {
     ever: BTreeSet<u64>,
     /// How many times each block was given back when it was not live.
     double_frees: BTreeMap<u64, usize>,
+    /// How many blocks `alloc` handed out.
+    pub allocs: usize,
     /// What each run that exited with status 0 got wrong, in the order the runs ended.
     pub complaints: Vec<Complaint>,
 }
@@ -53,6 +55,7 @@ impl Heap {
 impl Heap {
     pub fn allocated(&mut self, addr: u64) {
         if addr != 0 {
+            self.allocs += 1;
             self.live.insert(addr);
             self.ever.insert(addr);
         }

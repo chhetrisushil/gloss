@@ -23,6 +23,8 @@ mod tests;
 mod trace;
 #[cfg(test)]
 mod trace_nested_tests;
+#[cfg(test)]
+mod unique_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 

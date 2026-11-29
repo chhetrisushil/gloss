@@ -221,21 +221,17 @@ impl Lowerer<'_> {
     }
 
     /// `append v to target`: the runtime puts it at the end and grows the list when it is full.
-    /// A bare name or a table is the list as today; a longer path is followed to the list's
-    /// header, which never moves, so the item lands in the list the path names.
+    /// The path is followed to the list's header, which never moves, so the item lands in the
+    /// list the path names.
     pub fn append(&mut self, value: &Expr, target: &Target) -> Result<(), Diagnostic> {
         let item = self.new_temp();
         self.own(value)?;
         self.emit(Inst::StoreSlot(item, Reg::A));
-        let slot = match target {
-            Target::Var(name) if !self.by_address.contains(name) => self.list_slot(name),
-            _ => {
-                self.load_target(target)?;
-                let slot = self.new_temp();
-                self.emit(Inst::StoreSlot(slot, Reg::A));
-                slot
-            }
-        };
+        // The list is made unique first (P10), whatever names it: a variable, a table, a loop
+        // variable or a path.
+        self.load_target(target)?;
+        let slot = self.new_temp();
+        self.emit(Inst::StoreSlot(slot, Reg::A));
         self.emit(Inst::LoadSlot(Reg::A, slot));
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::LoadSlot(Reg::A, item));

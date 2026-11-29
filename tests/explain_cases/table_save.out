@@ -53,7 +53,14 @@ line 8: append Item with name "a" to items
     mov [rbp-24], rax
     lea rax, [rip+tables]
     mov rax, [rax+0]
-    mov rax, [rax+0]
+    add rax, 0
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 8
+    push rax
+    call unique
+    add rsp, 24
     mov [rbp-40], rax
     mov rax, [rbp-40]
     push rax
@@ -143,8 +150,11 @@ csv_add
 csv_cell
 number_format
 list_push
+unique
+unique_block
 release
 work_pop
+retain
 _start
 args_check
 out_text

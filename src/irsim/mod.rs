@@ -35,6 +35,8 @@ pub struct Outcome {
     pub open_fds: Vec<i64>,
     /// The leak check's complaint, when a run that exited with status 0 failed it.
     pub heap: Option<String>,
+    /// How many blocks the program allocated.
+    pub allocs: usize,
 }
 
 /// Parses, checks, lowers (real mode) and runs `text`, for tests that need its output.
@@ -124,6 +126,7 @@ fn run_inner(
         Ended::Exited(status) => status,
     };
     *files = machine.files.clone();
+    let allocs = machine.heap.as_ref().map_or(0, |h| h.allocs);
     Outcome {
         stdout: machine.stdout,
         stderr: machine.stderr,
@@ -131,6 +134,7 @@ fn run_inner(
         writes: machine.writes,
         open_fds: machine.fds.keys().copied().collect(),
         heap: machine.heap.and_then(|h| h.report()),
+        allocs,
         files: machine.files,
     }
 }
