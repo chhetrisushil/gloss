@@ -267,3 +267,129 @@
 **Fail-proof:** releasing an argument before the call returns passes the leak tests but frees a value the callee is reading. `an_argument_built_for_a_call_is_freed_after_it` shows the value from inside the callee after the callee builds another value of the same size.
 **Estimate:** ~180 lines.
 
+### Task 9: Returns and teardown (`m8b/t09-teardown`) - risky
+
+**Files:** `src/lower/{stmt,mod,fail,test,table,list}.rs`.
+
+**Interfaces:**
+- `fn teardown(&mut self) -> Result<(), Diagnostic>`: releases every heap-typed variable slot and every owned hidden temp live at that point (P8, P11). It emits nothing for a feature with none.
+- `give e`: `own(e)`, store it in a hidden slot, teardown, load it back, `Return`.
+- Every other `Return` site (S§4) runs teardown first.
+
+- [ ] **Step 1: failing tests** (now with `run_checked` passing the heap check):
+  - `a_feature_frees_its_locals`
+  - `give_hands_over_its_value`
+  - `give_of_an_input_retains_it`
+  - `give_inside_a_loop_frees_the_walked_copy`
+  - `the_search_tree_runs_clean`: the §17 tree program passes the heap check.
+  - `a_test_body_frees_its_locals`
+- [ ] **Step 2-5.** Commit `Tear down every frame before it returns`.
+
+**Fail-proof:** a teardown that also releases inputs passes the local tests but frees the caller's value. `give_of_an_input_retains_it` shows the input in the caller afterwards.
+**Estimate:** ~170 lines.
+
+### Task 10: Every `irsim` run is leak-checked (`m8b/t10-check-everything`)
+
+**Files:** `src/irsim/{mod,cases}.rs`, `tests/spec_examples.rs` if it runs through `irsim`, and any lowering fix the sweep finds.
+
+**Interfaces:**
+- `irsim::run` and every `irsim` sweep (run, test and trace cases, and the spec examples) run with the heap check on.
+- A sweep failure names the case and the P12 message.
+
+- [ ] **Step 1.** Turn the check on and run the sweeps. Every leak or double free it finds is a bug in Tasks 6 to 9: fix it here with a focused test, or split it into `t10b…` if it is large.
+- [ ] **Step 2.** Add `the_heap_check_is_on_in_every_sweep`: a case that leaks on purpose, run in a test, makes the sweep fail.
+- [ ] **Step 3-4.** Commit `Leak-check every irsim run`.
+
+**Fail-proof:** a sweep that turns the check on but ignores `Outcome.heap` passes everything. `the_heap_check_is_on_in_every_sweep` catches it.
+**Estimate:** ~60 lines plus fixes.
+
+### Task 11: Copy-on-change (`m8b/t11-copy-on-change`) - risky
+
+**Files:** `src/runtime/count.rs` (`unique`), `src/lower/{path,stmt,list}.rs`.
+
+**Interfaces:**
+- `unique(slot_address, desc, line) -> block` per P10. It is not a work-list routine: one level only, with children retained.
+- `place`, when called for a change, calls `unique` on each slot it steps through, before loading it (S§5.1). Reads never do.
+- `append` calls `unique` on its list. That covers the `Var` branch, the table list and a path.
+- Stores of a borrowed record or list retain it instead of calling `copy_value` (Task 6's interim copy goes).
+
+- [ ] **Step 1: failing tests**
+  - `set_b_to_a_shares_until_a_change`: `set b to a` allocates nothing; `set item 1 of b to 0`, then `show a` prints `a` unchanged.
+  - `a_change_copies_only_the_path`: share a 3-deep record with `set b to a`, change one leaf of `b`, then check `a` is unchanged and that the untouched siblings are the same blocks, by address and count.
+  - `a_change_to_an_unshared_value_copies_nothing`: no allocation.
+  - `append_to_a_shared_list_copies_it_once`
+  - `a_change_through_a_table_row`
+  - `set_c_to_next_of_c_walks_without_copying`: the linked-list walk allocates nothing after the build.
+  - Every M8a case passes byte for byte, under the heap check.
+- [ ] **Step 2-5.** Commit `Copy only what a change touches`.
+
+**Fail-proof:** a `unique` that copies but forgets to retain the children passes the output tests. The heap check reports `freed while still held` when the original is released. `a_change_copies_only_the_path` also checks counts.
+**Estimate:** ~200 lines. Split: 11a (`unique` and its tests), 11b (`place` and `append`, remove the interim copy).
+
+### Task 12: Loops (`m8b/t12-loops`) - risky
+
+**Files:** `src/lower/{list,copy,count}.rs`, with a helper that finds change statements in a body.
+
+**Interfaces:**
+- `fn body_changes(stmts: &[Stmt]) -> bool`: true when any statement in the body, nested blocks included, is a change with a path target (P11).
+- Before the walk, if `body_changes`, the walked path is made unique, list included (`unique` on each step and on the list).
+- The loop variable lowers to the slot address of item `at` of the walked list, re-derived at each use (P11). `walked_list`'s copy of an unrooted list becomes an owned hidden temp, released at exit, at `stop` and in teardown.
+
+- [ ] **Step 1: failing tests**
+  - `changing_items_of_a_shared_list_in_a_loop`: `set b to a`, `for each r in b` / `add 1 to qty of r`, `show a`, `show b`.
+  - `a_change_by_another_route_during_a_walk_is_seen`: the M8a semantics of walking `es` while setting `amount of item 1 of es`, with `es` shared before the loop.
+  - `sharing_inside_the_loop_then_changing`: `set k to es` inside the body, then a change through the loop variable; `k` keeps the old values.
+  - `walking_a_call_result_frees_it`
+  - `stop_and_give_inside_a_walk_free_the_temp`
+- [ ] **Step 2-5.** Commit `Make walked lists unique and re-derive the loop variable`.
+
+**Fail-proof:** a loop that keeps the slot address across statements passes the first two tests. `sharing_inside_the_loop_then_changing` catches it, because a `unique` in the body moves the list and the stale address then changes `k`'s copy.
+**Estimate:** ~190 lines. Split: 12a (`body_changes` and unique before the walk), 12b (the re-derived loop variable and the temp releases).
+
+### Task 13: Retire `copy_value` (`m8b/t13-retire-copy`)
+
+**Files:** `src/runtime/{copy,copy_tests,mod,work}.rs`, `src/ir/mod.rs` (the `CopyWork` global), `src/irsim/memory.rs`, `src/target/x86_64/program.rs`, the global-layout tests, and the explain goldens that named `copy_value`.
+
+**Interfaces:**
+- `copy_value`, its tests and `CopyWork` are removed. Nothing calls them after Task 11.
+- The guard's assertion list drops `copy_value` and adds `release`.
+
+- [ ] **Steps:** delete, re-bless the explain goldens that change, read each diff, run the gate. Commit `Retire copy_value`.
+
+**Estimate:** ~200 lines, mostly deletions. Split if the goldens push it over the limit.
+
+### Task 14: Memory cases (`m8b/t14-memory-cases`)
+
+**Files:** `tests/run/memory_*.{gloss,out,ulimit}`, `tests/explain_cases/memory_counts.{gloss,out}`, the sweep floors.
+
+**Interfaces:**
+- Run cases with a `.ulimit` of 262144 KiB:
+  - `memory_rebuild`: 200 000 times, build a 1 000-item list and drop it. Prints its last item.
+  - `memory_share`: a 10 000-item list shared with `set b to a` 100 000 times. Prints a count.
+  - `memory_tree`: insert and rebuild a search tree 50 000 times. Prints the in-order walk once.
+  - `memory_walk`: walk a 20 000-cell linked list with `set c to next of c` 50 times.
+- Each case's program also runs as an `irsim` unit test with its loop counts divided by 100 and the heap check on (`irsim` skips `.ulimit` cases, S§7.4).
+- The controller runs each case once on `main` @ 9f95a30a with its `.ulimit` and records in the ledger that it fails with `failure 10: out of memory` there (D76).
+- An explain case `memory_counts` shows `retain`, `release` and teardown around a `set` and a `give`. Its golden is read by eye.
+- `MIN_CASES` rises by 4 and `MIN_EXPLAIN_CASES` by 1.
+
+- [ ] **Steps:** add the cases with hand-written `.out` files, raise the floors, run the gate. Commit `Add memory-limit and counting cases`.
+
+**Fail-proof:** a case whose limit is too generous passes on M8a too. The controller's run on `main` is the check.
+**Estimate:** ~120 lines.
+
+### Task 15: Docs (`m8b/t15-docs`)
+
+**Files:** `spec/v0.md` (§17 and §4 only if a sentence still says copies are eager or memory is never freed), `README.md` if it says the same.
+
+- [ ] **Steps:** state that values are shared until a change and freed when unused, with no change a program can see. Commit `Describe shared, counted memory`.
+
+**Estimate:** ~30 lines.
+
+---
+
+## After the last task
+
+- **Wave.** The deferred minors are fixed in one dispatch.
+- **Final review:** `opus`, over the whole milestone diff against D73 to D76, P1 to P12 and spec §4. Then one fix dispatch and a scoped `sonnet` re-review.
+- **As built.** The controller writes the design spec's "Milestone 8b" As-built entry and sets the status line to "built (milestones 1 to 8)".
