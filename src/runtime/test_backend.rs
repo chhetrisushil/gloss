@@ -231,6 +231,9 @@ fn ask() -> Function {
     get(&mut s, A, NEXT_ANSWER);
     s.i(AddImm(A, 1));
     set(&mut s, NEXT_ANSWER, A, B);
+    // `ask` is owned (P6): the answers list keeps its reference, the caller gets its own.
+    s.push_slot(3);
+    s.call("retain");
     s.i(LoadSlot(A, 3));
     s.i(Return);
     s.i(Mark(none));
