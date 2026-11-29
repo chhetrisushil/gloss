@@ -258,3 +258,24 @@ impl Machine<'_> {
         }
     }
 }
+
+/// Makes `_start` take a block that nothing holds, so a run that exits with status 0 fails the
+/// check: the sweeps' proof that they look at `Outcome::heap`.
+#[cfg(test)]
+pub(super) fn leak_a_block(m: &mut Module) {
+    let size = [
+        Inst::Const(crate::ir::Reg::A, 16),
+        Inst::Push(crate::ir::Reg::A),
+    ];
+    let zero = [
+        Inst::Const(crate::ir::Reg::A, 0),
+        Inst::Push(crate::ir::Reg::A),
+    ];
+    let make = size
+        .into_iter()
+        .chain(zero)
+        .chain([Inst::Call("alloc".into())]);
+    crate::runtime::add_reachable(m, &["alloc".to_string()]);
+    let start = m.functions.iter_mut().find(|f| f.name == "_start").unwrap();
+    start.body.splice(1..1, make);
+}
