@@ -238,6 +238,19 @@ impl Lowerer<'_> {
         self.call("release");
     }
 
+    /// Makes the record or list of type `ty` unique (P10) by calling `routine`: `unique` with
+    /// the address of the slot that holds it in `a`, or `unique_block` with the block in `a`.
+    /// The block, a copy if it was shared, is left in `a`.
+    pub fn unique(&mut self, ty: &Ty, routine: &str) {
+        let desc = self.type_desc(ty);
+        self.emit(Inst::Push(Reg::A));
+        self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
+        self.emit(Inst::Push(Reg::A));
+        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Push(Reg::A));
+        self.call(routine);
+    }
+
     /// Replaces the list or record in `a`, the value of `e`, by a copy.
     fn copy_value_of(&mut self, e: &Expr) {
         let ty = match self.types.expr_types.get(e.id.0 as usize) {

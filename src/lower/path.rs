@@ -51,20 +51,26 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Puts the value of `target` in `a`; gives the item slot `place` does.
+    /// Puts the record or list `target` names in `a`, made unique first (P10): it is a block a
+    /// change goes through (a step of a path) or adds to (`append`), so a copy shared with
+    /// another name is replaced in its slot by one of its own, and the other keeps the old. A
+    /// frame slot has no address, so `unique_block` is given its block and the copy is stored
+    /// back; any other slot is given to `unique`. Gives the item slot `place` does.
     pub(super) fn load_target(&mut self, target: &Target) -> Result<Option<u32>, Diagnostic> {
         let (place, index) = self.place(target)?;
+        let ty = self.declared_ty(target);
         match place {
-            Place::Slot(slot) => self.emit(Inst::LoadSlot(Reg::A, slot)),
+            Place::Slot(slot) => {
+                self.emit(Inst::LoadSlot(Reg::A, slot));
+                self.unique(&ty, "unique_block");
+                self.emit(Inst::StoreSlot(slot, Reg::A));
+            }
             Place::Table(name) => {
                 let table = self.table_index(&name).expect("a table place");
-                self.load_table(table);
+                self.table_slot(table);
+                self.unique(&ty, "unique");
             }
-            Place::Memory => self.emit(Inst::Load {
-                to: Reg::A,
-                base: Reg::A,
-                offset: 0,
-            }),
+            Place::Memory => self.unique(&ty, "unique"),
         }
         Ok(index)
     }
