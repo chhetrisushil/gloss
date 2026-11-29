@@ -243,7 +243,7 @@ impl Heap {
             self.body.extend([LoadSlot(A, *s), Push(A)]);
         }
         self.body.extend([AddressOf(A, Data::Desc(desc)), Push(A)]);
-        if routine == "equal_values" || routine == "show_value" {
+        if matches!(routine, "equal_values" | "show_value" | "json_walk") {
             self.body.extend([Const(A, 7), Push(A)]);
         }
         self.body.push(Call(routine.into()));

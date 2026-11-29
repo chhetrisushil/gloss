@@ -27,6 +27,7 @@ mod input_tests;
 pub(crate) mod json;
 #[cfg(test)]
 mod json_tests;
+mod json_work;
 mod lists;
 mod numbers;
 mod output;

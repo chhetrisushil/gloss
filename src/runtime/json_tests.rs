@@ -252,3 +252,29 @@ fn a_quote_in_a_list_text_item_is_escaped() {
     let want = r#"{"list":[{"text":"say \"hi\""}]}"#;
     assert_eq!(String::from_utf8(out).unwrap(), want);
 }
+
+/// `scalar`, for the work-list writer `json_walk`.
+fn walked_scalar(value: Inst, kind: Desc, texts: &[&[u8]]) -> String {
+    let mut d = Module::default();
+    d.desc(kind);
+    let args = vec![value, AddressOf(A, Data::Desc(0)), Const(A, 7)];
+    written("json_walk", args, texts, d)
+}
+
+#[test]
+fn the_work_list_writes_the_scalars_as_json_value_does() {
+    assert_eq!(
+        walked_scalar(Const(A, 1_205_000), Desc::Number, &[]),
+        r#"{"number":"120.5"}"#
+    );
+    let text = walked_scalar(AddressOf(A, Data::Text(0)), Desc::Text, &[b"say \"hi\""]);
+    assert_eq!(text, r#"{"text":"say \"hi\""}"#);
+    assert_eq!(
+        walked_scalar(Const(A, 1), Desc::Truth, &[]),
+        r#"{"truth":"yes"}"#
+    );
+    assert_eq!(
+        walked_scalar(Const(A, 0), Desc::Truth, &[]),
+        r#"{"truth":"no"}"#
+    );
+}
