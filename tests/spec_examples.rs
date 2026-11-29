@@ -12,16 +12,7 @@ use gloss::source::Source;
 use gloss::{check_source, format_source, parse_source};
 use run_support::{DEADLINE, TempDir, run_limited, run_within, skip};
 
-/// The spec as v0 builds it. Section 17 describes v0.1, which the compiler does not build yet,
-/// so its programs and messages are left out until it does.
-static SPEC: LazyLock<String> = LazyLock::new(|| v0_only(include_str!("../spec/v0.md")));
-
-fn v0_only(spec: &str) -> String {
-    let start = spec.find("\n## 17. ").expect("spec section 17");
-    let end = spec.find("\n## Appendix A.").expect("spec appendix A");
-    assert!(start < end, "section 17 comes before appendix A");
-    format!("{}{}", &spec[..start], &spec[end..])
-}
+static SPEC: LazyLock<String> = LazyLock::new(|| include_str!("../spec/v0.md").to_string());
 
 /// The text of every block whose opening fence is ```gloss, possibly indented
 /// inside a list item; the fence's indent is stripped from each block line.
@@ -163,7 +154,7 @@ fn every_spec_example_compiles() {
     );
     // [future, program, top, snippet]: adding or removing an example must
     // update these numbers deliberately.
-    assert_eq!(counts, [1, 4, 4, 1], "blocks per class");
+    assert_eq!(counts, [1, 8, 4, 2], "blocks per class");
 }
 
 #[test]
@@ -222,6 +213,22 @@ const QUOTED_MESSAGES: &[(&str, &str)] = &[
         "category_total gives a number; use it, as in set result to category_total with \"food\"",
         "feature category_total\n  needs kind as text\n  give 1\nfeature start\n  run category_total with \"food\"\n",
     ),
+    (
+        "cannot work out what find gives; add a give with a value",
+        "feature find\n  needs n as number\n  give nothing\nfeature start\n  set r to find with 1\n  show r\n",
+    ),
+    (
+        "next as Cell would make every Cell hold another Cell forever. Write next as Cell or nothing, or children as list of Cell.",
+        "record Cell\n  value as number\n  next as Cell\nfeature start\n  show 1\n",
+    ),
+    (
+        "nothing needs a type here, as in set best to nothing as Student",
+        "record Student\n  n as number\nfeature start\n  set best to nothing\n  show best\n",
+    ),
+    (
+        "orders cannot be a table: lines of Order is a list, and a table file holds only numbers, text and truth. Keep orders in a list instead.",
+        "record Order\n  lines as list of number\ntable orders of Order in \"o.csv\"\nfeature start\n  show 1\n",
+    ),
 ];
 
 /// Quoted messages that only a running program says, so there is nothing to compile.
@@ -251,11 +258,11 @@ fn every_quoted_message_is_what_the_compiler_says() {
             "the spec no longer quotes {quoted:?}"
         );
     }
-    // Each message the spec quotes with a "line N:" lead is accounted for above: the 10
+    // Each message the spec quotes with a "line N:" lead is accounted for above: the 14
     // compile messages that have one, and the run-time failure that is illustrative.
     assert_eq!(
         SPEC.matches("\"line ").count(),
-        11,
+        15,
         "a quoted message was added or removed"
     );
 }
@@ -266,6 +273,13 @@ const PRINTS: &[(usize, &str)] = &[
     (0, "hello\n"),
     (4, "Top student: Meera with 91\nSecond in list: Ravi\n"),
     (6, "Even numbers: 2\n"),
+    (10, "1\n2\n3\n"),
+    (12, "67\n"),
+    (13, "1\n2\n5\n8\n9\n"),
+    (
+        14,
+        "list of (list of 1, 9, 3, 0), (list of 4, 5, 6, 7, 0)\n",
+    ),
 ];
 
 /// Builds `source` as `<name>.gloss` in a fresh folder; returns the build result and the folder.
@@ -719,18 +733,5 @@ fn the_spec_explain_example_is_an_explain_case() {
     assert!(
         listing.contains(&example),
         "the spec's example is not a run of lines of spec_explain.out"
-    );
-}
-
-#[test]
-fn section_17_is_left_out_of_the_v0_checks() {
-    let full = include_str!("../spec/v0.md");
-    assert!(full.contains("next as Cell or nothing"));
-    assert!(!SPEC.contains("next as Cell or nothing"));
-    assert!(!SPEC.contains("\n## 17. "));
-    assert!(SPEC.contains("\n## 16. ") && SPEC.contains("\n## Appendix A."));
-    assert_eq!(
-        v0_only("a\n## 17. x\ny\n## Appendix A. z"),
-        "a\n## Appendix A. z"
     );
 }

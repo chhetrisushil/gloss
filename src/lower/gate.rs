@@ -1,5 +1,5 @@
-//! The gate: until nested values are lowered, a program that declares or uses one is refused
-//! before anything is lowered.
+//! The gate: until `gloss trace` can write nested values, a trace of a program that declares or
+//! uses one is refused before anything is lowered. Build and test lower them.
 
 use crate::ast::program::{FieldDecl, Program};
 use crate::ast::stmt::Stmt;
@@ -86,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn every_mode_is_refused_and_the_ungated_lowering_is_not() {
+    fn only_trace_is_refused() {
         let text = "feature start\n  set g to empty list of list of number\n  show 1\n";
         let src = Source::new(text);
         let program = crate::parse_source(&src).unwrap();
@@ -94,17 +94,16 @@ mod tests {
         let want =
             "line 2: set g to empty list of list of number. nested values arrive in milestone 8a.";
         let (m, t) = (&program, &types);
-        let refusals = [
-            crate::lower::lower(m, t, &src),
-            crate::lower::lower_tests(m, t, &src),
-            crate::lower::lower_trace(m, t, &src),
-            crate::lower::lower_explained(m, t, &src).map(|(module, _)| module),
-        ];
-        for r in refusals {
-            assert_eq!(r.err().unwrap().render(), want);
-        }
-        let mode = crate::lower::Mode::Real;
-        assert!(crate::lower::lower_ungated(&program, &types, &src, mode).is_ok());
+        assert_eq!(
+            crate::lower::lower_trace(m, t, &src)
+                .err()
+                .unwrap()
+                .render(),
+            want
+        );
+        assert!(crate::lower::lower(m, t, &src).is_ok());
+        assert!(crate::lower::lower_tests(m, t, &src).is_ok());
+        assert!(crate::lower::lower_explained(m, t, &src).is_ok());
     }
 
     #[test]
