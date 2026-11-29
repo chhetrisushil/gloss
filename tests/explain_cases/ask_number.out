@@ -20,7 +20,16 @@ line 2: ask "How many? " into answer
     push rax
     call ask
     add rsp, 16
-    mov [rbp-8], rax                ; answer
+    mov rcx, rax
+    mov rax, [rbp-8]                ; answer
+    mov [rbp-8], rcx                ; answer
+    push rax
+    lea rax, [rip+desc_0]
+    push rax
+    movabs rax, 2
+    push rax
+    call release
+    add rsp, 24
 line 3: set n to answer as number
     mov rax, [rbp-8]                ; answer
     mov [rbp-24], rax
@@ -97,13 +106,17 @@ buf_bytes
 out_number
 number_format
 parse_number
+release
+free
+list_push
+alloc
+fail_memory
+work_pop
+list_new
 ask
 ask_read
 grow_text
 drop_text
-free
-alloc
-fail_memory
 in_fill
 _start
 args_check

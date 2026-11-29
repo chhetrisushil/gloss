@@ -206,11 +206,11 @@ fn a_box_and_nested_lists_are_reached_by_kind() {
 
 const ROWS: &str = "record Row\n  n as number\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  load rows\n  show count of rows\n";
 
-/// What a program that only loads a table and shows a count still leaks today: the empty list
-/// `tables_init` made (a header and its items), which `load` replaces without releasing. Lowering
-/// frees it from Task 6 on, and this becomes `None`. The rows, their texts and every block the
-/// reader used are not leaks: the rows are reached from the table's list by its descriptor, and
-/// without that walk each row and text would be counted too.
+/// A program that only loads a table and shows a count leaks nothing: `load` releases the empty
+/// list `tables_init` made (a header and its items) once the new one is
+/// stored. The rows, their texts and every block the reader used are not leaks: the rows are
+/// reached from the table's list by its descriptor, and without that walk each row and text
+/// would be counted too.
 #[test]
 fn table_rows_are_roots() {
     let mut files = Files::default();
@@ -218,8 +218,7 @@ fn table_rows_are_roots() {
     files.files.insert("rows.csv".to_string(), csv);
     let o = lowered(ROWS, false, &mut files);
     assert_eq!((o.status, o.stdout), (0, b"3\n".to_vec()));
-    let want = "heap check: 2 blocks leaked, 0 freed while still held";
-    assert_eq!(o.heap, Some(want.to_string()));
+    assert_eq!(o.heap, None);
 }
 
 /// Two tables whose records have the same size but different field types: the second table is
@@ -237,7 +236,6 @@ fn each_table_walks_its_own_record_descriptor() {
         .insert("b.csv".into(), b"name,n\nz,5\n".to_vec());
     let o = lowered(text, false, &mut files);
     assert_eq!((o.status, o.stdout), (0, b"2\n".to_vec()));
-    // The two lists `tables_init` made are replaced by `load` without release (see above).
-    let want = "heap check: 4 blocks leaked, 0 freed while still held";
-    assert_eq!(o.heap, Some(want.to_string()));
+    // Each `load` released the list `tables_init` made.
+    assert_eq!(o.heap, None);
 }

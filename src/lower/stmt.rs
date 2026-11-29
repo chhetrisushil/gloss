@@ -76,7 +76,7 @@ impl Lowerer<'_> {
                 self.emit(Inst::Const(Reg::A, i64::from(s.line)));
                 self.emit(Inst::Push(Reg::A));
                 self.call("ask");
-                self.emit(Inst::StoreSlot(self.slots[into], Reg::A));
+                self.replace_slot(self.slots[into], &Target::Var(into.clone()));
                 Ok(())
             }
             StmtKind::Add { value, target } => self.verb(s, target, value, VerbOp::Add),
@@ -388,7 +388,7 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.call("ask");
         let answer = self.slots[into];
-        self.emit(Inst::StoreSlot(answer, Reg::A));
+        self.replace_slot(answer, &Target::Var(into.to_string()));
         self.set_made(into);
         self.ev_open(line, "ask");
         self.ev_key("name");

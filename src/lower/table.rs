@@ -3,6 +3,7 @@
 //! the table's pretend file.
 use super::{Lowerer, Mode};
 use crate::ast::program::Program;
+use crate::ast::stmt::Target;
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Data, Function, Global, Inst, Reg};
 
@@ -92,8 +93,16 @@ impl Lowerer<'_> {
             base: Reg::A,
             offset: 0,
         });
-        self.emit(Inst::LoadSlot(Reg::B, slot));
         let at = entry_bytes(self.mode) * index as i32;
+        // P7: the old list is kept to be released once the new one is stored.
+        let old = self.new_temp();
+        self.emit(Inst::Load {
+            to: Reg::B,
+            base: Reg::A,
+            offset: at,
+        });
+        self.emit(Inst::StoreSlot(old, Reg::B));
+        self.emit(Inst::LoadSlot(Reg::B, slot));
         self.emit(Inst::Store {
             base: Reg::A,
             offset: at,
@@ -105,6 +114,15 @@ impl Lowerer<'_> {
             offset: at + 8,
             from: Reg::B,
         });
+        self.emit(Inst::LoadSlot(Reg::A, old));
+        self.release_old(&Target::Var(
+            self.program
+                .tables()
+                .nth(index)
+                .expect("a table")
+                .name
+                .clone(),
+        ));
     }
 
     /// `clear t`: a new empty list replaces the table's (a list a caller copied earlier keeps

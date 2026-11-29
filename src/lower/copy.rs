@@ -382,4 +382,37 @@ mod tests {
             "heap check: 2 blocks leaked, 0 freed while still held"
         );
     }
+
+    #[test]
+    fn loading_a_table_twice_frees_the_first_rows() {
+        let text = "record Row\n  n as number\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\n\
+                    feature start\n  load rows\n  load rows\n  clear rows\n  show count of rows\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
+        let files = &mut Files::default();
+        let csv = b"n,name\n1,a\n2,b\n3,c\n".to_vec();
+        files.files.insert("rows.csv".to_string(), csv);
+        let o = run_checked(&m, "_start", b"", &[], Faults::default(), files);
+        assert_eq!(o.stdout, b"0\n");
+        assert_eq!(o.heap, None, "{:?}", o.heap);
+    }
+
+    #[test]
+    fn asking_twice_frees_the_first_answer() {
+        let test = "test \"t\"\n  input 7 as text, 8 as text\n  ask \"q\" into a\n  \
+                    ask \"q\" into a\n  expect a is \"8\"\n";
+        let text = format!("{START}{test}");
+        let src = crate::source::Source::new(&text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let m = crate::lower::lower_tests(&program, &types, &src).expect("lowers");
+        // The answers list keeps each answer, so the leak check cannot see a missing release;
+        // each `ask` releases the text its variable held, which is 0 the first time.
+        assert_eq!(calls(&m, "t_0", "release"), 2);
+        let o = run_tests(&text);
+        assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stdout));
+        assert!(nothing_freed_held(&o), "{:?}", o.heap);
+    }
 }
