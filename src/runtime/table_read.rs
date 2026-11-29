@@ -81,6 +81,10 @@ fn table_record() -> Function {
         s.call("cell_truth");
         s.i(Mark(text));
         s.i(StoreSlot(VALUE, A));
+        // The cell was read into a number or truth, which holds nothing of it: free it. A text
+        // cell jumps over this, because the row keeps it.
+        s.push_slot(CELL);
+        s.call("free");
         s.i(Mark(store));
         set(s, RECORD, FIELD, VALUE);
     });
@@ -95,6 +99,7 @@ const HEADER: u32 = 3;
 const HEADER_MAP: u32 = 4;
 const WIDTH: u32 = 5;
 const ROW: u32 = 6;
+const TEXT: u32 = 7; // the file's text, in `table_read`
 
 /// The next row of the cursor in slot `CURSOR` into `a`, or 0 at the end.
 fn next_row(s: &mut Asm) {
@@ -107,8 +112,8 @@ fn next_row(s: &mut Asm) {
 /// The parser half, shared by `table_read` and `table_rows`: with the text in `a`, the rows
 /// become records pushed on the list in slot `LIST`; at `done` (and the end) it returns that
 /// list. A row with other than the header's number of cells is failure 6.
-fn parse_rows(s: &mut Asm, done: Label) {
-    let [rows, wrong] = [(); 2].map(|_| s.label());
+fn parse_rows(s: &mut Asm, done: Label, text: Option<u32>) {
+    let [rows, wrong, ended, empty] = [(); 4].map(|_| s.label());
     s.i(Push(A));
     s.push_arg(4);
     s.call("csv_cursor");
@@ -116,7 +121,7 @@ fn parse_rows(s: &mut Asm, done: Label) {
     next_row(s);
     s.i(StoreSlot(HEADER, A));
     s.i(Const(B, 0));
-    s.jump_if(Eq, done);
+    s.jump_if(Eq, empty);
     s.push_slot(HEADER);
     for arg in [3, 2, 4] {
         s.push_arg(arg);
@@ -126,11 +131,13 @@ fn parse_rows(s: &mut Asm, done: Label) {
     s.i(LoadSlot(A, HEADER));
     load_at(s, 0);
     s.i(StoreSlot(WIDTH, A));
+    s.push_slot(HEADER);
+    s.call("cells_drop");
     s.i(Mark(rows));
     next_row(s);
     s.i(StoreSlot(ROW, A));
     s.i(Const(B, 0));
-    s.jump_if(Eq, done);
+    s.jump_if(Eq, ended);
     load_at(s, 0);
     s.i(LoadSlot(B, WIDTH));
     s.jump_if(Ne, wrong);
@@ -149,8 +156,28 @@ fn parse_rows(s: &mut Asm, done: Label) {
     s.i(Push(B));
     s.push_arg(4);
     s.call("list_push");
+    // The row's list is done with: its number and truth cells were freed by `table_record`, and
+    // the records keep the text cells.
+    s.push_slot(ROW);
+    s.call("list_drop");
     s.i(Jump(rows));
+    s.i(Mark(ended));
+    s.push_slot(HEADER_MAP);
+    s.call("free");
+    s.i(Mark(empty));
+    s.push_slot(CURSOR);
+    s.call("csv_end");
     s.i(Mark(done));
+    if let Some(slot) = text {
+        // The file's text, 0 when there was no file, is not read again.
+        let kept = s.label();
+        s.i(LoadSlot(A, slot));
+        s.i(Const(B, 0));
+        s.jump_if(Eq, kept);
+        s.push_slot(slot);
+        s.call("free");
+        s.i(Mark(kept));
+    }
     s.i(LoadSlot(A, LIST));
     s.i(Return);
     s.i(Mark(wrong));
@@ -189,10 +216,11 @@ fn table_read() -> Function {
         s.push_arg(arg);
     }
     s.call("file_bytes");
+    s.i(StoreSlot(TEXT, A));
     s.i(Const(B, 0));
     s.jump_if(Eq, done);
-    parse_rows(&mut s, done);
-    s.finish("table_read", 4, 6)
+    parse_rows(&mut s, done, Some(TEXT));
+    s.finish("table_read", 4, 7)
 }
 
 /// `table_rows(text, shown, desc, line, list)`: the parser half of `table_read` over `text`
@@ -205,7 +233,7 @@ fn table_rows() -> Function {
     s.i(LoadArg(A, 5));
     s.i(StoreSlot(LIST, A));
     s.i(LoadArg(A, 1));
-    parse_rows(&mut s, done);
+    parse_rows(&mut s, done, None);
     s.finish("table_rows", 5, 6)
 }
 
@@ -563,7 +591,7 @@ mod file_tests {
         let f = super::table_read();
         let text = crate::ir::function_text(&f);
         let (list, file) = (text.find("call list_new"), text.find("call file_bytes"));
-        let start = "enter 6\n  a = 4\n  push a\n  a = arg 4\n  push a\n  call list_new\n";
+        let start = "enter 7\n  a = 4\n  push a\n  a = arg 4\n  push a\n  call list_new\n";
         assert!(text.contains(start), "{text}");
         assert!(list.is_some() && list < file, "{text}");
     }

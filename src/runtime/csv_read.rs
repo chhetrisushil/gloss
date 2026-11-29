@@ -5,7 +5,7 @@ use super::csv_header::load_at;
 use super::csv_write::{count_up, load_byte, store, store_byte};
 use crate::ir::Cond::{Eq, Ge, Lt, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{Data, Function, Inst::*, IntOp, Label};
+use crate::ir::{Data, Function, Inst::*, IntOp, Label, Shift};
 
 const CURSOR_BYTES: i64 = 40;
 // Words of a cursor: the text, the position in it (at 8), the line the next row starts on, and
@@ -106,6 +106,72 @@ fn csv_cursor() -> Function {
     s.i(LoadSlot(A, 1));
     s.i(Return);
     s.finish("csv_cursor", 2, 1)
+}
+
+/// `csv_end(cursor)`: frees the cursor, its builder and the builder's scratch text, but not the
+/// text it reads. The caller's contract: no cell is being built and `cursor` is not used again.
+fn csv_end() -> Function {
+    let mut s = Asm::default();
+    s.i(LoadArg(A, 1));
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: BUILDER_AT,
+    });
+    s.i(StoreSlot(1, A));
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: 0,
+    });
+    s.i(Push(A));
+    s.call("free");
+    s.push_slot(1);
+    s.call("free");
+    s.push_arg(1);
+    s.call("free");
+    s.finish("csv_end", 1, 1)
+}
+
+/// `cells_drop(cells)`: frees a row's cell texts, then the row's list. The caller's contract:
+/// every cell is a heap text that nothing else holds.
+fn cells_drop() -> Function {
+    let mut s = Asm::default();
+    let (again, done) = (s.label(), s.label());
+    s.i(Const(A, 0));
+    s.i(StoreSlot(1, A));
+    s.i(Mark(again));
+    s.i(LoadSlot(A, 1));
+    s.i(LoadArg(B, 1));
+    s.i(Load {
+        to: B,
+        base: B,
+        offset: 0,
+    });
+    s.jump_if(Ge, done);
+    s.i(Shift(Shift::Left, 3));
+    s.i(LoadArg(B, 1));
+    s.i(Load {
+        to: B,
+        base: B,
+        offset: 16,
+    });
+    s.i(Int(IntOp::Add));
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: 0,
+    });
+    s.i(Push(A));
+    s.call("free");
+    s.i(LoadSlot(A, 1));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(1, A));
+    s.i(Jump(again));
+    s.i(Mark(done));
+    s.push_arg(1);
+    s.call("list_drop");
+    s.finish("cells_drop", 1, 1)
 }
 
 /// `fail_row(line, shown, row)`: starts failure 6 for the row of the table file `shown`
@@ -467,6 +533,8 @@ pub fn routines() -> Vec<Function> {
     vec![
         csv_builder(),
         csv_cursor(),
+        csv_end(),
+        cells_drop(),
         fail_row(),
         csv_read_cell(),
         csv_next(),

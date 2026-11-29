@@ -140,6 +140,8 @@ fn csv_header() -> Function {
         s.i(Const(B, 0));
         s.jump_if(Eq, missing);
     });
+    s.push_slot(SEEN);
+    s.call("free");
     s.i(LoadSlot(A, MAP));
     s.i(Return);
     s.i(Mark(unknown));

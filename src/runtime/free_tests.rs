@@ -1,8 +1,8 @@
 //! The blocks the runtime abandons are freed: counted with `Heap::live_blocks`.
 
-use super::heap_tests::Heap;
+use super::heap_tests::{Heap, W};
 use crate::ir::Reg::A;
-use crate::ir::{Inst::*, Module};
+use crate::ir::{Data, Desc, Inst::*, Module};
 
 /// Calls `routine` with the pushed `args`, each a slot to load or a constant, and leaves the
 /// result in `to`.
@@ -54,10 +54,7 @@ fn growing_a_text_keeps_one_block() {
     }
     let (empty, constant) = (h.nothing(), h.nothing());
     h.run_code(call("grow_text", &[Err(0), Err(0), Err(8), Err(7)], empty));
-    h.run_code([
-        AddressOf(A, crate::ir::Data::Text(0)),
-        StoreSlot(constant, A),
-    ]);
+    h.run_code([AddressOf(A, Data::Text(0)), StoreSlot(constant, A)]);
     h.run_code(call(
         "grow_text",
         &[Ok(constant), Err(0), Err(8), Err(7)],
@@ -65,4 +62,49 @@ fn growing_a_text_keeps_one_block() {
     ));
     h.live_blocks();
     assert_eq!(live(h), 3);
+}
+
+/// The descriptors of `Expense` records and of lists of them; the list's.
+fn expenses(d: &mut Module) -> (u32, u32) {
+    let kinds = [Desc::Text, Desc::Number, Desc::Truth].map(|k| d.desc(k));
+    let names = ["name", "amount", "paid"].map(String::from);
+    let fields = names.into_iter().zip(kinds).collect();
+    let record = d.desc(Desc::Record {
+        name: "Expense".into(),
+        fields,
+    });
+    (record, d.desc(Desc::List(record)))
+}
+
+const FILE: &str = "name,amount,paid\nLunch,12.5,yes\nTea,3,no\n";
+
+#[test]
+fn reading_a_table_leaves_only_its_rows() {
+    let mut d = Module::default();
+    let (record, list_desc) = expenses(&mut d);
+    let mut h = Heap::default();
+    let (list, rows) = (h.nothing(), h.nothing());
+    h.run_code(call("list_new", &[Err(4), Err(7)], list));
+    for at in [Data::Text(0), Data::Text(1), Data::Desc(record)] {
+        h.run_code([AddressOf(A, at), Push(A)]);
+    }
+    h.run_code([Const(A, 7), Push(A)]);
+    h.run_code([
+        LoadSlot(A, list),
+        Push(A),
+        Call("table_rows".into()),
+        StoreSlot(rows, A),
+    ]);
+    // The list's two blocks, two records and the two name texts: the number and truth cells,
+    // the cell lists, the scratch text, the header map and the cursor are all freed.
+    h.live_blocks();
+    // The rows keep their texts: later blocks must not land on them, and the table reads back.
+    for n in [8, 24, 100, 5000] {
+        h.block(&(0..n / 8).map(|_| W::N(-1)).collect::<Vec<_>>());
+    }
+    h.show(rows, list_desc);
+    let out = String::from_utf8(h.finish_with(&[FILE.as_bytes(), b"e.csv"], d)).unwrap();
+    let rows = "list of (Expense with name \"Lunch\", amount 12.5, paid yes), \
+        (Expense with name \"Tea\", amount 3, paid no)";
+    assert_eq!(out, format!("0.0006{rows}"));
 }
