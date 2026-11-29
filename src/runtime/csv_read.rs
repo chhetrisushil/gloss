@@ -1,9 +1,11 @@
 //! Reading CSV text (RFC 4180): a cursor over the text that gives one row at a time.
 
 use super::asm::Asm;
+use super::csv_header::load_at;
+use super::csv_write::{count_up, load_byte, store, store_byte};
 use crate::ir::Cond::{Eq, Ge, Lt, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{Data, Function, Inst::*, IntOp, Label, Shift};
+use crate::ir::{Data, Function, Inst::*, IntOp, Label};
 
 const CURSOR_BYTES: i64 = 40;
 // Words of a cursor: the text, the position in it (at 8), the line the next row starts on, and
@@ -134,6 +136,8 @@ const LINE: u32 = 5;
 const QUOTED: u32 = 6;
 const MESSAGE: u32 = 7;
 const LENGTH: u32 = 8;
+const CELL: u32 = 9;
+const INDEX: u32 = 10;
 
 /// The byte of the text `delta` bytes after the position, into `a`.
 fn byte_at(s: &mut Asm, delta: i32) {
@@ -298,34 +302,34 @@ fn csv_read_cell() -> Function {
         offset: NEXT_LINE,
         from: A,
     });
-    // The cell is copied out of the scratch text into one that is exactly big enough:
-    // `grow_text` gives room for `2 * room` bytes, and `room` is half the length, rounded up:
-    // it relies on `grow_text` accepting `len <= 2 * room` (see its comment).
-    for offset in [0, 8] {
-        s.i(LoadSlot(A, BUILDER));
-        s.i(Load {
-            to: A,
-            base: A,
-            offset,
-        });
-        s.i(Push(A));
-    }
-    s.i(Pop(A));
+    // The cell is copied out of the scratch text, which every cell of the read shares, into a
+    // new text exactly big enough.
+    s.i(LoadSlot(A, BUILDER));
+    load_at(&mut s, 8);
     s.i(StoreSlot(LENGTH, A));
-    s.i(Push(A));
-    s.i(AddImm(A, 1));
-    s.i(Shift(Shift::Right, 1));
+    s.i(AddImm(A, 8));
     s.i(Push(A));
     s.push_arg(3);
-    s.call("grow_text");
+    s.call("alloc");
+    s.i(StoreSlot(CELL, A));
     s.i(LoadSlot(B, LENGTH));
-    s.i(Store {
-        base: A,
-        offset: 0,
-        from: B,
+    store(&mut s, A, 0, B);
+    count_up(&mut s, INDEX, LENGTH, |s| {
+        s.i(LoadSlot(A, BUILDER));
+        load_at(s, 0);
+        s.i(LoadSlot(B, INDEX));
+        s.i(Int(IntOp::Add));
+        load_byte(s, A, A, 8);
+        s.i(Push(A));
+        s.i(LoadSlot(A, CELL));
+        s.i(LoadSlot(B, INDEX));
+        s.i(Int(IntOp::Add));
+        s.i(Pop(B));
+        store_byte(s, A, 8, B);
     });
+    s.i(LoadSlot(A, CELL));
     s.i(Return);
-    s.finish("csv_read_cell", 3, 8)
+    s.finish("csv_read_cell", 3, 10)
 }
 
 const LIST: u32 = 1; // the slot of `csv_next`

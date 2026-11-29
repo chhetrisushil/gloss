@@ -37,3 +37,32 @@ fn growing_a_list_keeps_one_items_block() {
     h.live_blocks();
     assert_eq!(live(h), 2);
 }
+
+#[test]
+fn growing_a_text_keeps_one_block() {
+    // A text of room 16 grown three times, from a block `alloc` made, is still one block; the
+    // growth from 0 (the start of a builder) and from a text constant frees nothing.
+    let mut h = Heap::default();
+    let text = h.nothing();
+    h.run_code(call("alloc", &[Err(24), Err(7)], text));
+    for room in [16, 32, 64] {
+        h.run_code(call(
+            "grow_text",
+            &[Ok(text), Err(0), Err(room), Err(7)],
+            text,
+        ));
+    }
+    let (empty, constant) = (h.nothing(), h.nothing());
+    h.run_code(call("grow_text", &[Err(0), Err(0), Err(8), Err(7)], empty));
+    h.run_code([
+        AddressOf(A, crate::ir::Data::Text(0)),
+        StoreSlot(constant, A),
+    ]);
+    h.run_code(call(
+        "grow_text",
+        &[Ok(constant), Err(0), Err(8), Err(7)],
+        constant,
+    ));
+    h.live_blocks();
+    assert_eq!(live(h), 3);
+}

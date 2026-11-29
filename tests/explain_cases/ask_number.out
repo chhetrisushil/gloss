@@ -100,6 +100,8 @@ parse_number
 ask
 ask_read
 grow_text
+drop_text
+free
 alloc
 fail_memory
 in_fill

@@ -126,11 +126,12 @@ file_write
 csv_text
 csv_byte
 grow_text
+drop_text
+free
 csv_add
 csv_cell
 number_format
 list_push
-free
 _start
 args_check
 out_text

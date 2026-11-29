@@ -106,8 +106,9 @@ cell_number
 parse_number
 csv_next
 csv_read_cell
-grow_text
 csv_byte
+grow_text
+drop_text
 csv_header
 csv_cursor
 csv_builder
