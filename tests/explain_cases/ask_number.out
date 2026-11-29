@@ -52,6 +52,14 @@ line 4: show n
     call out_text
     add rsp, 8
 line 1: feature start (continued)
+    mov rax, [rbp-8]                ; answer
+    push rax
+    lea rax, [rip+desc_0]
+    push rax
+    movabs rax, 4
+    push rax
+    call release
+    add rsp, 24
     mov rcx, [rbp-32]
     mov rsp, rbp
     pop rbp

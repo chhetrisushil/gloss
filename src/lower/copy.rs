@@ -278,7 +278,7 @@ mod tests {
         run_checked(&m, "_start", b"", &[], Faults::default(), files)
     }
 
-    /// Runs `text` with the leak check; the programs still leak until Tasks 7 to 9.
+    /// Runs `text` with the leak check.
     fn run(text: &str) -> (Module, Outcome) {
         let src = crate::source::Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
@@ -301,9 +301,7 @@ mod tests {
         let (m, o) = run("feature start\n  set s to 7 as text\n  set t to s\n  show t\n");
         assert_eq!(o.stdout, b"7\n");
         assert_eq!(calls(&m, "f_start", "retain"), 1);
-        // One block, held by two names: a copy would leave two.
-        let leak = "heap check: 1 blocks leaked, 0 freed while still held";
-        assert_eq!(o.heap.as_deref(), Some(leak));
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -329,8 +327,7 @@ mod tests {
     fn overwriting_a_variable_releases_the_old_value() {
         let (_, o) = run("feature start\n  set s to 7 as text\n  set s to 8 as text\n  show s\n");
         assert_eq!(o.stdout, b"8\n");
-        let leak = "heap check: 1 blocks leaked, 0 freed while still held";
-        assert_eq!(o.heap.as_deref(), Some(leak));
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -340,9 +337,7 @@ mod tests {
                     set s to \"w\"\n  show r\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"R with name \"7\"\n");
-        // The text, r and the new q are still held; the old q was freed.
-        let leak = "heap check: 3 blocks leaked, 0 freed while still held";
-        assert_eq!(o.heap.as_deref(), Some(leak));
+        assert_eq!(o.heap, None);
     }
 
     const START: &str = "feature start\n  show 1\n\n";
@@ -385,10 +380,6 @@ mod tests {
         assert!(nothing_freed_held(&o), "{:?}", o.heap);
     }
 
-    fn leaked(o: &Outcome) -> String {
-        o.heap.clone().unwrap_or_default()
-    }
-
     #[test]
     fn setting_a_field_releases_its_old_record() {
         let text = "record Inner\n  n as number\n\nrecord Outer\n  inner as Inner\n\n\
@@ -396,11 +387,7 @@ mod tests {
                     set inner of o to Inner with n 2\n  show o\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"Outer with inner (Inner with n 2)\n");
-        // Only the outer record and the new inner one are held.
-        assert_eq!(
-            leaked(&o),
-            "heap check: 2 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -410,11 +397,7 @@ mod tests {
                     for each o in os\n    set inner of o to Inner with n 2\n  show os\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"list of (Outer with inner (Inner with n 2))\n");
-        // The list and its items block, the outer record, the new inner one.
-        assert_eq!(
-            leaked(&o),
-            "heap check: 4 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -423,10 +406,7 @@ mod tests {
                     if m is not nothing\n    add 1 to m\n  show m\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"6\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 1 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -436,10 +416,7 @@ mod tests {
                     if n of r is not nothing\n    add 1 to n of r\n  show r\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"R with n 7\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 2 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -481,10 +458,7 @@ mod tests {
         let text = "record T\n  s as text or nothing\n\nfeature start\n  set t to T with s (7 as text)\n  set s of t to 8 as text\n  show t\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"T with s \"8\"\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 2 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -492,10 +466,7 @@ mod tests {
         let text = "record B\n  xs as list of number\n\nfeature start\n  set b to B with xs (list of 1, 2)\n  set xs of b to list of 3\n  show b\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"B with xs (list of 3)\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 3 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -503,10 +474,7 @@ mod tests {
         let text = "feature start\n  set xs to list of (7 as text), (8 as text)\n  set item 1 of xs to 9 as text\n  show xs\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"list of \"9\", \"8\"\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 4 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -514,10 +482,7 @@ mod tests {
         let text = "record Inner\n  n as number\n\nrecord Outer\n  inner as Inner\n\nfeature start\n  set o to Outer with inner (Inner with n 1)\n  set inner of o to inner of o\n  show o\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"Outer with inner (Inner with n 1)\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 2 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -525,10 +490,7 @@ mod tests {
         let text = "feature start\n  set xs to list of 7 as text\n  set item 1 of xs to item 1 of xs\n  show xs\n";
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"list of \"7\"\n");
-        assert_eq!(
-            leaked(&o),
-            "heap check: 3 blocks leaked, 0 freed while still held"
-        );
+        assert_eq!(o.heap, None);
     }
 
     #[test]
@@ -541,8 +503,6 @@ mod tests {
         let files = &mut Files::default();
         let o = run_checked(&m, "_start", b"x\ny\n", &[], Faults::default(), files);
         assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
-        // Only the second answer, held by `a`, is live.
-        let want = "heap check: 1 blocks leaked, 0 freed while still held";
-        assert_eq!(o.heap.as_deref(), Some(want));
+        assert_eq!(o.heap, None);
     }
 }

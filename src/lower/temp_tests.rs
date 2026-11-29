@@ -127,10 +127,7 @@ fn reading_an_item_of_a_temporary_frees_it_and_a_kept_read_survives() {
         false,
     );
     assert_eq!(kept.stdout, b"8\n");
-    assert_eq!(
-        kept.heap.as_deref(),
-        Some("heap check: 1 blocks leaked, 0 freed while still held")
-    );
+    assert_eq!(kept.heap, None);
 }
 
 #[test]
