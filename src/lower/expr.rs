@@ -23,7 +23,13 @@ impl Lowerer<'_> {
         {
             self.unbox_a();
         }
-        if self.types.boxed.contains(&e.id) {
+        // Only a plain number or truth is put in a box, whatever the mark says.
+        if self.types.boxed.contains(&e.id)
+            && matches!(
+                self.types.expr_types.get(e.id.0 as usize),
+                Some(Some(Ty::Number | Ty::Truth))
+            )
+        {
             self.box_a();
         }
         Ok(())

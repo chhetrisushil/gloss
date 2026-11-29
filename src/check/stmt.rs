@@ -107,8 +107,8 @@ pub fn check_body(
     walk.stmts(body);
     let result = join_gives(&walk.gives);
     // A give of a plain number or truth is boxed when the feature may give nothing. Silent
-    // inference passes also write these marks, which is safe: a result only grows to
-    // `T or nothing` and never reverts, so a mark made on an earlier pass still holds.
+    // inference passes write these marks too, but `infer_results` restores the marks after
+    // them: a mark made against a result that was not final yet may not hold.
     for (id, ty) in &walk.give_values {
         if super::types::boxes(ty, &result) {
             walk.ctx.boxed.insert(*id);
