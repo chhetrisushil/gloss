@@ -1,5 +1,6 @@
 //! Lowering: the checked program and its `TypeInfo` become a Gloss IR module.
 
+mod boxes;
 mod cond;
 mod copy;
 mod count;

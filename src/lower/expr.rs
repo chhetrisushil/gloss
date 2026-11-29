@@ -2,12 +2,47 @@
 use super::{Lowerer, Mode};
 use crate::ast::print;
 use crate::ast::{ArithOp, Conversion, Expr, ExprKind, Fact};
-use crate::check::NameKind;
+use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Data, Global, Inst, Reg};
 
 impl Lowerer<'_> {
+    /// Lowers `e`. The checker's marks decide what happens to the value: one in `boxed` is put
+    /// in a box right after it is computed, and a checked read of a number or truth that may be
+    /// nothing is read through its box (D69).
     pub fn expr(&mut self, e: &Expr) -> Result<(), Diagnostic> {
+        self.expr_value(e)?;
+        if self.types.boxed.contains(&e.id) {
+            self.box_a();
+        } else if self.types.narrowed.contains(&e.id)
+            && matches!(
+                self.types.expr_types.get(e.id.0 as usize),
+                Some(Some(Ty::Number | Ty::Truth))
+            )
+        {
+            self.unbox_a();
+        }
+        Ok(())
+    }
+
+    /// Replaces the number or truth in `a` by the address of a box that holds it.
+    pub fn box_a(&mut self) {
+        self.emit(Inst::Push(Reg::A));
+        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Push(Reg::A));
+        self.call("box_value");
+    }
+
+    /// Replaces the address of a box in `a` by the value in it.
+    pub fn unbox_a(&mut self) {
+        self.emit(Inst::Load {
+            to: Reg::A,
+            base: Reg::A,
+            offset: 0,
+        });
+    }
+
+    fn expr_value(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         match &e.kind {
             ExprKind::Number(n) => {
                 self.emit(Inst::Const(Reg::A, n.0));
