@@ -242,20 +242,20 @@ fn alloc_gives_aligned_increasing_blocks_across_a_piece_boundary() {
     body.extend(alloc(16, 2));
     body.extend(alloc(3, 3));
     body.extend([LoadSlot(A, 3), LoadSlot(B, 2), Int(IntOp::Sub), Return]);
-    assert_eq!(irsim::call(&returning(3, body), "main", &[]), 16);
+    assert_eq!(irsim::call(&returning(3, body), "main", &[]), 24);
     let mut body = alloc(5, 1);
     body.extend(alloc(0, 2));
     body.extend([LoadSlot(A, 2), LoadSlot(B, 1), Int(IntOp::Sub), Return]);
-    assert_eq!(irsim::call(&returning(2, body), "main", &[]), 8);
+    assert_eq!(irsim::call(&returning(2, body), "main", &[]), 16);
 }
 
 #[test]
 fn a_block_that_exactly_fills_the_rest_of_a_piece_stays_in_it() {
-    // The first piece is 64 MiB; after 8 bytes, 64 MiB - 8 fit exactly, right after them.
+    // The first piece is 64 MiB; after 16 bytes (8 and a header), 64 MiB - 16 fit exactly (a payload of 64 MiB - 24).
     let mut body = alloc(8, 1);
-    body.extend(alloc((64 << 20) - 8, 2));
+    body.extend(alloc((64 << 20) - 24, 2));
     body.extend([LoadSlot(A, 2), LoadSlot(B, 1), Int(IntOp::Sub), Return]);
-    assert_eq!(irsim::call(&returning(2, body), "main", &[]), 8);
+    assert_eq!(irsim::call(&returning(2, body), "main", &[]), 16);
 }
 
 #[test]
@@ -279,6 +279,72 @@ fn alloc_hands_out_aligned_nonzero_addresses() {
     assert_eq!(irsim::call(&returning(1, body), "main", &[]), 0);
     let body = alloc(0, 1);
     assert_ne!(irsim::call(&returning(1, body), "main", &[]), 0);
+}
+
+#[test]
+fn a_block_has_a_header_with_its_size_and_count() {
+    // 24 payload bytes and the header make 32, which is 4 units: `4 << 32 | 1`.
+    let mut body = alloc(24, 1);
+    body.extend([
+        LoadSlot(A, 1),
+        Load {
+            to: A,
+            base: A,
+            offset: -8,
+        },
+        Return,
+    ]);
+    assert_eq!(irsim::call(&returning(1, body), "main", &[]), (4 << 32) | 1);
+    // A request for nothing still gets a one-word payload: 16 bytes, 2 units.
+    let mut body = alloc(0, 1);
+    body.extend([
+        LoadSlot(A, 1),
+        Load {
+            to: A,
+            base: A,
+            offset: -8,
+        },
+        Return,
+    ]);
+    assert_eq!(irsim::call(&returning(1, body), "main", &[]), (2 << 32) | 1);
+}
+
+#[test]
+fn the_payload_is_zeroed_and_aligned() {
+    let mut body = alloc(21, 1);
+    body.extend([LoadSlot(A, 1), Const(B, 7), Int(IntOp::And), Return]);
+    assert_eq!(irsim::call(&returning(1, body), "main", &[]), 0);
+    // Three payload words (21 rounds to 24), all zero.
+    let mut body = alloc(21, 1);
+    body.extend([
+        LoadSlot(A, 1),
+        Load {
+            to: B,
+            base: A,
+            offset: 0,
+        },
+        Move { to: A, from: B },
+    ]);
+    body.extend([
+        LoadSlot(B, 1),
+        Load {
+            to: B,
+            base: B,
+            offset: 8,
+        },
+        Int(IntOp::Or),
+    ]);
+    body.extend([
+        LoadSlot(B, 1),
+        Load {
+            to: B,
+            base: B,
+            offset: 16,
+        },
+        Int(IntOp::Or),
+        Return,
+    ]);
+    assert_eq!(irsim::call(&returning(1, body), "main", &[]), 0);
 }
 
 #[test]

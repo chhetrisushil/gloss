@@ -5,6 +5,10 @@ use crate::ir::Cond::{Eq, Ge, Gt, Le, Lt, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{Function, Global, Inst::*, IntOp, Label, Prim};
 
+/// The bytes of a block's header word: the count in bits 0 to 31, and the whole block's size
+/// (header included) in 8-byte units in bits 32 to 63.
+pub const HEADER: i64 = 8;
+
 /// The least the allocator maps at a time.
 const PIECE: i64 = 64 << 20;
 /// The stack size assumed when the limit is unlimited (`StackSize` gives -1).
@@ -44,7 +48,9 @@ fn heap_init() -> Function {
 }
 
 /// `alloc(bytes, line)`: the address of `bytes` zeroed bytes (at least 8, rounded up to a
-/// multiple of 8). Slots: 1 the rounded size, 2 the size of a new piece, 3 the result.
+/// multiple of 8), right after a header word holding count 1 and the whole block's size in
+/// 8-byte units. Slots: 1 the whole size (header included), 2 the size of a new piece, 3 the
+/// block's address (the header).
 fn alloc() -> Function {
     let mut s = Asm::default();
     let (nonzero, fits, big, mapped, bad) = (s.label(), s.label(), s.label(), s.label(), s.label());
@@ -52,7 +58,7 @@ fn alloc() -> Function {
     s.i(LoadArg(A, 1));
     s.i(Const(B, 0));
     s.jump_if(Lt, bad);
-    s.i(Const(B, i64::MAX - 7));
+    s.i(Const(B, i64::MAX - 7 - HEADER));
     s.jump_if(Gt, bad);
     s.i(AddImm(A, 7));
     s.i(Const(B, -8));
@@ -61,6 +67,7 @@ fn alloc() -> Function {
     s.jump_if(Ne, nonzero);
     s.i(Const(A, 8));
     s.i(Mark(nonzero));
+    s.i(AddImm(A, HEADER as i32));
     s.i(StoreSlot(1, A));
     // It fits when the room left, `heap_end - heap_next`, is at least the size.
     s.gload(A, Global::HeapEnd);
@@ -93,7 +100,18 @@ fn alloc() -> Function {
     s.i(LoadSlot(B, 1));
     s.i(Int(IntOp::Add));
     s.gstore(Global::HeapNext, A, B);
-    s.i(LoadSlot(A, 3));
+    // The header is `size in units << 32 | 1`, which is `size << 29 | 1`.
+    s.i(LoadSlot(A, 1));
+    s.i(Shift(crate::ir::Shift::Left, 29));
+    s.i(AddImm(A, 1));
+    s.i(LoadSlot(B, 3));
+    s.i(Store {
+        base: B,
+        offset: 0,
+        from: A,
+    });
+    s.i(Move { to: A, from: B });
+    s.i(AddImm(A, HEADER as i32));
     s.i(Return);
     s.finish("alloc", 2, 3)
 }

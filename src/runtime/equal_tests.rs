@@ -179,7 +179,7 @@ fn growth(build: impl Fn(&mut Heap) -> [u32; 2], desc: impl Fn(&mut Module) -> u
 
 #[test]
 fn a_compare_allocates_only_the_shared_work_list_once() {
-    // The work list (24 + 16 * 8) is made by the first compare; scalars never push a triple.
+    // The work list (168 bytes with the two headers) is made by the first compare; scalars never push a triple.
     let records = growth(
         |h| [h.block(&[W::N(1), W::N(2)]), h.block(&[W::N(1), W::N(2)])],
         |d| {
@@ -191,7 +191,7 @@ fn a_compare_allocates_only_the_shared_work_list_once() {
             })
         },
     );
-    assert_eq!(records, b"0.01520");
+    assert_eq!(records, b"0.01680");
     // Two lists of 100 numbers: still only the first work list, however long the lists.
     let numbers = growth(
         |h| {
@@ -203,7 +203,7 @@ fn a_compare_allocates_only_the_shared_work_list_once() {
             d.desc(Desc::List(number))
         },
     );
-    assert_eq!(numbers, b"0.01520");
+    assert_eq!(numbers, b"0.01680");
 }
 
 /// A text of one byte `b` built on the heap: a length word, then the byte.

@@ -850,13 +850,13 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_file_of_commas_takes_under_40_bytes_of_heap_per_byte() {
+    fn a_file_of_commas_takes_under_48_bytes_of_heap_per_byte() {
         // Before the cells shared one scratch text it was 74: a 24-byte builder and a
         // 24-byte text for each cell, on top of a list slot.
         let n = 20000;
         let bytes = heap_for_one_row(",".repeat(n).as_bytes());
         assert!(
-            bytes < 40 * n as i64,
+            bytes < 48 * n as i64,
             "{} per byte",
             bytes as f64 / n as f64
         );
