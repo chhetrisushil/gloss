@@ -76,7 +76,7 @@ impl Lowerer<'_> {
             }
             StmtKind::Ask { question, into } => {
                 self.mark_line(s.line);
-                self.expr(question)?;
+                self.read(question)?;
                 if self.mode == Mode::Trace {
                     return self.ask_event(s.line, into);
                 }
@@ -108,7 +108,10 @@ impl Lowerer<'_> {
             }
             StmtKind::Give(value) => {
                 self.mark_line(s.line);
+                let mark = self.pending.len();
                 self.own(value)?;
+                // The value is owned first, so what it read can go before the return.
+                self.release_pending(mark);
                 self.emit(Inst::Return);
                 Ok(())
             }
