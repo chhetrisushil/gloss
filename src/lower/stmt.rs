@@ -1,5 +1,4 @@
 //! Lowering statements.
-use super::path::is_v0_shape;
 use super::trace::Cell;
 use super::{Lowerer, Mode};
 use crate::ast::print;
@@ -211,17 +210,20 @@ impl Lowerer<'_> {
             },
         };
         self.emit(inst);
+        // The new box goes in first, so the event reads old and new alike through the declared
+        // type, as the slot holds them.
+        if boxed {
+            self.box_a();
+        }
         if self.mode == Mode::Trace {
+            let ty = self.declared_ty(target);
             match (target, cell) {
                 (Target::Var(name), _) => self.set_event(s.line, name, true),
-                (_, Some((at, index))) if is_v0_shape(target) => {
-                    self.cell_set_event(&Cell::of(target, index, at), &Ty::Number);
+                (_, Some((at, index))) => {
+                    self.cell_set_event(&Cell::of(target, index, at), &ty);
                 }
                 _ => {}
             }
-        }
-        if boxed {
-            self.box_a();
         }
         let Some((at, _)) = cell else {
             self.emit(Inst::StoreSlot(self.slots[target.root()], Reg::A));
