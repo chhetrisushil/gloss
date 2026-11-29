@@ -161,7 +161,8 @@ impl Lowerer<'_> {
     /// The list a loop walks, in `a`. A list reached from a variable or loop variable (itself,
     /// or a field or item of it) is walked where it is, so changing the loop variable changes its
     /// row; any other list that is borrowed (a field of a feature's result) is copied first.
-    pub fn walked_list(&mut self, e: &Expr) -> Result<(), Diagnostic> {
+    /// Gives whether the list in `a` is an owned temporary the loop must release.
+    pub fn walked_list(&mut self, e: &Expr) -> Result<bool, Diagnostic> {
         self.expr(e)?;
         let mut root = e;
         while let ExprKind::Paren(of) | ExprKind::FieldOf { of, .. } | ExprKind::ItemOf { of, .. } =
@@ -180,8 +181,9 @@ impl Lowerer<'_> {
         };
         if !rooted && self.ownership(e) == Ownership::Borrowed && !Self::is_nothing(e) {
             self.copy_value_of(e);
+            return Ok(true);
         }
-        Ok(())
+        Ok(self.ownership(e) == Ownership::Owned)
     }
 
     /// Stores the owned value in `a` into frame `slot`, then releases what the slot held, by

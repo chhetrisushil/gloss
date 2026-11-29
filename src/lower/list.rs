@@ -111,7 +111,7 @@ impl Lowerer<'_> {
 
     /// `count of xs`, as a number.
     pub fn list_count(&mut self, of: &Expr) -> Result<(), Diagnostic> {
-        self.expr(of)?;
+        self.read(of)?;
         self.emit(Inst::Load {
             to: Reg::A,
             base: Reg::A,
@@ -125,7 +125,7 @@ impl Lowerer<'_> {
     /// `first of xs` or `last of xs`; an empty list is failure 2.
     pub fn list_end(&mut self, fact: Fact, of: &Expr) -> Result<(), Diagnostic> {
         let list = self.new_temp();
-        self.expr(of)?;
+        self.read(of)?;
         self.emit(Inst::StoreSlot(list, Reg::A));
         self.emit(Inst::Load {
             to: Reg::A,
@@ -150,7 +150,7 @@ impl Lowerer<'_> {
     /// `item p of xs`.
     pub fn item_of(&mut self, position: &Expr, of: &Expr) -> Result<(), Diagnostic> {
         let list = self.new_temp();
-        self.expr(of)?;
+        self.read(of)?;
         self.emit(Inst::StoreSlot(list, Reg::A));
         self.item_address(list, &print::expr(of), position)?;
         self.load_a();
@@ -266,8 +266,13 @@ impl Lowerer<'_> {
         body: &[Stmt],
     ) -> Result<(), Diagnostic> {
         let (held, at) = (self.new_temp(), self.new_temp());
-        self.walked_list(list)?;
+        // A list that is not rooted at a name is released at the loop's exit (P11).
+        let mark = self.pending.len();
+        let owned = self.walked_list(list)?;
         self.emit(Inst::StoreSlot(held, Reg::A));
+        if owned {
+            self.pending.push((held, self.expr_ty(list)));
+        }
         self.emit(Inst::Const(Reg::A, 0));
         self.emit(Inst::StoreSlot(at, Reg::A));
         let (top, next, exit) = (self.new_label(), self.new_label(), self.new_label());
@@ -310,6 +315,7 @@ impl Lowerer<'_> {
         self.emit(Inst::StoreSlot(at, Reg::A));
         self.emit(Inst::Jump(top));
         self.emit(Inst::Mark(exit));
+        self.release_pending(mark);
         Ok(())
     }
 }

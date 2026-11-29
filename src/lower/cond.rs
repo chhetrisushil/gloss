@@ -75,7 +75,7 @@ impl Lowerer<'_> {
 
     /// `other` is 0 or not.
     fn compare_with_nothing(&mut self, negate: bool, other: &Expr) -> Result<(), Diagnostic> {
-        self.expr(other)?;
+        self.read(other)?;
         self.emit(Inst::Const(Reg::B, 0));
         self.emit(Inst::Compare);
         self.emit(Inst::SetIf(if negate { Cond::Ne } else { Cond::Eq }));
@@ -92,9 +92,9 @@ impl Lowerer<'_> {
 
     /// Both texts are pushed for `text_equal`; `is not` flips its answer.
     fn compare_text(&mut self, negate: bool, left: &Expr, right: &Expr) -> Result<(), Diagnostic> {
-        self.expr(left)?;
+        self.read(left)?;
         self.emit(Inst::Push(Reg::A));
-        self.expr(right)?;
+        self.read(right)?;
         self.emit(Inst::Push(Reg::A));
         self.call("text_equal");
         if negate {
@@ -120,9 +120,9 @@ impl Lowerer<'_> {
             None => self.expr_ty(left),
         };
         let desc = self.type_desc(&ty);
-        self.expr(left)?;
+        self.read(left)?;
         self.emit(Inst::Push(Reg::A));
-        self.expr(right)?;
+        self.read(right)?;
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
@@ -142,7 +142,7 @@ impl Lowerer<'_> {
 
     /// `parse_number` gives 0 for a number: `is number` is 1 minus that, `is not number` is it.
     fn is_number_check(&mut self, negated: bool, value: &Expr) -> Result<(), Diagnostic> {
-        self.expr(value)?;
+        self.read(value)?;
         self.emit(Inst::Push(Reg::A));
         self.call("parse_number");
         if !negated {
@@ -211,10 +211,13 @@ impl Lowerer<'_> {
     /// Evaluates `cond` and jumps to `else_to` when it is no.
     pub fn condition(&mut self, cond: &Expr, else_to: Label) -> Result<(), Diagnostic> {
         self.mark_line(cond.line);
+        let mark = self.pending.len();
         self.expr(cond)?;
         if self.mode == Mode::Trace {
             self.check_event(cond)?;
         }
+        // Released on both paths: the jump would skip a release at the end of the statement.
+        self.release_pending(mark);
         self.jump_if_a_is(0, else_to);
         Ok(())
     }

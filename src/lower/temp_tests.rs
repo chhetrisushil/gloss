@@ -52,3 +52,57 @@ fn a_traced_show_still_writes_the_value() {
     assert!(out.contains("list of 1, 2"), "{out}");
     assert_eq!(o.heap, None);
 }
+
+#[test]
+fn comparing_two_call_results_frees_both() {
+    let text = format!("{MAKE}feature start\n  if make is make\n    show \"same\"\n");
+    let o = go(&text, false);
+    assert_eq!(o.stdout, b"same\n");
+    assert_eq!(o.heap, None);
+}
+
+#[test]
+fn an_argument_built_for_a_call_is_freed_after_it() {
+    // The callee builds a value of the argument's size, then shows the argument: the argument
+    // must still be held, or the new list would reuse its block.
+    let look = "feature look\n  needs xs as list of number\n  show (list of 7, 8)\n  show xs\n\n";
+    let o = go(
+        &format!("{look}feature start\n  run look with (list of 1, 2)\n"),
+        false,
+    );
+    assert_eq!(o.stdout, b"list of 7, 8\nlist of 1, 2\n");
+    assert_eq!(o.heap, None);
+}
+
+#[test]
+fn a_discarded_result_is_freed() {
+    // The checker refuses `run` of a feature that gives a value, so a result is only ever
+    // discarded as the argument of a `run`.
+    let take = "feature take\n  needs xs as list of number\n  show count of xs\n\n";
+    let o = go(
+        &format!("{MAKE}{take}feature start\n  run take with make\n"),
+        false,
+    );
+    assert_eq!(o.stdout, b"2\n");
+    assert_eq!(o.heap, None);
+}
+
+#[test]
+fn reading_an_item_of_a_temporary_frees_it_and_a_kept_read_survives() {
+    let pair = "feature pair\n  give list of (7 as text), (8 as text)\n\n";
+    let shown = go(
+        &format!("{pair}feature start\n  show item 1 of pair\n"),
+        false,
+    );
+    assert_eq!((shown.stdout.as_slice(), shown.heap), (&b"7\n"[..], None));
+    // The stored item is retained before the list goes, so it is read after the list is freed.
+    let kept = go(
+        &format!("{pair}feature start\n  set t to item 2 of pair\n  show t\n"),
+        false,
+    );
+    assert_eq!(kept.stdout, b"8\n");
+    assert_eq!(
+        kept.heap.as_deref(),
+        Some("heap check: 1 blocks leaked, 0 freed while still held")
+    );
+}

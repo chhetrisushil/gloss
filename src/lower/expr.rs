@@ -102,7 +102,7 @@ impl Lowerer<'_> {
                 value,
                 to: Conversion::ToNumber,
             } => {
-                self.expr(value)?;
+                self.read(value)?;
                 let text = self.new_temp();
                 let fail = self.not_a_number(&print::expr(e), text);
                 self.emit(Inst::StoreSlot(text, Reg::A));
@@ -250,6 +250,8 @@ impl Lowerer<'_> {
         let mut held = Vec::new();
         for input in inputs {
             self.expr(input)?;
+            // The call borrows its inputs (P8): an owned one is released after it returns.
+            self.hold(input);
             if self.mode == Mode::Trace {
                 let slot = self.new_temp();
                 self.emit(Inst::StoreSlot(slot, Reg::A));

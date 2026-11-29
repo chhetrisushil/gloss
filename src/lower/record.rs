@@ -105,7 +105,7 @@ impl<'a> Lowerer<'a> {
         let record = self
             .record_type(of)
             .expect("the checker knows a record here");
-        self.expr(of)?;
+        self.read(of)?;
         let offset = self.field_offset(record, field);
         self.emit(Inst::Load {
             to: Reg::A,

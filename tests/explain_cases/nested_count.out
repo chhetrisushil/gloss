@@ -100,8 +100,20 @@ line 2: for each x in (list of 1, 2) (continued)
     add rax, 1
     mov [rbp-40], rax
     jmp .L0
-line 1: feature start (continued)
   .L2:
+    push rax
+    mov rax, [rbp-32]
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 4
+    push rax
+    call release
+    add rsp, 24
+    movabs rax, 0
+    mov [rbp-32], rax
+    pop rax
+line 1: feature start (continued)
     mov rcx, [rbp-72]
     mov rsp, rbp
     pop rbp
@@ -178,9 +190,13 @@ number_format
 fail_begin
 err_int
 flush
-list_new
+release
+free
+list_push
 alloc
 fail_memory
+work_pop
+list_new
 _start
 args_check
 out_text
