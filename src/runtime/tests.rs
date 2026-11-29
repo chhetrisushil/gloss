@@ -242,7 +242,8 @@ fn alloc_gives_aligned_increasing_blocks_across_a_piece_boundary() {
     body.extend(alloc(16, 2));
     body.extend(alloc(3, 3));
     body.extend([LoadSlot(A, 3), LoadSlot(B, 2), Int(IntOp::Sub), Return]);
-    assert_eq!(irsim::call(&returning(3, body), "main", &[]), 24);
+    // 16 bytes and the header make 24, which the 32-byte class holds (it was 24 bytes on).
+    assert_eq!(irsim::call(&returning(3, body), "main", &[]), 32);
     let mut body = alloc(5, 1);
     body.extend(alloc(0, 2));
     body.extend([LoadSlot(A, 2), LoadSlot(B, 1), Int(IntOp::Sub), Return]);

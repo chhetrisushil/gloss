@@ -100,7 +100,8 @@ fn a_text_alone_is_bare() {
 
 #[test]
 fn a_show_allocates_only_the_shared_work_list_once() {
-    // The work list (168 bytes with the two headers) is made by the first show; scalars never push an entry.
+    // The work list (288 bytes: a 32-byte header block and a 256-byte items block) is made by
+    // the first show; scalars never push an entry.
     let mut d = Module::default();
     let number = d.desc(Desc::Number);
     let fields = vec![("a".into(), number), ("b".into(), number)];
@@ -119,7 +120,7 @@ fn a_show_allocates_only_the_shared_work_list_once() {
     let out = String::from_utf8(h.finish(d)).unwrap();
     let ones = vec!["1"; 100].join(", ");
     let record = "R with a 1, b 2";
-    assert_eq!(out, format!("{record}0.0168{record}0list of {ones}0"));
+    assert_eq!(out, format!("{record}0.0288{record}0list of {ones}0"));
 }
 
 /// A cell holds a number and the next cell or nothing: the descriptors of a cell and of a

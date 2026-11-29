@@ -277,7 +277,9 @@ fn growth(build: impl Fn(&mut Heap) -> u32, desc: impl Fn(&mut Module) -> u32) -
 
 #[test]
 fn a_copy_of_scalars_allocates_what_it_copies_plus_the_shared_work_list_once() {
-    // A record of 2 numbers is 24 bytes with its header; the work list (168 bytes with the two headers) is made by the first copy.
+    // A record of 2 numbers is 24 bytes with its header, which the 32-byte class holds; the work
+    // list (288 bytes: a 32-byte header block and a 256-byte items block) is made by the first
+    // copy.
     let record = growth(
         |h| h.block(&[W::N(1), W::N(2)]),
         |d| {
@@ -289,7 +291,7 @@ fn a_copy_of_scalars_allocates_what_it_copies_plus_the_shared_work_list_once() {
             })
         },
     );
-    assert_eq!(record, b"0.01920.0024");
+    assert_eq!(record, b"0.0320.0032");
     // A list of 100 numbers is a 24-byte header and 800 bytes of items. No triple is pushed for
     // a number, so the work list stays at its first size.
     let numbers = growth(
@@ -299,5 +301,5 @@ fn a_copy_of_scalars_allocates_what_it_copies_plus_the_shared_work_list_once() {
             d.desc(Desc::List(number))
         },
     );
-    assert_eq!(numbers, b"0.10080.084");
+    assert_eq!(numbers, b"0.13440.1056");
 }
