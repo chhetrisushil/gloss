@@ -2,13 +2,15 @@
 //! descriptors and globals laid out at fixed addresses. Unwritten bytes read as zero.
 
 use crate::ir::{
-    COPY_WORK_BYTES, Data, EQUAL_WORK_BYTES, Global, IO_BUF_BYTES, JSON_WORK_BYTES, Module,
-    NUMBER_BUF_BYTES, SHOW_WORK_BYTES, TEST_STATE_BYTES, TRACE_STATE_BYTES, rodata,
+    COPY_WORK_BYTES, Data, EQUAL_WORK_BYTES, FREE_LARGE_BYTES, FREE_LISTS_BYTES, Global,
+    IO_BUF_BYTES, JSON_WORK_BYTES, Module, NUMBER_BUF_BYTES, SHOW_WORK_BYTES, TEST_STATE_BYTES,
+    TRACE_STATE_BYTES, rodata,
 };
 use std::collections::HashMap;
 
-/// Where read-only texts start: each is an 8-byte little-endian length, then the bytes,
-/// padded to 8-byte alignment.
+/// Where read-only texts start: each is an 8-byte header (count `IMMORTAL`, size 0), an
+/// 8-byte little-endian length, then the bytes, padded to 8-byte alignment. A text's address
+/// is its length's, so the first text is at `TEXT_BASE + 8`.
 const TEXT_BASE: u64 = 0x1000_0000;
 /// Where `Prim::Map` hands out memory.
 const MAP_BASE: u64 = 0x4000_0000_0000;
@@ -18,7 +20,7 @@ const MAP_LIMIT: i64 = 1 << 40;
 const GLOBAL_BASE: u64 = 0x2000_0000;
 
 /// The globals in the order they are laid out, the same as the executable's.
-pub(crate) const GLOBALS: [Global; 17] = [
+pub(crate) const GLOBALS: [Global; 19] = [
     Global::HeapNext,
     Global::HeapEnd,
     Global::StackLimit,
@@ -36,6 +38,8 @@ pub(crate) const GLOBALS: [Global; 17] = [
     Global::EqualWork,
     Global::ShowWork,
     Global::JsonWork,
+    Global::FreeLists,
+    Global::FreeLarge,
 ];
 
 fn global_size(g: Global) -> u64 {
@@ -47,6 +51,8 @@ fn global_size(g: Global) -> u64 {
         Global::EqualWork => EQUAL_WORK_BYTES as u64,
         Global::ShowWork => SHOW_WORK_BYTES as u64,
         Global::JsonWork => JSON_WORK_BYTES as u64,
+        Global::FreeLists => FREE_LISTS_BYTES as u64,
+        Global::FreeLarge => FREE_LARGE_BYTES as u64,
         Global::OutBuf | Global::InBuf => IO_BUF_BYTES as u64,
         Global::HeapNext
         | Global::HeapEnd
@@ -189,6 +195,20 @@ mod tests {
         assert_eq!(global_address(Global::TestState), before_test_state);
         assert_eq!(global_address(Global::TraceState), before_test_state + 2048);
         assert_eq!(global_address(Global::HeapNext), GLOBAL_BASE);
+    }
+
+    #[test]
+    fn the_free_list_globals_come_last_in_both_layouts() {
+        use crate::target::x86_64::program as exe;
+        assert_eq!(GLOBALS[17..], [Global::FreeLists, Global::FreeLarge]);
+        assert_eq!(global_size(Global::FreeLists), 72);
+        assert_eq!(global_size(Global::FreeLarge), 8);
+        assert_eq!(exe::global_size(Global::FreeLists), 72);
+        assert_eq!(exe::global_size(Global::FreeLarge), 8);
+        assert_eq!(
+            global_address(Global::FreeLarge),
+            global_address(Global::FreeLists) + 72
+        );
     }
 
     #[test]

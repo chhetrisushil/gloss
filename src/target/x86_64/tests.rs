@@ -91,6 +91,8 @@ fn every_global_prints_its_name() {
         (Global::EqualWork, "equal_work"),
         (Global::ShowWork, "show_work"),
         (Global::JsonWork, "json_work"),
+        (Global::FreeLists, "free_lists"),
+        (Global::FreeLarge, "free_large"),
     ];
     for (g, name) in names {
         let x = X::Lea(R::Rax, Mem::Rip(Sym::Global(g)));
@@ -235,6 +237,9 @@ fn a_program_without_trace_state_has_the_same_layout() {
         size(module(Global::TraceState)),
         m4 + TRACE_STATE_BYTES as u64
     );
+    // The free lists come after, and only an executable that uses them has them.
+    assert_eq!(size(module(Global::FreeLists)), m4 + 72);
+    assert_eq!(size(module(Global::FreeLarge)), m4 + 8);
 }
 
 fn small_module() -> crate::ir::Module {

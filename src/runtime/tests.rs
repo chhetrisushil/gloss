@@ -1,6 +1,6 @@
 use super::{Backend, add_reachable, add_reachable_for};
 use crate::ir::{
-    Data, Function, Global, Inst,
+    Data, Function, Global, HEADER, Inst,
     Inst::*,
     IntOp, Label, Module, Prim,
     Reg::{A, B},
@@ -251,7 +251,8 @@ fn alloc_gives_aligned_increasing_blocks_across_a_piece_boundary() {
 
 #[test]
 fn a_block_that_exactly_fills_the_rest_of_a_piece_stays_in_it() {
-    // The first piece is 64 MiB; after 16 bytes (8 and a header), 64 MiB - 16 fit exactly (a payload of 64 MiB - 24).
+    // The first piece is 64 MiB; after 16 bytes (8 and a header), 64 MiB - 16 fit exactly (a
+    // payload of 64 MiB - 24).
     let mut body = alloc(8, 1);
     body.extend(alloc((64 << 20) - 24, 2));
     body.extend([LoadSlot(A, 2), LoadSlot(B, 1), Int(IntOp::Sub), Return]);
@@ -364,6 +365,22 @@ fn a_size_that_cannot_be_allocated_is_out_of_memory() {
         let o = run(&program(body, &[b"reached"]));
         assert_eq!(o.status, 2, "{bytes}");
         assert!(o.stdout.is_empty(), "{bytes}");
+        assert_eq!(o.stderr, b"line 7: failure 10: out of memory\n", "{bytes}");
+    }
+}
+
+#[test]
+fn a_block_whose_size_does_not_fit_the_header_is_out_of_memory() {
+    // The header holds the size in 8-byte units in 32 bits: at most 0xFFFF_FFFF * 8 bytes, a
+    // payload of 8 less. One more byte would wrap the field, so it must fail (a 32 GiB map
+    // succeeds in `irsim`, which is why the guard has to refuse it).
+    let most = 0xFFFF_FFFF * 8 - HEADER;
+    for bytes in [most + 1, most + 8, 1 << 35, 1 << 36] {
+        let mut body = alloc(8, 1);
+        body.pop();
+        body.extend(alloc(bytes, 2));
+        let o = run(&program(body, &[]));
+        assert_eq!(o.status, 2, "{bytes}");
         assert_eq!(o.stderr, b"line 7: failure 10: out of memory\n", "{bytes}");
     }
 }

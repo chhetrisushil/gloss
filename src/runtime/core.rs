@@ -5,11 +5,10 @@ use crate::ir::Cond::{Eq, Ge, Gt, Le, Lt, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{Function, Global, Inst::*, IntOp, Label, Prim};
 
-/// The count that means "never counted and never freed" (text constants in read-only data).
-pub const IMMORTAL: i64 = 0xFFFF_FFFF;
-/// The bytes of a block's header word: the count in bits 0 to 31, and the whole block's size
-/// (header included) in 8-byte units in bits 32 to 63.
-pub const HEADER: i64 = 8;
+pub use crate::ir::{HEADER, IMMORTAL};
+
+/// The most a header's size field holds, in bytes: `0xFFFF_FFFF` units of 8.
+const MAX_BLOCK: i64 = 0xFFFF_FFFF * 8;
 
 /// The least the allocator maps at a time.
 const PIECE: i64 = 64 << 20;
@@ -56,11 +55,12 @@ fn heap_init() -> Function {
 fn alloc() -> Function {
     let mut s = Asm::default();
     let (nonzero, fits, big, mapped, bad) = (s.label(), s.label(), s.label(), s.label(), s.label());
-    // A negative size, or one whose rounding would overflow, is out of memory.
+    // A negative size, or one whose block would not fit the header's size field, is out of
+    // memory.
     s.i(LoadArg(A, 1));
     s.i(Const(B, 0));
     s.jump_if(Lt, bad);
-    s.i(Const(B, i64::MAX - 7 - HEADER));
+    s.i(Const(B, MAX_BLOCK - HEADER));
     s.jump_if(Gt, bad);
     s.i(AddImm(A, 7));
     s.i(Const(B, -8));
