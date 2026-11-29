@@ -46,7 +46,7 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Puts the value of `target` in `a`; gives the item slot `place_item` does.
+    /// Puts the value of `target` in `a`; gives the item slot `place` does.
     fn load_target(&mut self, target: &Target) -> Result<Option<u32>, Diagnostic> {
         let (place, index) = self.place(target)?;
         match place {
@@ -194,6 +194,47 @@ mod tests {
                     add 1 to item 2 of item 1 of grid\n  subtract 5 from item 1 of item 2 of grid\n  \
                     divide item 2 of item 2 of grid by 8\n  multiply item 1 of item 1 of grid by 2\n  show grid\n";
         assert_eq!(shown(text), "list of (list of 20, 21), (list of 25, 5)\n");
+    }
+
+    const SHOWS_HI: &str = "feature hi_one\n  show \"hi\"\n  give 1\n\n";
+
+    #[test]
+    fn a_verb_works_out_its_operand_before_the_address() {
+        use crate::ir::Inst;
+        let text = "feature nine\n  give 9\n\nfeature start\n  set xs to list of 1, 2\n  \
+                    add nine to item 2 of xs\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let mode = crate::lower::Mode::Real;
+        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+        let at = |want: &dyn Fn(&Inst) -> bool| start.body.iter().position(want).unwrap();
+        let call = at(&|i| matches!(i, Inst::Call(n) if n == "f_nine"));
+        let whole = at(&|i| matches!(i, Inst::NumWhole));
+        assert!(
+            call < whole,
+            "the call to nine runs before the position is checked"
+        );
+    }
+
+    #[test]
+    fn a_verbs_operand_shows_before_its_position_fails() {
+        let text = format!(
+            "{SHOWS_HI}feature start\n  set xs to list of 1\n  add hi_one to item 2 of xs\n"
+        );
+        let o = run_source(&text, b"");
+        assert_eq!(String::from_utf8(o.stdout).unwrap(), "hi\n");
+        let want = "line 7: failure 2: there is no item 2 in xs; it has 1 item\n";
+        assert_eq!(String::from_utf8(o.stderr).unwrap(), want);
+    }
+
+    #[test]
+    fn setting_a_field_copies_a_list_another_variable_owns() {
+        let text = "record Bag\n  nums as list of number\n\nfeature start\n  \
+                    set xs to list of 1, 2\n  set b to Bag with nums (empty list of number)\n  \
+                    set nums of b to xs\n  append 9 to xs\n  show nums of b\n  show xs\n";
+        assert_eq!(shown(text), "list of 1, 2\nlist of 1, 2, 9\n");
     }
 
     #[test]
