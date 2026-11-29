@@ -168,6 +168,23 @@ fn list_push() -> Function {
     s.finish("list_push", 3, 2)
 }
 
+/// `box_value(value, line)`: the address of a new one-value block holding `value`, which is how
+/// a `number or nothing` or `truth or nothing` is held (D69). It calls `alloc` and nothing else.
+fn box_value() -> Function {
+    let mut s = Asm::default();
+    s.push_const(8);
+    s.push_arg(2);
+    s.call("alloc");
+    s.i(LoadArg(B, 1));
+    s.i(Store {
+        base: A,
+        offset: 0,
+        from: B,
+    });
+    s.i(Return);
+    s.finish("box_value", 2, 0)
+}
+
 pub fn routines() -> Vec<Function> {
-    vec![list_new(), list_push()]
+    vec![list_new(), list_push(), box_value()]
 }
