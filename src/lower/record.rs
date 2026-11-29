@@ -138,14 +138,14 @@ impl<'a> Lowerer<'a> {
 mod tests {
     use crate::check::check;
     use crate::ir::{Desc, Module};
-    use crate::lower::{Mode, lower_ungated};
+    use crate::lower::lower;
     use crate::source::Source;
 
     fn lowered(text: &str) -> Module {
         let src = Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
         let types = check(&program, &src).types.expect("checks clean");
-        lower_ungated(&program, &types, &src, Mode::Real).expect("lowers")
+        lower(&program, &types, &src).expect("lowers")
     }
 
     const CELL: &str = "record Cell\n  value as number\n  next as Cell or nothing\nfeature show_it\n  needs c as Cell\n  show c\n\nfeature start\n  show 1\n";

@@ -1,9 +1,8 @@
 //! The trace events of nested values: whole values, deep `set` and append targets, and the
-//! `check` event that never reads through `nothing` (D72). The gate is still up, so these lower
-//! without it.
+//! `check` event that never reads through `nothing` (D72).
 
 use crate::check::check;
-use crate::lower::{Mode, lower_ungated};
+use crate::lower::lower_trace;
 use crate::source::Source;
 
 /// What a trace build of the whole `text` writes.
@@ -11,10 +10,20 @@ fn traced(text: &str) -> String {
     let src = Source::new(text);
     let program = crate::parse_source(&src).expect("parses");
     let types = check(&program, &src).types.expect("checks clean");
-    let m = lower_ungated(&program, &types, &src, Mode::Trace).expect("lowers");
+    let m = lower_trace(&program, &types, &src).expect("lowers");
     let o = crate::irsim::run(&m, "_start", b"");
     assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).expect("utf-8")
+}
+
+#[test]
+fn a_trace_of_a_nested_program_lowers() {
+    // Until Task 20 `gloss trace` refused a program like this one.
+    let text = "feature start\n  set g to empty list of list of number\n  show 1\n";
+    let src = Source::new(text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = check(&program, &src).types.expect("checks clean");
+    assert!(lower_trace(&program, &types, &src).is_ok());
 }
 
 const GRID: &str = "feature start\n  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)\n";

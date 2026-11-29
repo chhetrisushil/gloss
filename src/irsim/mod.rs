@@ -41,8 +41,7 @@ pub(crate) fn run_source(text: &str, stdin: &[u8]) -> Outcome {
     let types = crate::check::check(&program, &src)
         .types
         .expect("checks clean");
-    let module = crate::lower::lower_ungated(&program, &types, &src, crate::lower::Mode::Real)
-        .expect("lowers");
+    let module = crate::lower::lower(&program, &types, &src).expect("lowers");
     run(&module, "_start", stdin)
 }
 

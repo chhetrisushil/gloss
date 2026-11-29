@@ -6,7 +6,6 @@ mod copy;
 mod count;
 mod expr;
 mod fail;
-mod gate;
 mod list;
 mod notes;
 mod nothing;
@@ -355,44 +354,8 @@ pub fn lower_trace(
     lower_program(program, types, src, Mode::Trace, None)
 }
 
-/// The refusal `gloss trace` gives until it can write nested values.
-fn gate(program: &Program, types: &TypeInfo, src: &Source) -> Result<(), Diagnostic> {
-    match gate::first_nested(program, types) {
-        Some(line) => Err(Diagnostic::error(
-            src,
-            line,
-            "nested values arrive in milestone 8a",
-        )),
-        None => Ok(()),
-    }
-}
-
-/// `lower` without the gate, for in-crate tests of nested values before the gate lifts.
-#[cfg(test)]
-pub(crate) fn lower_ungated(
-    program: &Program,
-    types: &TypeInfo,
-    src: &Source,
-    mode: Mode,
-) -> Result<Module, Diagnostic> {
-    lower_checked(program, types, src, mode, None)
-}
-
-/// Lowers `program`; a trace build is gated first, before any descriptor or record is lowered.
+/// Lowers `program` in `mode`.
 fn lower_program(
-    program: &Program,
-    types: &TypeInfo,
-    src: &Source,
-    mode: Mode,
-    notes: Option<&mut Notes>,
-) -> Result<Module, Diagnostic> {
-    if matches!(mode, Mode::Trace) {
-        gate(program, types, src)?;
-    }
-    lower_checked(program, types, src, mode, notes)
-}
-
-fn lower_checked(
     program: &Program,
     types: &TypeInfo,
     src: &Source,

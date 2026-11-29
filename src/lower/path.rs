@@ -176,8 +176,7 @@ mod tests {
         let src = crate::source::Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
         let types = crate::check::check(&program, &src).types.expect("checks");
-        let mode = crate::lower::Mode::Real;
-        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
         let at = |want: &dyn Fn(&Inst) -> bool| start.body.iter().position(want).unwrap();
         let call = at(&|i| matches!(i, Inst::Call(n) if n == "f_nine"));
@@ -218,8 +217,7 @@ mod tests {
         let src = crate::source::Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
         let types = crate::check::check(&program, &src).types.expect("checks");
-        let mode = crate::lower::Mode::Real;
-        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
         let at = |want: &dyn Fn(&Inst) -> bool| start.body.iter().position(want).unwrap();
         let call = at(&|i| matches!(i, Inst::Call(n) if n == "f_nine"));
@@ -329,8 +327,7 @@ mod tests {
         let src = crate::source::Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
         let types = crate::check::check(&program, &src).types.expect("checks");
-        let mode = crate::lower::Mode::Real;
-        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
         // The slot stored right after the slot address is worked out (an add) is the loop
         // variable's own; reading it loads through that address, and nothing else stores to it.
@@ -380,8 +377,7 @@ mod tests {
         let src = crate::source::Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
         let types = crate::check::check(&program, &src).types.expect("checks");
-        let mode = crate::lower::Mode::Real;
-        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
         let at = |want: &dyn Fn(&Inst) -> bool| start.body.iter().position(want).unwrap();
         let call = at(&|i| matches!(i, Inst::Call(n) if n == "f_nine"));
