@@ -7,14 +7,14 @@ use super::encode::encode;
 use super::inst::{Sym, X};
 use super::lower::lower_function;
 use crate::ir::{
-    self, COPY_WORK_BYTES, EQUAL_WORK_BYTES, Global, IO_BUF_BYTES, Module, NUMBER_BUF_BYTES,
-    SHOW_WORK_BYTES, TEST_STATE_BYTES, TRACE_STATE_BYTES,
+    self, COPY_WORK_BYTES, EQUAL_WORK_BYTES, Global, IO_BUF_BYTES, JSON_WORK_BYTES, Module,
+    NUMBER_BUF_BYTES, SHOW_WORK_BYTES, TEST_STATE_BYTES, TRACE_STATE_BYTES,
 };
 use crate::target::elf::{Image, RODATA_BASE, write};
 
 /// The globals in the order the executable lays them out; `irsim` lays them out the same
 /// way (a test in `irsim/memory.rs` checks the order and the sizes).
-pub(crate) const GLOBALS: [Global; 16] = [
+pub(crate) const GLOBALS: [Global; 17] = [
     Global::HeapNext,
     Global::HeapEnd,
     Global::StackLimit,
@@ -31,6 +31,7 @@ pub(crate) const GLOBALS: [Global; 16] = [
     Global::CopyWork,
     Global::EqualWork,
     Global::ShowWork,
+    Global::JsonWork,
 ];
 
 pub(crate) fn global_size(g: Global) -> usize {
@@ -41,6 +42,7 @@ pub(crate) fn global_size(g: Global) -> usize {
         Global::CopyWork => COPY_WORK_BYTES,
         Global::EqualWork => EQUAL_WORK_BYTES,
         Global::ShowWork => SHOW_WORK_BYTES,
+        Global::JsonWork => JSON_WORK_BYTES,
         Global::OutBuf | Global::InBuf => IO_BUF_BYTES,
         Global::HeapNext
         | Global::HeapEnd
@@ -142,9 +144,10 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
         .get("_start")
         .ok_or("the module has no _start function")?;
     let (rodata, symbols) = rodata(m);
-    // `TestState`, `TraceState`, `CopyWork`, `EqualWork` and `ShowWork` are the last globals, so
-    // leaving one out moves no other one. Only an executable that uses one lays it out; a
-    // program that never copies, compares or shows a record or list stays as M3 laid it out.
+    // `TestState`, `TraceState`, `CopyWork`, `EqualWork`, `ShowWork` and `JsonWork` are the last
+    // globals, so leaving one out moves no other one. Only an executable that uses one lays it
+    // out; a program that never copies, compares or shows a record or list stays as M3 laid it
+    // out.
     let uses = |global| {
         m.functions
             .iter()
@@ -153,7 +156,7 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
     };
     let (uses_test_state, uses_trace_state) = (uses(Global::TestState), uses(Global::TraceState));
     let (uses_copy_work, uses_equal_work) = (uses(Global::CopyWork), uses(Global::EqualWork));
-    let uses_show_work = uses(Global::ShowWork);
+    let (uses_show_work, uses_json_work) = (uses(Global::ShowWork), uses(Global::JsonWork));
     let mut globals = HashMap::new();
     let mut data_size = 0;
     for g in GLOBALS {
@@ -163,6 +166,7 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
             Global::CopyWork => !uses_copy_work,
             Global::EqualWork => !uses_equal_work,
             Global::ShowWork => !uses_show_work,
+            Global::JsonWork => !uses_json_work,
             _ => false,
         };
         if unused {

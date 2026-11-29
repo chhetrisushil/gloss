@@ -155,6 +155,9 @@ pub enum Global {
     /// The address of the work list every `show_value` shares (0 until the first `show` of a
     /// record or list). See `SHOW_WORK_BYTES`.
     ShowWork,
+    /// The address of the work list every `json_value` shares (0 until the first trace value
+    /// is written). See `JSON_WORK_BYTES`.
+    JsonWork,
 }
 
 /// The size in bytes of `Global::OutBuf` and of `Global::InBuf`.
@@ -174,6 +177,9 @@ pub const EQUAL_WORK_BYTES: usize = 8;
 
 /// The size in bytes of `Global::ShowWork`.
 pub const SHOW_WORK_BYTES: usize = 8;
+
+/// The size in bytes of `Global::JsonWork`.
+pub const JSON_WORK_BYTES: usize = 8;
 
 /// The size in bytes of `Global::TraceState`.
 pub const TRACE_STATE_BYTES: usize = 32;
@@ -198,6 +204,7 @@ impl Global {
             Global::CopyWork => "copy_work",
             Global::EqualWork => "equal_work",
             Global::ShowWork => "show_work",
+            Global::JsonWork => "json_work",
         }
     }
 }
