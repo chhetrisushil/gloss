@@ -102,3 +102,168 @@
 
 ---
 
+### Task 1: Block headers and immortal text constants (`m8b/t01-headers`) - risky
+
+**Files:** `src/runtime/core.rs` (`alloc`), `src/ir/rodata.rs` (`add_text`), the tests that pin rodata offsets and heap growth (S§7.1, §7.2, `src/irsim/memory.rs` tests), and explain goldens whose `alloc` listing changes.
+
+**Interfaces:**
+- `alloc(bytes, line)` keeps its signature. It still bumps through 64 MiB pieces, but writes the header first (count 1, size per P1) and returns the address after it. The payload stays zeroed and 8-aligned.
+- `pub const IMMORTAL: i64 = 0xFFFF_FFFF;` and `pub const HEADER: i64 = 8;` in `src/runtime/core.rs`, used by later tasks.
+- Text constants are laid out per P2. Every text address still points at `len`.
+
+- [ ] **Step 1: failing tests**
+  - `a_block_has_a_header_with_its_size_and_count`: `alloc(24)`; the word at `addr - 8` is `(32 / 8) << 32 | 1`.
+  - `a_text_constant_is_immortal`: the word before a rodata text's `len` has count `IMMORTAL`. Its `len` and bytes are unchanged.
+  - `the_payload_is_zeroed_and_aligned`.
+  - Every M8a run, test and trace case still passes under `irsim`.
+- [ ] **Step 2-5.** Re-pin the rodata offset tests and the heap-growth numbers: each block now costs 8 more bytes. Record every re-pinned number in the report with its old and new value. Re-bless the explain goldens whose `alloc` routine listing changed, and read each diff. Commit `Give every block a header and every text constant an immortal count`.
+
+**Fail-proof:** a header written after the payload, or an address pointing at the header, passes the size tests but breaks every text reader. The run-case sweep under `irsim` catches it. A rodata text with a writable count is caught by `a_text_constant_is_immortal`.
+**Estimate:** ~150 lines, plus re-pinned numbers and goldens (×1.4 = 210+). Split: 1a (`alloc` header and its tests), 1b (rodata headers and their tests), 1c (re-pinned growth tests and goldens).
+
+### Task 2: Size classes and `free` (`m8b/t02-classes`) - risky
+
+**Files:** `src/runtime/core.rs`, `src/ir/mod.rs` (globals `FreeLists`, 72 bytes, and `FreeLarge`, 8 bytes), `src/irsim/memory.rs`, `src/target/x86_64/program.rs`, and the global-layout tests (S§1.2).
+
+**Interfaces:**
+- `alloc(bytes, line)`: picks a class per P3, takes the head of that class's free list if there is one (zeroing the payload, P4), and otherwise bumps a fresh block of the class size. A large request searches `FreeLarge` first fit, then bumps.
+- `free(block)`: a leaf routine with no calls. It reads the size from the header, sets the count to 0, and pushes the block onto its class list or onto `FreeLarge`. Nothing calls it yet outside tests.
+
+- [ ] **Step 1: failing tests**
+  - `a_freed_block_is_reused_by_its_class`: alloc 24, free it, alloc 20; the same address comes back, zeroed.
+  - `classes_do_not_mix`: a freed 16-byte block is not reused for 100 bytes.
+  - `a_large_block_is_reused_first_fit`: free a 10 000-byte block, then alloc 9 000 bytes and get it back.
+  - `a_reused_block_is_zeroed`.
+  - `free_never_calls_anything`: checked through the guard's call graph.
+  - The allocator tests at S§7.2 keep passing, with sizes re-pinned to classes.
+- [ ] **Step 2-5.** Commit `Reuse freed blocks through size classes`.
+
+**Fail-proof:** a `free` that pushes onto the wrong class passes the reuse test with one size. `classes_do_not_mix` and a test for each class boundary (8 B, 4088 B and 4089 B payloads) catch it.
+**Estimate:** ~180 lines. Split: 2a (globals and `free`), 2b (`alloc` reuse and tests).
+
+### Task 3: The runtime frees what it abandons (`m8b/t03-runtime-frees`)
+
+**Files:** `src/runtime/lists.rs` (`list_push`), `src/runtime/text.rs` (`grow_text`), `src/runtime/{csv_read,csv_header,csv_write,file_read,pretend,save}.rs`.
+
+**Interfaces:**
+- `list_push` frees the old items block after it copies the words into the new one (P5).
+- `grow_text` frees the old block.
+- The CSV reader, the CSV writer, `file_bytes` and `pretend_save` free each internal block when they are done with it (S§2, "runtime-internal"). A cell text that ends up in a table row is not freed: it becomes the row's.
+
+- [ ] **Step 1: failing tests** (heap tests that count live blocks with a test helper `Heap::live_blocks()`, which walks the pieces):
+  - `growing_a_list_keeps_one_items_block`
+  - `growing_a_text_keeps_one_block`
+  - `reading_a_table_leaves_only_its_rows`
+  - `saving_a_table_leaves_nothing_behind`
+- [ ] **Step 2-5.** Commit `Free the blocks the runtime abandons`.
+
+**Fail-proof:** freeing a cell text that a row still holds passes the live-count test but makes the next allocation overwrite a row. The test then reads the table back and compares every cell.
+**Estimate:** ~170 lines. Split if needed: 3a (`list_push`, `grow_text`), 3b (CSV and files).
+
+### Task 4: `retain` and `release` (`m8b/t04-counts`) - risky
+
+**Files:** `src/runtime/count.rs` (new), `src/runtime/mod.rs`, `src/ir/mod.rs` (global `ReleaseWork`, 8 bytes), `src/runtime/work.rs` (the guard asserts the new routines exist and are off every cycle).
+
+**Interfaces:**
+- `retain(value)`: if the value is 0 or its count is `IMMORTAL`, do nothing; otherwise add one to the count. It is a leaf.
+- `release(value, desc, line)`: a work-list routine in the pattern of `show_value` (M8a R25, R26, R30, R34). It has its own `ReleaseWork` global, reset per call, with scalars handled inline and one resume entry per container. For each block it pops, it does nothing if the value is 0 or immortal, and otherwise decrements. At 0 it releases the children by descriptor and then frees the block:
+  - text: no children;
+  - box (`Maybe` of number or truth): no children;
+  - record: each field by its field descriptor;
+  - list: each item, then the items block, then the header.
+- `release` never calls itself and never calls `alloc` except through its work list's `list_push`.
+
+- [ ] **Step 1: failing tests**
+  - `retain_then_release_keeps_the_block`
+  - `release_to_zero_frees_a_record_and_its_texts`
+  - `a_shared_child_survives_its_parent`: a text held by two records.
+  - `releasing_a_deep_chain_does_not_recurse`: a 100 000-deep `Cell` chain is freed and the heap's live count returns to its start.
+  - `release_of_nothing_and_of_a_constant_do_nothing`
+  - `a_wide_list_releases_in_bounded_work`: a list of 10 000 records leaves the work list's capacity at its first size.
+  - `no_runtime_routine_recurses` passes with `retain` and `release` asserted present.
+- [ ] **Step 2-5.** Commit `Count references and free at zero`.
+
+**Fail-proof:** a release that frees a list's header but not its items block passes the record tests. `release_to_zero_frees_…` also checks the live block count. A release that recurses is caught by the guard.
+**Estimate:** ~200 lines. Split: 4a (`retain`, `ReleaseWork`, records and texts), 4b (lists, `Maybe`, deep and wide tests).
+
+### Task 5: The leak check in `irsim` (`m8b/t05-heap-check`)
+
+**Files:** `src/irsim/heap.rs` (new), `src/irsim/{mod,system,machine}.rs`.
+
+**Interfaces:**
+- `irsim` records the address each `Call alloc` returns and each `Call free` argument (P12).
+- `fn heap_check(&Machine, &Module) -> Result<(), String>`: walks the roots by descriptor, compares against the live set, and returns the P12 message on a mismatch.
+- `Outcome` gains `heap: Option<String>`, which is `None` when the check is off or passes.
+- `pub fn run_checked(...)` turns the check on. Plain `run` leaves it off until Task 10.
+
+- [ ] **Step 1: failing tests**
+  - `a_program_that_frees_everything_passes`: hand-built IR.
+  - `a_leaked_block_is_reported`: exactly `heap check: 1 blocks leaked, 0 freed while still held`.
+  - `a_block_freed_twice_is_reported`
+  - `table_rows_are_roots`
+  - `a_failing_run_is_not_checked`
+  - `each_test_child_is_checked`
+- [ ] **Step 2-5.** Commit `Check for leaks when an irsim run ends`.
+
+**Fail-proof:** a check that only counts blocks, without comparing sets, passes when one leak and one double free cancel out. `a_block_freed_twice_is_reported` together with a leak in the same program catches it.
+**Estimate:** ~180 lines.
+
+### Task 6: Owned and borrowed values in lowering (`m8b/t06-ownership`) - risky
+
+**Files:** `src/lower/copy.rs` (`is_fresh` and `copy_unless_fresh` become `ownership(e)` and `own(e)`), `src/lower/{stmt,record,list}.rs`.
+
+**Interfaces:**
+- `enum Ownership { Owned, Borrowed, Scalar }`
+- `fn ownership(&self, e: &Expr) -> Ownership`, per P6. `Scalar` covers number and truth, which are not boxed.
+- `fn own(&mut self, e: &Expr) -> Result<(), Diagnostic>`: lowers `e` and retains it if it is borrowed. The result is in `a`.
+- These stores take an owned value through `own`: `set name to e` (releasing the old value per P7), record build fields, list build items and `append`.
+- Until Task 11, a borrowed record or list is still copied with `copy_value` when stored. The copy is owned, so the M8a behaviour is kept and nothing is shared yet. A borrowed text or box is retained instead. Task 11 switches records and lists to retain as well, once copy-on-change is in place.
+
+- [ ] **Step 1: failing tests** (through `irsim::run_checked`, which may still report leaks until Task 9; these tests assert output and counts, not the heap check):
+  - `a_stored_text_is_retained_not_copied`: `set t to s` leaves one text block with count 2.
+  - `a_record_build_owns_a_copy_of_a_borrowed_list`: a change to the source afterwards leaves the record's list unchanged.
+  - `overwriting_a_variable_releases_the_old_value`: live blocks drop.
+  - `set_x_to_x_is_safe`
+- [ ] **Step 2-5.** Commit `Store owned values and share borrowed ones`.
+
+**Fail-proof:** retaining a borrowed list in Task 6, before copy-on-change exists, lets a later change show through the other name. `a_record_build_owns_a_copy_of_a_borrowed_list` catches it.
+**Estimate:** ~200 lines. Split: 6a (`ownership`, `own`, `set name`), 6b (builds and append).
+
+### Task 7: Overwrites through paths, tables and `ask` (`m8b/t07-overwrites`)
+
+**Files:** `src/lower/{path,stmt,table}.rs`.
+
+**Interfaces:**
+- `set_path` releases the overwritten value (P7). The verbs release the old box of a `number or nothing` target after storing the new one (M8a R15).
+- `load` and `clear` release the table's old list.
+- `ask into` releases the old text.
+
+- [ ] **Step 1: failing tests**
+  - `setting_a_field_releases_its_old_record`
+  - `a_verb_on_a_boxed_number_releases_the_old_box`
+  - `loading_a_table_twice_frees_the_first_rows`
+  - `asking_twice_frees_the_first_answer`
+- [ ] **Step 2-5.** Commit `Release what a change overwrites`.
+
+**Estimate:** ~120 lines.
+
+### Task 8: Temporaries (`m8b/t08-temporaries`)
+
+**Files:** `src/lower/{expr,cond,list,stmt,trace}.rs`.
+
+**Interfaces:**
+- An owned value that is shown, compared, indexed, used as an operand, passed as an argument, or discarded by `run` is released after its last use (P6, P8).
+- The release runs after the routine that reads it returns. In a trace build, the event that reads a value releases it after the event closes, not before (S§8 item 15).
+
+- [ ] **Step 1: failing tests**
+  - `showing_a_built_list_frees_it`
+  - `comparing_two_call_results_frees_both`
+  - `an_argument_built_for_a_call_is_freed_after_it`
+  - `a_discarded_result_is_freed`
+  - `as_text_in_a_show_is_freed`
+  - `a_traced_show_still_writes_the_value`
+- [ ] **Step 2-5.** Commit `Release temporaries after their last use`.
+
+**Fail-proof:** releasing an argument before the call returns passes the leak tests but frees a value the callee is reading. `an_argument_built_for_a_call_is_freed_after_it` shows the value from inside the callee after the callee builds another value of the same size.
+**Estimate:** ~180 lines.
+
