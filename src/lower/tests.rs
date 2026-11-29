@@ -356,7 +356,7 @@ fn ask_lowers_to_a_call_with_the_question_and_the_line() {
     let m = lowered("feature start\n  ask \"Q\" into s\n  show s\n").unwrap();
     let f = m.functions.iter().find(|f| f.name == "f_start").unwrap();
     assert!(function_text(f).contains(
-        "line 2\n  a = address of text 0\n  push a\n  a = 2\n  push a\n  call ask\n  slot 1 = a\n"
+        "line 2\n  a = address of text 0\n  push a\n  a = 2\n  push a\n  call ask\n  b = a\n  a = slot 1\n  slot 1 = b\n"
     ));
     assert!(m.functions.iter().any(|f| f.name == "ask"));
 }

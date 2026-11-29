@@ -5,13 +5,14 @@ feature start (line 6)
 line 6: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 40
-    mov [rbp-40], rcx
+    sub rsp, 48
+    mov [rbp-48], rcx
     xor rdx, rdx
     mov [rbp-8], rdx
     mov [rbp-16], rdx
     mov [rbp-24], rdx
     mov [rbp-32], rdx
+    mov [rbp-40], rdx
 line 7: clear items
     movabs rax, 4
     push rax
@@ -22,10 +23,20 @@ line 7: clear items
     mov [rbp-8], rax
     lea rax, [rip+tables]
     mov rax, [rax+0]
+    mov rcx, [rax+0]
+    mov [rbp-16], rcx
     mov rcx, [rbp-8]
     mov [rax+0], rcx
     movabs rcx, 1
     mov [rax+8], rcx
+    mov rax, [rbp-16]
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 7
+    push rax
+    call release
+    add rsp, 24
 line 8: append Item with name "a" to items
     movabs rax, 8
     push rax
@@ -33,20 +44,20 @@ line 8: append Item with name "a" to items
     push rax
     call alloc
     add rsp, 16
-    mov [rbp-24], rax
+    mov [rbp-32], rax
     lea rax, [rip+text_0]           ; "a"
     mov rcx, rax
-    mov rax, [rbp-24]
+    mov rax, [rbp-32]
     mov [rax+0], rcx
-    mov rax, [rbp-24]
-    mov [rbp-16], rax
+    mov rax, [rbp-32]
+    mov [rbp-24], rax
     lea rax, [rip+tables]
     mov rax, [rax+0]
     mov rax, [rax+0]
-    mov [rbp-32], rax
-    mov rax, [rbp-32]
+    mov [rbp-40], rax
+    mov rax, [rbp-40]
     push rax
-    mov rax, [rbp-16]
+    mov rax, [rbp-24]
     push rax
     movabs rax, 8
     push rax
@@ -80,7 +91,7 @@ line 9: save items
     call table_save
     add rsp, 64
 line 6: feature start (continued)
-    mov rcx, [rbp-40]
+    mov rcx, [rbp-48]
     mov rsp, rbp
     pop rbp
     ret
@@ -132,6 +143,8 @@ csv_add
 csv_cell
 number_format
 list_push
+release
+work_pop
 _start
 args_check
 out_text

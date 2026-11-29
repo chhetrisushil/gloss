@@ -6,13 +6,14 @@ feature start (line 7)
 line 7: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 40
-    mov [rbp-40], rcx
+    sub rsp, 48
+    mov [rbp-48], rcx
     xor rdx, rdx
     mov [rbp-8], rdx                ; product
     mov [rbp-16], rdx
     mov [rbp-24], rdx
     mov [rbp-32], rdx
+    mov [rbp-40], rdx
 line 8: load products
     lea rax, [rip+text_0]           ; "products.csv\u{0000}"
     push rax
@@ -27,25 +28,35 @@ line 8: load products
     mov [rbp-16], rax
     lea rax, [rip+tables]
     mov rax, [rax+0]
+    mov rcx, [rax+0]
+    mov [rbp-24], rcx
     mov rcx, [rbp-16]
     mov [rax+0], rcx
     movabs rcx, 1
     mov [rax+8], rcx
+    mov rax, [rbp-24]
+    push rax
+    lea rax, [rip+desc_3]
+    push rax
+    movabs rax, 8
+    push rax
+    call release
+    add rsp, 24
 line 9: for each product in products
     lea rax, [rip+tables]
     mov rax, [rax+0]
     mov rax, [rax+0]
-    mov [rbp-24], rax
-    movabs rax, 0
     mov [rbp-32], rax
+    movabs rax, 0
+    mov [rbp-40], rax
   .L0:
-    mov rax, [rbp-32]
-    mov rcx, [rbp-24]
+    mov rax, [rbp-40]
+    mov rcx, [rbp-32]
     mov rcx, [rcx+0]
     cmp rax, rcx
     jge .L2
     shl rax, 3
-    mov rcx, [rbp-24]
+    mov rcx, [rbp-32]
     mov rcx, [rcx+16]
     add rax, rcx
     mov [rbp-8], rax                ; product
@@ -62,13 +73,13 @@ line 10: show price of product
     add rsp, 8
 line 9: for each product in products (continued)
   .L1:
-    mov rax, [rbp-32]
+    mov rax, [rbp-40]
     add rax, 1
-    mov [rbp-32], rax
+    mov [rbp-40], rax
     jmp .L0
 line 7: feature start (continued)
   .L2:
-    mov rcx, [rbp-40]
+    mov rcx, [rbp-48]
     mov rsp, rbp
     pop rbp
     ret
@@ -92,12 +103,14 @@ out_bytes
 buf_bytes
 out_number
 number_format
+release
+free
+list_push
+work_pop
 table_read
 fail_row
-free
 csv_end
 list_drop
-list_push
 table_record
 cell_truth
 err_shown
