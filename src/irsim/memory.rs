@@ -208,11 +208,11 @@ mod tests {
         let second = m.text(b"");
         let memory = Memory::new(&m);
         let at = memory.address_of(Data::Text(first));
-        assert_eq!(at, 0x1000_0000);
+        assert_eq!(at, 0x1000_0008);
         assert_eq!(memory.read(at), 5);
         assert_eq!(memory.read_byte(at + 8), b'h');
         assert_eq!(memory.read_byte(at + 12), b'o');
-        assert_eq!(memory.address_of(Data::Text(second)), 0x1000_0010);
+        assert_eq!(memory.address_of(Data::Text(second)), 0x1000_0020);
     }
 
     #[test]
@@ -222,8 +222,8 @@ mod tests {
         let number = m.desc(crate::ir::Desc::Number);
         let text = m.desc(crate::ir::Desc::Text);
         let memory = Memory::new(&m);
-        assert_eq!(memory.address_of(Data::Desc(number)), 0x1000_0010);
-        assert_eq!(memory.address_of(Data::Desc(text)), 0x1000_0018);
+        assert_eq!(memory.address_of(Data::Desc(number)), 0x1000_0018);
+        assert_eq!(memory.address_of(Data::Desc(text)), 0x1000_0020);
     }
 
     #[test]
