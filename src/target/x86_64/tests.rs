@@ -90,6 +90,7 @@ fn every_global_prints_its_name() {
         (Global::CopyWork, "copy_work"),
         (Global::EqualWork, "equal_work"),
         (Global::ShowWork, "show_work"),
+        (Global::JsonWork, "json_work"),
     ];
     for (g, name) in names {
         let x = X::Lea(R::Rax, Mem::Rip(Sym::Global(g)));
