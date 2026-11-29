@@ -59,8 +59,7 @@ impl Lowerer<'_> {
             }
             StmtKind::Append { value, target } => {
                 self.mark_line(s.line);
-                // The checker refuses an append to anything but a bare name until Task 10.
-                self.append(value, target.root())
+                self.append(value, target)
             }
             StmtKind::Set { target, value } if !matches!(target, Target::Var(_)) => {
                 self.mark_line(s.line);

@@ -2,7 +2,7 @@
 //! the address of `capacity` 8-byte slots (see `ir::Desc`).
 use super::{Lowerer, Mode};
 use crate::ast::print;
-use crate::ast::stmt::Stmt;
+use crate::ast::stmt::{Stmt, Target};
 use crate::ast::{Expr, Fact};
 use crate::check::Ty;
 use crate::diag::Diagnostic;
@@ -214,12 +214,22 @@ impl Lowerer<'_> {
         });
     }
 
-    /// `append v to xs`: the runtime puts it at the end and grows the list when it is full.
-    pub fn append(&mut self, value: &Expr, list: &str) -> Result<(), Diagnostic> {
+    /// `append v to target`: the runtime puts it at the end and grows the list when it is full.
+    /// A bare name or a table is the list as today; a longer path is followed to the list's
+    /// header, which never moves, so the item lands in the list the path names.
+    pub fn append(&mut self, value: &Expr, target: &Target) -> Result<(), Diagnostic> {
         let item = self.new_temp();
         self.store_value(value)?;
         self.emit(Inst::StoreSlot(item, Reg::A));
-        let slot = self.list_slot(list);
+        let slot = match target {
+            Target::Var(name) => self.list_slot(name),
+            _ => {
+                self.load_target(target)?;
+                let slot = self.new_temp();
+                self.emit(Inst::StoreSlot(slot, Reg::A));
+                slot
+            }
+        };
         self.emit(Inst::LoadSlot(Reg::A, slot));
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::LoadSlot(Reg::A, item));
@@ -227,8 +237,9 @@ impl Lowerer<'_> {
         self.emit(Inst::Const(Reg::A, i64::from(self.line)));
         self.emit(Inst::Push(Reg::A));
         self.call("list_push");
-        if self.mode == Mode::Trace {
-            self.append_event(list, (slot, item), &self.expr_ty(value));
+        // A path below a variable gets its event with the other nested ones (Task 19).
+        if self.mode == Mode::Trace && matches!(target, Target::Var(_)) {
+            self.append_event(target.root(), (slot, item), &self.expr_ty(value));
         }
         Ok(())
     }

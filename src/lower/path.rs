@@ -47,7 +47,7 @@ impl Lowerer<'_> {
     }
 
     /// Puts the value of `target` in `a`; gives the item slot `place` does.
-    fn load_target(&mut self, target: &Target) -> Result<Option<u32>, Diagnostic> {
+    pub(super) fn load_target(&mut self, target: &Target) -> Result<Option<u32>, Diagnostic> {
         let (place, index) = self.place(target)?;
         match place {
             Place::Slot(slot) => self.emit(Inst::LoadSlot(Reg::A, slot)),
@@ -254,5 +254,35 @@ mod tests {
         let want = "line 3: failure 2: there is no item 5 in item 1 of grid; it has 3 items\n";
         assert_eq!(String::from_utf8(o.stderr).unwrap(), want);
         assert_eq!(o.status, 2);
+    }
+
+    const ORDER: &str = "record Line\n  qty as number\n\nrecord Order\n  lines as list of Line\n\n";
+
+    #[test]
+    fn append_deep() {
+        let text = format!(
+            "{ORDER}feature start\n  set order to Order with lines (empty list of Line)\n  \
+             set line to Line with qty 2\n  append line to lines of order\n  \
+             append (Line with qty 5) to lines of order\n  show order\n"
+        );
+        let want = "Order with lines (list of (Line with qty 2), (Line with qty 5))\n";
+        assert_eq!(shown(&text), want);
+    }
+
+    #[test]
+    fn append_to_a_row_of_a_grid() {
+        let text = "feature start\n  set grid to list of (list of 1), (list of 4)\n  \
+                    append 7 to item 2 of grid\n  show grid\n";
+        assert_eq!(shown(text), "list of (list of 1), (list of 4, 7)\n");
+    }
+
+    #[test]
+    fn a_built_record_owns_its_list() {
+        let text = format!(
+            "{ORDER}feature start\n  set ls to list of (Line with qty 1)\n  \
+             set r to Order with lines ls\n  append (Line with qty 9) to ls\n  show r\n  show ls\n"
+        );
+        let want = "Order with lines (list of (Line with qty 1))\nlist of (Line with qty 1), (Line with qty 9)\n";
+        assert_eq!(shown(&text), want);
     }
 }

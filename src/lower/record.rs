@@ -91,7 +91,7 @@ impl<'a> Lowerer<'a> {
         self.call("alloc");
         self.emit(Inst::StoreSlot(block, Reg::A));
         for (field, value) in fields {
-            self.expr(value)?;
+            self.store_value(value)?;
             self.emit(Inst::Move {
                 to: Reg::B,
                 from: Reg::A,
