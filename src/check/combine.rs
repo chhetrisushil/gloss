@@ -16,9 +16,12 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
         if let Some(msg) = nothing_problem(ctx, &l, &r) {
             return report(ctx, e, msg, None);
         }
-        ctx.mark_boxed(l.0, &l.1, &r.1);
-        ctx.mark_boxed(r.0, &r.1, &l.1);
-        (!fits(&l.1, &r.1) && !fits(&r.1, &l.1)).then(|| {
+        let mismatch = !fits(&l.1, &r.1) && !fits(&r.1, &l.1);
+        if !mismatch {
+            ctx.mark_boxed(l.0, &l.1, &r.1);
+            ctx.mark_boxed(r.0, &r.1, &l.1);
+        }
+        mismatch.then(|| {
             format!(
                 "{word} compares two values of the same type; {} is {} and {} is {}",
                 print::expr(l.0),

@@ -37,6 +37,12 @@ pub fn check_mutation(ctx: &mut Ctx, inputs: &[(String, Ty)], body: &[Stmt]) {
 }
 
 /// The variable a statement changes, and whether it replaces the whole variable.
+///
+/// This gives the root of the target, not its path, on purpose: `protect` only asks whether
+/// that variable is a loop variable or an input and whether the whole of it is replaced, and
+/// a change to a field or item deep inside it is a change to its root. Which part of a value a
+/// statement changes matters to the walking rules, and they take the path themselves
+/// (`changed_path` in `narrow.rs`, used by `walking.rs`), so nothing here needs it.
 fn changed(kind: &StmtKind) -> Option<(&str, bool)> {
     match kind {
         StmtKind::Set { target, .. }
