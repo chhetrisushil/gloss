@@ -205,9 +205,14 @@ impl<'m> Machine<'m> {
             .map(|i| self.memory.read(self.sp + 8 * (params - i)))
             .collect();
         let return_sp = self.sp + 8 * params;
-        if name == "free" {
-            if let Some(heap) = &mut self.heap {
-                heap.freed(args[0] as u64);
+        if let Some(heap) = &mut self.heap {
+            let value = args.first().copied().unwrap_or(0) as u64;
+            match name {
+                "free" => heap.freed(value),
+                "retain" | "release" if value != 0 && self.memory.is_heap(value) => {
+                    heap.used(value)
+                }
+                _ => {}
             }
         }
         // A return address, a saved frame pointer and a saved `b`, then the slots: the x86

@@ -103,6 +103,13 @@ impl Memory {
         memory
     }
 
+    /// Whether `addr` is in the mapped blocks `alloc` takes from, not the read-only data.
+    pub fn is_heap(&self, addr: u64) -> bool {
+        self.mapped
+            .iter()
+            .any(|&(start, end)| (start..end).contains(&addr))
+    }
+
     pub fn address_of(&self, data: Data) -> u64 {
         match data {
             Data::Text(i) => self.text_addrs[i as usize],
