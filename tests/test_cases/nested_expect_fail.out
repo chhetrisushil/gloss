@@ -1,0 +1,4 @@
+fail  a grid changes in place
+      line 7: expect item 1 of item 2 of grid is 3
+
+0 passed, 1 failed

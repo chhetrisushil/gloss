@@ -1,0 +1,28 @@
+record Cell
+  value as number
+  next as Cell or nothing
+
+feature start
+  show 1
+
+test "nested lists compare at every depth"
+  set a to list of (list of 1, 2), (list of 3)
+  set b to a
+  append 4 to item 2 of b
+  set want to list of (list of 1, 2), (list of 3, 4)
+  set first_want to list of (list of 1, 2), (list of 3)
+  expect b is want
+  expect a is first_want
+
+test "a copied record stays apart"
+  set c to Cell with value 1, next (Cell with value 2, next nothing)
+  set d to c
+  set value of d to 9
+  expect value of c is 1
+  expect value of d is 9
+
+test "the end of a list is nothing"
+  set c to Cell with value 1, next nothing
+  expect next of c is nothing
+  set c to Cell with value 2, next c
+  expect next of c is not nothing

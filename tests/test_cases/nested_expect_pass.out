@@ -1,0 +1,5 @@
+pass  nested lists compare at every depth
+pass  a copied record stays apart
+pass  the end of a list is nothing
+
+3 passed, 0 failed
