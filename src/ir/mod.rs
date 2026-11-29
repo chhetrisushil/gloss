@@ -403,6 +403,10 @@ pub struct Module {
     pub texts: Vec<Vec<u8>>,
     /// Type descriptors, by index.
     pub descs: Vec<Desc>,
+    /// The record descriptor of each table's rows, in the order of the tables block, or `None`
+    /// when no code uses it. Not part of the program: the IR text and the code never show it.
+    /// `irsim`'s leak check reads it to walk the rows.
+    pub table_records: Vec<Option<u32>>,
 }
 
 impl Module {

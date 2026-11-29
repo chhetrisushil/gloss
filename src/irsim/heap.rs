@@ -4,14 +4,19 @@
 
 use super::machine::Machine;
 use crate::ir::{Data, Desc, Global, Inst, Module};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
 pub struct Heap {
     live: BTreeSet<u64>,
     ever: BTreeSet<u64>,
-    double_frees: usize,
+    /// How many times each block was given back when it was not live.
+    double_frees: BTreeMap<u64, usize>,
     pub verdict: Option<String>,
+}
+
+fn message(leaked: usize, held: usize) -> String {
+    format!("heap check: {leaked} blocks leaked, {held} freed while still held")
 }
 
 impl Heap {
@@ -24,7 +29,7 @@ impl Heap {
 
     pub fn freed(&mut self, addr: u64) {
         if !self.live.remove(&addr) {
-            self.double_frees += 1;
+            *self.double_frees.entry(addr).or_default() += 1;
         }
     }
 }
@@ -56,40 +61,15 @@ fn kind(m: &Module, desc: u32) -> Kind {
     }
 }
 
-/// How many tables there are and the bytes of an entry, read off `tables_init`: it pushes
-/// `entry * n` first and makes one list per table.
-fn table_shape(m: &Module) -> Option<(i64, i64)> {
+/// The bytes of a table's entry in the tables block, read off `tables_init` (the first
+/// constant it pushes is `entry * n`).
+fn entry_bytes(m: &Module) -> Option<u64> {
     let body = &m.functions.iter().find(|f| f.name == "tables_init")?.body;
-    let lists = body
-        .iter()
-        .filter(|i| matches!(i, Inst::Call(n) if n == "list_new"));
-    let n = lists.count() as i64;
     let first = body.iter().find_map(|i| match i {
         Inst::Const(_, v) => Some(*v),
         _ => None,
     })?;
-    (n > 0).then_some((n, first / n))
-}
-
-/// The record descriptors a table could hold: those its `load` and `save` pass, or else any.
-fn table_records(m: &Module) -> Vec<u32> {
-    let table_calls = ["table_read", "pretend_read", "table_save", "pretend_save"];
-    let mut found = Vec::new();
-    for f in &m.functions {
-        let mut last = None;
-        for inst in &f.body {
-            match inst {
-                Inst::AddressOf(_, Data::Desc(d)) => last = Some(*d),
-                Inst::Call(n) if table_calls.contains(&n.as_str()) => found.extend(last),
-                _ => {}
-            }
-        }
-    }
-    if found.is_empty() {
-        let record = |(i, d): (usize, &Desc)| matches!(d, Desc::Record { .. }).then_some(i as u32);
-        found = m.descs.iter().enumerate().filter_map(record).collect();
-    }
-    found
+    u64::try_from(first / m.table_records.len().max(1) as i64).ok()
 }
 
 struct Walk<'a> {
@@ -105,25 +85,6 @@ impl Walk<'_> {
 
     fn known(&self, addr: u64) -> bool {
         self.heap.ever.contains(&addr)
-    }
-
-    /// Whether `row` could be a record of `desc`: it is big enough, and each field that is an
-    /// address is 0, a block, or read-only data.
-    fn fits(&self, row: u64, desc: u32) -> bool {
-        let Desc::Record { fields, .. } = &self.machine.module.descs[desc as usize] else {
-            return false;
-        };
-        let units = self.word(row - 8) >> 32;
-        let rodata = |v: u64| (0x1000_0000..0x2000_0000).contains(&v);
-        let words = |i: usize| self.word(row + 8 * i as u64);
-        units * 8 >= 8 * fields.len() as u64 + 8
-            && fields.iter().enumerate().all(|(i, (_, d))| {
-                let v = words(i);
-                matches!(kind(self.machine.module, *d), Kind::Scalar)
-                    || v == 0
-                    || self.known(v)
-                    || rodata(v)
-            })
     }
 
     fn visit(&mut self, root: u64, kind: Kind) {
@@ -160,22 +121,19 @@ impl Walk<'_> {
         }
     }
 
-    /// The tables block, each table's list and rows, and in a test build its pretend file.
+    /// The tables block, each table's list and rows (by the descriptor lowering recorded for it),
+    /// and in a test build its pretend file.
     fn tables(&mut self) {
         let block = self.word(self.machine.memory.address_of(Data::Global(Global::Tables)));
-        let Some((n, entry)) = table_shape(self.machine.module) else {
+        let module = self.machine.module;
+        let Some(entry) = entry_bytes(module).filter(|_| !module.table_records.is_empty()) else {
             return;
         };
         self.visit(block, Kind::Block);
-        let candidates = table_records(self.machine.module);
-        for i in 0..n as u64 {
-            let at = block + entry as u64 * i;
-            let list = self.word(at);
-            let first = (self.word(list) > 0).then(|| self.word(self.word(list + 16)));
-            let row = first
-                .and_then(|row| candidates.iter().find(|&&d| self.fits(row, d)))
-                .map_or(Kind::Block, |&d| Kind::Record(d));
-            self.visit(list, Kind::List(Box::new(row)));
+        for (i, record) in module.table_records.iter().enumerate() {
+            let at = block + entry * i as u64;
+            let row = record.map_or(Kind::Block, Kind::Record);
+            self.visit(self.word(at), Kind::List(Box::new(row)));
             if entry == 24 {
                 self.visit(self.word(at + 16), Kind::Block);
             }
@@ -183,11 +141,10 @@ impl Walk<'_> {
     }
 }
 
-/// Compares the blocks reached from the roots with the live ones.
-pub fn heap_check(machine: &Machine) -> Result<(), String> {
-    let Some(heap) = &machine.heap else {
-        return Ok(());
-    };
+/// Compares the blocks reached from the roots with the live ones: how many live blocks nothing
+/// reaches, and how many blocks are held after being freed (each counted once, however it was
+/// found, with a double free counted for each time).
+fn counts(machine: &Machine, heap: &Heap) -> (usize, usize) {
     let mut walk = Walk {
         machine,
         heap,
@@ -215,18 +172,24 @@ pub fn heap_check(machine: &Machine) -> Result<(), String> {
     walk.visit(answers, Kind::List(Box::new(Kind::Block)));
     walk.tables();
     let leaked = heap.live.difference(&walk.reached).count();
-    let held = walk
-        .reached
-        .iter()
-        .filter(|a| !heap.live.contains(a))
-        .count();
-    let held = held + heap.double_frees;
-    if leaked == 0 && held == 0 {
+    let freed_reached = |a: &u64| !heap.live.contains(a);
+    let held = walk.reached.iter().filter(|a| freed_reached(a)).count();
+    let twice: usize = (heap.double_frees.iter())
+        .filter(|(a, _)| !(walk.reached.contains(a) && freed_reached(a)))
+        .map(|(_, n)| n)
+        .sum();
+    (leaked, held + twice)
+}
+
+/// Fails with the P12 message when the live blocks are not the reached ones.
+pub fn heap_check(machine: &Machine) -> Result<(), String> {
+    let Some(heap) = &machine.heap else {
         return Ok(());
+    };
+    match counts(machine, heap) {
+        (0, 0) => Ok(()),
+        (leaked, held) => Err(message(leaked, held)),
     }
-    Err(format!(
-        "heap check: {leaked} blocks leaked, {held} freed while still held"
-    ))
 }
 
 impl Machine<'_> {

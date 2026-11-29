@@ -55,6 +55,7 @@ fn shaped(params: u32, slots: u32, body: Vec<Inst>) -> Vec<Item> {
         functions: vec![f],
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     listing(&assemble(&m).unwrap(), &m).unwrap().remove(0).items
 }
@@ -119,6 +120,7 @@ fn an_unknown_comment_is_an_error() {
         functions: vec![],
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     assert!(listing(&a, &m).unwrap_err().contains("unexpected comment"));
 }
@@ -196,6 +198,7 @@ fn memory_refs(params: u32, slots: u32, code: Vec<X>) -> Vec<Vec<Ref>> {
         functions: vec![f],
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     let mut all = vec![X::Label("f".to_string())];
     all.extend(code);
@@ -422,6 +425,7 @@ fn syscall_names_cover_system() {
         functions,
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     let routines = listing(&assemble(&m).unwrap(), &m).unwrap();
     for (i, want) in want.iter().enumerate() {
@@ -445,6 +449,7 @@ fn an_unnamed_syscall_is_an_error() {
         functions: vec![],
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     let a = Assembly {
         routines: vec![Assembled {
@@ -474,6 +479,7 @@ fn a_syscall_does_not_reuse_an_earlier_number() {
         functions: vec![],
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     let a = Assembly {
         routines: vec![Assembled {
@@ -503,6 +509,7 @@ fn listed(code: Vec<X>) -> Result<Vec<Item>, String> {
         functions: vec![],
         texts: vec![],
         descs: vec![],
+        table_records: vec![],
     };
     listing(&a, &m).map(|mut r| r.remove(0).items)
 }

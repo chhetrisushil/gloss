@@ -407,6 +407,13 @@ fn lower_program(
     module
         .functions
         .push(table::tables_init(program, &mut called, mode));
+    module.table_records = program
+        .tables()
+        .map(|t| {
+            let done = |d: &crate::ir::Desc| matches!(d, crate::ir::Desc::Record { name, .. } if *name == t.record);
+            module.descs.iter().position(done).map(|i| i as u32)
+        })
+        .collect();
     size_stack_checks(&mut module);
     let backend = match mode {
         Mode::Real => runtime::Backend::Real,
