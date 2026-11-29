@@ -97,10 +97,20 @@ fn retain(slot: u32) -> Vec<Inst> {
     vec![LoadSlot(A, slot), Push(A), Call("retain".into())]
 }
 
-/// Runs `body` in a program that has a text descriptor, whose index `body` is given.
+/// Runs `body` in a program that has a text descriptor (and a text constant), whose index
+/// `body` is given.
 fn with_text_desc(slots: u32, body: impl Fn(u32) -> Vec<Inst>) -> (i32, Option<String>) {
+    with_desc(slots, |m| m.desc(Desc::Text), body)
+}
+
+fn with_desc(
+    slots: u32,
+    make: impl Fn(&mut Module) -> u32,
+    body: impl Fn(u32) -> Vec<Inst>,
+) -> (i32, Option<String>) {
     let mut m = program(slots, body(0), 0);
-    let desc = m.desc(Desc::Text);
+    m.texts.push(b"c".to_vec());
+    let desc = make(&mut m);
     m.functions[0].body = program(slots, body(desc), 0).functions.remove(0).body;
     let o = checked(&m, &mut Files::default());
     (o.status, o.heap)
@@ -115,6 +125,44 @@ fn a_block_released_twice_is_reported() {
     let twice = with_text_desc(1, |d| [alloc(1), release(1, d), release(1, d)].concat());
     let want = "heap check: 0 blocks leaked, 1 freed while still held";
     assert_eq!(twice, (0, Some(want.to_string())));
+}
+
+/// R22: `release` of nothing or of a constant in read-only data is not a block held.
+#[test]
+fn release_of_nothing_and_of_a_constant_reports_nothing() {
+    let none = with_text_desc(1, |d| {
+        [vec![Const(A, 0), StoreSlot(1, A)], release(1, d)].concat()
+    });
+    assert_eq!(none, (0, None));
+    let text = [AddressOf(A, Data::Text(0)), StoreSlot(1, A)];
+    let constant = with_text_desc(1, |d| [text.to_vec(), release(1, d)].concat());
+    assert_eq!(constant, (0, None));
+}
+
+/// R22: a pointer into a block, not its start, is no live block: it is flagged (the block itself
+/// is freed properly, so the one complaint is the interior pointer).
+#[test]
+fn an_interior_pointer_retained_or_released_is_reported() {
+    let interior = vec![LoadSlot(A, 1), AddImm(A, 8), StoreSlot(2, A)];
+    let want = "heap check: 0 blocks leaked, 1 freed while still held";
+    let by_retain = [alloc(1), interior.clone(), retain(2), free(1)].concat();
+    assert_eq!(heap_of(2, by_retain, 0), (0, Some(want.to_string())));
+    let by_release = with_text_desc(2, |d| {
+        [alloc(1), interior.clone(), release(2, d), free(1)].concat()
+    });
+    assert_eq!(by_release, (0, Some(want.to_string())));
+}
+
+/// R22: a box (a `Maybe` number's one-word block) released twice is flagged once.
+#[test]
+fn a_box_released_twice_is_reported() {
+    let boxed = |m: &mut Module| {
+        let number = m.desc(Desc::Number);
+        m.desc(Desc::Maybe(number))
+    };
+    let body = |d| [alloc(1), release(1, d), release(1, d)].concat();
+    let want = "heap check: 0 blocks leaked, 1 freed while still held";
+    assert_eq!(with_desc(1, boxed, body), (0, Some(want.to_string())));
 }
 
 /// R22: `retain` of a freed block is a block held after it was freed; nothing, a constant and a
@@ -314,4 +362,22 @@ fn each_table_walks_its_own_record_descriptor() {
     assert_eq!((o.status, o.stdout), (0, b"2\n".to_vec()));
     // Each `load` released the list `tables_init` made.
     assert_eq!(o.heap, None);
+}
+
+/// An entry that returns (no `Exit`) is checked too, like one that exits with status 0.
+#[test]
+fn an_entry_that_returns_is_checked() {
+    let mut m = Module::default();
+    let body = [vec![Enter(1)], alloc(1), vec![Return]].concat();
+    let start = Function {
+        name: "_start".into(),
+        params: 0,
+        slots: 1,
+        body,
+    };
+    m.functions.push(start);
+    crate::runtime::add_reachable(&mut m, &["alloc".to_string()]);
+    let o = checked(&m, &mut Files::default());
+    let want = "heap check: 1 blocks leaked, 0 freed while still held";
+    assert_eq!((o.status, o.heap), (0, Some(want.to_string())));
 }

@@ -87,8 +87,9 @@ pub fn run(m: &Module, entry: &str, stdin: &[u8]) -> Outcome {
     run_with(m, entry, stdin, &[], faults, &mut files)
 }
 
-/// Like `run`, with the leak check (P12) on like in every run, the program arguments (after `argv[0]`), faults and the starting
-/// `files`, which hold the final state afterwards, too.
+/// Like `run`, with the program arguments (after `argv[0]`), faults and the starting `files`,
+/// which hold the final state afterwards, too. The leak check (P12) is always on: see
+/// `Outcome::heap`.
 pub fn run_with(
     m: &Module,
     entry: &str,
@@ -115,7 +116,11 @@ fn run_inner(
     machine.stdin = stdin.to_vec();
     machine.args = args.iter().map(|a| a.to_string()).collect();
     let status = match machine.execute(entry, &[]) {
-        Ended::Returned(_) => 0,
+        // An entry that returns ends with status 0, so it is checked like an exit with 0.
+        Ended::Returned(_) => {
+            machine.finish_heap();
+            0
+        }
         Ended::Exited(status) => status,
     };
     *files = machine.files.clone();
