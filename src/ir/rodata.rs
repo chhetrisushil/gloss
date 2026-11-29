@@ -38,7 +38,11 @@ fn type_name(m: &Module, i: u32) -> String {
         Desc::Truth => "truth".into(),
         Desc::Record { name, .. } => name.clone(),
         Desc::List(item) => format!("list of {}", type_name(m, *item)),
-        Desc::Maybe(inner) => type_name(m, *inner),
+        // `or nothing` covers a whole type, so a maybe is never inside another maybe or a list
+        // (the checker's `Ty::Maybe` holds an item type, and `list of` takes none).
+        Desc::Maybe(_) => {
+            unreachable!("a maybe never holds a maybe, and a list has no maybe items")
+        }
     }
 }
 

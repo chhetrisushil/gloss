@@ -342,8 +342,8 @@ pub const DESC_MAYBE: u8 = 5;
 /// A type descriptor the runtime uses to print values.
 ///
 /// In memory (read-only), every field is 8 bytes. A descriptor starts with its kind:
-/// `DESC_NUMBER` 0, `DESC_TEXT` 1, `DESC_TRUTH` 2, `DESC_RECORD` 3, `DESC_LIST` 4, `DESC_MAYBE` 5. A record continues with the address of its
-/// name text, its field count, then per field the address of the field-name text and of the
+/// `DESC_NUMBER` 0, `DESC_TEXT` 1, `DESC_TRUTH` 2, `DESC_RECORD` 3, `DESC_LIST` 4,
+/// `DESC_MAYBE` 5. A record continues with the address of its name text, its field count, then per field the address of the field-name text and of the
 /// field's descriptor. A list continues with the address of its item descriptor. Values:
 /// a text is the address of its 8-byte length, followed by the bytes; a list is the address
 /// of a header `[count, capacity, items]` whose `items` is the address of `capacity` slots;
