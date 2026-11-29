@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::check::check;
+use crate::ir::Module;
 use crate::irsim::{Faults, Files, run_with};
 use crate::lower::{lower, lower_trace};
 use crate::source::Source;
@@ -17,12 +18,18 @@ include!(concat!(
 /// Runs one case under irsim and compares its status, standard output and standard error with
 /// the expected ones; `trace` is the expected standard output, so a test can pass a wrong one.
 fn compare(case: &Path, trace: &[u8]) -> Result<(), String> {
+    compare_with(case, trace, |_| {})
+}
+
+/// `compare`, after `change` alters the lowered module.
+fn compare_with(case: &Path, trace: &[u8], change: fn(&mut Module)) -> Result<(), String> {
     let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
     let text = std::fs::read_to_string(case).unwrap();
     let src = Source::new(&text);
     let program = crate::parse_source(&src).expect("parses");
     let types = check(&program, &src).types.expect("checks clean");
-    let module = lower_trace(&program, &types, &src).expect("lowers");
+    let mut module = lower_trace(&program, &types, &src).expect("lowers");
+    change(&mut module);
     let mut files = Files::default();
     let seeded = case.with_extension("files");
     if seeded.is_dir() {
@@ -40,12 +47,11 @@ fn compare(case: &Path, trace: &[u8]) -> Result<(), String> {
     let status =
         beside("status").map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
     let want = (status, trace.to_vec(), beside("err").unwrap_or_default());
-    let got = (o.status, o.stdout, o.stderr);
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{case:?}: got {got:?}, want {want:?}"))
+    let (heap, got) = (o.heap, (o.status, o.stdout, o.stderr));
+    if got != want {
+        return Err(format!("{case:?}: got {got:?}, want {want:?}"));
     }
+    heap.map_or(Ok(()), |h| Err(format!("{case:?}: {h}")))
 }
 
 fn cases() -> Vec<PathBuf> {
@@ -145,4 +151,18 @@ fn the_narrators_stderr_is_what_the_real_build_writes_when_a_case_fails() {
         }
     }
     assert!(failing >= 5, "too few failing cases: {failing}");
+}
+
+#[test]
+fn the_heap_check_is_on_in_every_sweep() {
+    let case = cases()
+        .into_iter()
+        .find(|c| !c.with_extension("status").is_file());
+    let case = case.expect("a passing case");
+    let trace = std::fs::read(case.with_extension("trace")).unwrap();
+    let err = compare_with(&case, &trace, crate::irsim::heap::leak_a_block).unwrap_err();
+    assert!(
+        err.contains("heap check: 1 blocks leaked, 0 freed"),
+        "{err}"
+    );
 }
