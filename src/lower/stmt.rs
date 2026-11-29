@@ -138,7 +138,8 @@ impl Lowerer<'_> {
             StmtKind::Input(items) if self.mode == Mode::Test => {
                 self.mark_line(s.line);
                 for item in items {
-                    self.expr(item)?;
+                    // The answers list keeps what it is given, so it holds a reference.
+                    self.own(item)?;
                     self.emit(Inst::Push(Reg::A));
                     self.emit(Inst::Const(Reg::A, i64::from(s.line)));
                     self.emit(Inst::Push(Reg::A));

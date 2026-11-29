@@ -23,7 +23,8 @@ pub enum Ownership {
 impl Lowerer<'_> {
     /// Whether the value of `e` is owned, borrowed or a plain scalar. A number or truth is a
     /// scalar unless the checker marks it boxed, and `box_value` makes an owned box. The match
-    /// has no wildcard arm, so a new kind of expression must be classified here.
+    /// over `ExprKind` has no wildcard arm, so a new kind of expression must be classified
+    /// here; the `NameKind` match names every kind too.
     pub fn ownership(&self, e: &Expr) -> Ownership {
         let ty = self.types.expr_types.get(e.id.0 as usize);
         if matches!(ty, Some(Some(Ty::Number | Ty::Truth))) {
@@ -46,7 +47,9 @@ impl Lowerer<'_> {
             // A zero-input feature call is also a `Name`.
             ExprKind::Name(_) => match self.types.names.get(&e.id) {
                 Some(NameKind::FeatureCall) => Ownership::Owned,
-                _ => Ownership::Borrowed,
+                Some(NameKind::Variable | NameKind::LoopVariable | NameKind::Input)
+                | Some(NameKind::Table)
+                | None => Ownership::Borrowed,
             },
             ExprKind::Text(_)
             | ExprKind::Nothing(_)
@@ -182,6 +185,24 @@ mod tests {
     use crate::ir::{Inst, Module};
     use crate::irsim::{Faults, Files, Outcome, run_checked};
 
+    /// Whether the leak check, if it spoke, found no block freed while still held.
+    fn nothing_freed_held(o: &Outcome) -> bool {
+        let lines = o.heap.as_deref().unwrap_or("").lines();
+        lines
+            .into_iter()
+            .all(|l| l.ends_with(", 0 freed while still held"))
+    }
+
+    /// Runs the test build of `text` with the leak check.
+    fn run_tests(text: &str) -> Outcome {
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let m = crate::lower::lower_tests(&program, &types, &src).expect("lowers");
+        let files = &mut Files::default();
+        run_checked(&m, "_start", b"", &[], Faults::default(), files)
+    }
+
     /// Runs `text` with the leak check; the programs still leak until Tasks 7 to 9.
     fn run(text: &str) -> (Module, Outcome) {
         let src = crate::source::Source::new(text);
@@ -226,6 +247,7 @@ mod tests {
     fn set_x_to_x_is_safe() {
         let (_, o) = run("feature start\n  set s to 7 as text\n  set s to s\n  show s\n");
         assert_eq!(o.stdout, b"7\n");
+        assert!(nothing_freed_held(&o), "{:?}", o.heap);
     }
 
     #[test]
@@ -246,5 +268,45 @@ mod tests {
         // The text, r and the new q are still held; the old q was freed.
         let leak = "heap check: 3 blocks leaked, 0 freed while still held";
         assert_eq!(o.heap.as_deref(), Some(leak));
+    }
+
+    const START: &str = "feature start\n  show 1\n\n";
+
+    #[test]
+    fn an_input_answer_is_owned_by_the_answers() {
+        let test = "test \"t\"\n  set s to 7 as text\n  input s\n  set s to 8 as text\n  \
+                    set u to 9 as text\n  ask \"q\" into a\n  expect a is \"7\"\n";
+        let o = run_tests(&format!("{START}{test}"));
+        assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stdout));
+        assert!(nothing_freed_held(&o), "{:?}", o.heap);
+    }
+
+    #[test]
+    fn an_asked_answer_is_owned_by_the_variable() {
+        let test = "test \"t\"\n  input 7 as text\n  ask \"q\" into a\n  set a to 8 as text\n  \
+                    show a\n";
+        let o = run_tests(&format!("{START}{test}"));
+        assert_eq!(o.status, 0);
+        assert!(nothing_freed_held(&o), "{:?}", o.heap);
+    }
+
+    #[test]
+    fn a_copied_box_survives_the_original_being_overwritten() {
+        let text = "record R\n  n as number or nothing\n\nfeature start\n  \
+                    set q to R with n 5\n  set r to q\n  set q to R with n 6\n  \
+                    set t to R with n 7\n  show r\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"R with n 5\n");
+        assert!(nothing_freed_held(&o), "{:?}", o.heap);
+    }
+
+    #[test]
+    fn set_x_to_x_is_safe_for_a_record_and_a_box() {
+        let text = "record R\n  n as number or nothing\n\nfeature start\n  \
+                    set r to R with n 5\n  set r to r\n  set m to nothing as number\n  \
+                    set m to 4\n  set m to m\n  show r\n  show m\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"R with n 5\n4\n");
+        assert!(nothing_freed_held(&o), "{:?}", o.heap);
     }
 }
