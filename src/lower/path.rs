@@ -26,6 +26,11 @@ impl Lowerer<'_> {
             Target::Var(name) if self.table_index(name).is_some() => {
                 Ok((Place::Table(name.clone()), None))
             }
+            // A loop variable holds the address of its item's slot.
+            Target::Var(name) if self.by_address.contains(name) => {
+                self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
+                Ok((Place::Memory, None))
+            }
             Target::Var(name) => Ok((Place::Slot(self.slots[name]), None)),
             Target::Field { field, of } => {
                 let index = self.load_target(of)?;
@@ -284,5 +289,65 @@ mod tests {
         );
         let want = "Order with lines (list of (Line with qty 1))\nlist of (Line with qty 1), (Line with qty 9)\n";
         assert_eq!(shown(&text), want);
+    }
+
+    #[test]
+    fn the_grid_program() {
+        let text = "feature start\n  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)\n  \
+                    set item 2 of item 1 of grid to 9\n  append 7 to item 2 of grid\n  \
+                    for each row in grid\n    append 0 to row\n  show grid\n";
+        assert_eq!(
+            shown(text),
+            "list of (list of 1, 9, 3, 0), (list of 4, 5, 6, 7, 0)\n"
+        );
+    }
+
+    #[test]
+    fn loop_variable_changes_reach_the_item() {
+        let text = format!(
+            "{ORDER}feature start\n  set lines to list of (Line with qty 1), (Line with qty 5)\n  \
+             for each line in lines\n    add 1 to qty of line\n    multiply qty of line by 2\n  \
+             show lines\n"
+        );
+        assert_eq!(
+            shown(&text),
+            "list of (Line with qty 4), (Line with qty 12)\n"
+        );
+    }
+
+    #[test]
+    fn a_loop_variable_holds_the_address_of_its_slot() {
+        use crate::ir::Inst;
+        let text = "feature start\n  set xs to list of 1, 2\n  for each x in xs\n    show x\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let mode = crate::lower::Mode::Real;
+        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+        let stores: Vec<usize> = (0..start.body.len())
+            .filter(|&i| matches!(start.body[i], Inst::StoreSlot(..)))
+            .collect();
+        // The loop variable's store follows the slot address (an add), not a load of the item.
+        let walks = stores.iter().any(|&i| {
+            matches!(start.body[i - 1], Inst::Int(crate::ir::IntOp::Add))
+                && matches!(start.body[i], Inst::StoreSlot(..))
+        });
+        assert!(walks, "the loop variable stores the item's address");
+    }
+
+    #[test]
+    fn the_walked_list_cannot_change_inside_its_loop() {
+        for change in [
+            "append 1 to xs",
+            "set xs to list of 1",
+            "set item 1 of xs to 2",
+        ] {
+            let text = format!(
+                "feature start\n  set xs to list of 1, 2\n  for each x in xs\n    {change}\n"
+            );
+            let all = crate::check_source(&text);
+            assert_eq!(all.len(), 1, "{change}: {all:?}");
+        }
     }
 }

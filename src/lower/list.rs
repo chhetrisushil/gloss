@@ -222,7 +222,7 @@ impl Lowerer<'_> {
         self.store_value(value)?;
         self.emit(Inst::StoreSlot(item, Reg::A));
         let slot = match target {
-            Target::Var(name) => self.list_slot(name),
+            Target::Var(name) if !self.by_address.contains(name) => self.list_slot(name),
             _ => {
                 self.load_target(target)?;
                 let slot = self.new_temp();
@@ -238,7 +238,8 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.call("list_push");
         // A path below a variable gets its event with the other nested ones (Task 19).
-        if self.mode == Mode::Trace && matches!(target, Target::Var(_)) {
+        let named = matches!(target, Target::Var(name) if !self.by_address.contains(name));
+        if self.mode == Mode::Trace && named {
             self.append_event(target.root(), (slot, item), &self.expr_ty(value));
         }
         Ok(())
@@ -273,7 +274,6 @@ impl Lowerer<'_> {
         self.emit(Inst::Compare);
         self.emit(Inst::JumpIf(Cond::Ge, exit));
         self.slot_address(held);
-        self.load_a();
         self.emit(Inst::StoreSlot(self.slots[var], Reg::A));
         let item = self
             .list_item_type(list)
@@ -282,9 +282,19 @@ impl Lowerer<'_> {
             self.emit(Inst::LoadSlot(Reg::A, at));
             self.emit(Inst::AddImm(Reg::A, 1));
             self.emit(Inst::StoreSlot(turn, Reg::A));
-            self.loop_event(line, var, &item, turn);
+            // The event writes the item's value, so it is loaded through the address first.
+            let value = self.new_temp();
+            self.emit(Inst::LoadSlot(Reg::A, self.slots[var]));
+            self.load_a();
+            self.emit(Inst::StoreSlot(value, Reg::A));
+            self.loop_event(line, var, &item, (turn, value));
         }
-        self.loop_body(var, item, (next, exit), body)?;
+        let was = !self.by_address.insert(var.to_string());
+        let done = self.loop_body(var, item, (next, exit), body);
+        if !was {
+            self.by_address.remove(var);
+        }
+        done?;
         self.emit(Inst::Line(line));
         self.emit(Inst::Mark(next));
         self.emit(Inst::LoadSlot(Reg::A, at));

@@ -53,7 +53,6 @@ line 2: for each x in (list of 1, 2)
     mov rcx, [rbp-32]
     mov rcx, [rcx+16]
     add rax, rcx
-    mov rax, [rax+0]
     mov [rbp-16], rax               ; x
 line 3: for each j from 1 to 2
     movabs rax, 10000

@@ -356,15 +356,15 @@ impl Lowerer<'_> {
     }
 
     /// Writes the `loop` event of the `for each` on `line`: the loop variable `var` of type
-    /// `ty`, already stored, and the turn number held in slot `turn`.
-    pub(super) fn loop_event(&mut self, line: u32, var: &str, ty: &Ty, turn: u32) {
+    /// `ty`, whose value is in slot `value`, and the turn number held in slot `turn`.
+    pub(super) fn loop_event(&mut self, line: u32, var: &str, ty: &Ty, (turn, value): (u32, u32)) {
         self.ev_open(line, "loop");
         self.ev_key("name");
         self.ev_fixed_text(var);
         self.ev_key("turn");
         self.ev_int_from_slot(turn);
         self.ev_key("value");
-        self.ev_value_from_slot(self.slots[var], ty);
+        self.ev_value_from_slot(value, ty);
         self.ev_close();
     }
 

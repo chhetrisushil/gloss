@@ -48,10 +48,10 @@ line 9: for each product in products
     mov rcx, [rbp-24]
     mov rcx, [rcx+16]
     add rax, rcx
-    mov rax, [rax+0]
     mov [rbp-8], rax                ; product
 line 10: show price of product
     mov rax, [rbp-8]                ; product
+    mov rax, [rax+0]
     mov rax, [rax+8]
     push rax
     call out_number
