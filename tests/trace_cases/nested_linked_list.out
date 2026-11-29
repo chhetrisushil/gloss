@@ -1,0 +1,15 @@
+line 6: head is nothing
+line 7: head becomes Cell with value 3, next nothing
+line 8: head becomes Cell with value 2, next (Cell with value 3, next nothing)
+line 9: head becomes Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing))
+line 11: c is Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing))
+line 12: Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing)) is not nothing, so the loop runs
+1
+line 14: c becomes Cell with value 2, next (Cell with value 3, next nothing)
+line 12: Cell with value 2, next (Cell with value 3, next nothing) is not nothing, so the loop runs
+2
+line 14: c becomes Cell with value 3, next nothing
+line 12: Cell with value 3, next nothing is not nothing, so the loop runs
+3
+line 14: c becomes nothing
+line 12: nothing is not nothing is no, so the loop ends

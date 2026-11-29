@@ -1,0 +1,16 @@
+record Student
+  name as text
+  marks as number
+
+feature find
+  needs students as list of Student, wanted as text
+  for each s in students
+    if name of s is wanted
+      give s
+  give nothing
+
+feature start
+  set students to list of (Student with name "Asha", marks 82), (Student with name "Ravi", marks 67)
+  set hit to find with students, "Ravi"
+  if hit is not nothing
+    show marks of hit

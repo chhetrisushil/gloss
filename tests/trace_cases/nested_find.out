@@ -1,0 +1,10 @@
+line 13: students is list of (Student with name "Asha", marks 82), (Student with name "Ravi", marks 67)
+line 14: calling find with students = list of (Student with name "Asha", marks 82), (Student with name "Ravi", marks 67), wanted = "Ravi"
+  line 7: s is Student with name "Asha", marks 82
+  line 8: "Asha" is "Ravi" is no, so the block is skipped
+  line 7: s is Student with name "Ravi", marks 67
+  line 8: "Ravi" is "Ravi", so the block runs
+line 14: find gives Student with name "Ravi", marks 67
+line 14: hit is Student with name "Ravi", marks 67
+line 15: Student with name "Ravi", marks 67 is not nothing, so the block runs
+67

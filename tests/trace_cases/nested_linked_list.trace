@@ -1,0 +1,15 @@
+{"line":6,"event":"set","name":"head","to":{"nothing":"Cell"}}
+{"line":7,"event":"set","name":"head","from":{"nothing":"Cell"},"to":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}
+{"line":8,"event":"set","name":"head","from":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}},"to":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}
+{"line":9,"event":"set","name":"head","from":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}},"to":{"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}}}
+{"line":11,"event":"set","name":"c","to":{"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}}}
+{"line":12,"event":"check","condition":"c is not nothing","values":{"c":{"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}}},"result":"yes"}
+{"line":13,"event":"show","text":"1"}
+{"line":14,"event":"set","name":"c","from":{"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}},"to":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}
+{"line":12,"event":"check","condition":"c is not nothing","values":{"c":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}},"result":"yes"}
+{"line":13,"event":"show","text":"2"}
+{"line":14,"event":"set","name":"c","from":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}},"to":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}
+{"line":12,"event":"check","condition":"c is not nothing","values":{"c":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}},"result":"yes"}
+{"line":13,"event":"show","text":"3"}
+{"line":14,"event":"set","name":"c","from":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}},"to":{"nothing":"Cell"}}
+{"line":12,"event":"check","condition":"c is not nothing","values":{"c":{"nothing":"Cell"}},"result":"no"}
