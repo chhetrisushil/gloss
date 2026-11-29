@@ -43,6 +43,9 @@ impl Lowerer<'_> {
                 self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
                 Ok((Place::Memory, None))
             }
+            Target::Var(name) if self.temp_roots.contains_key(name) => {
+                Ok((Place::Slot(self.temp_roots[name].0), None))
+            }
             Target::Var(name) => Ok((Place::Slot(self.slots[name]), None)),
             Target::Field { field, of } => {
                 let index = self.load_target(of)?;
@@ -99,6 +102,9 @@ impl Lowerer<'_> {
     /// a slot is held from this, not from `narrowed`: a target is not an expression (R15).
     pub(super) fn declared_ty(&self, target: &Target) -> Ty {
         match target {
+            Target::Var(name) if self.temp_roots.contains_key(name) => {
+                self.temp_roots[name].1.clone()
+            }
             Target::Var(name) => match self.vars.get(name) {
                 Some(ty) => ty.clone(),
                 None => {

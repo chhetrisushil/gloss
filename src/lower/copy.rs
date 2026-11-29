@@ -33,6 +33,10 @@ impl Lowerer<'_> {
                 Ownership::Scalar
             };
         }
+        // The root of a walked list is held by the walk, whatever made it.
+        if self.fixed.contains_key(&e.id.0) {
+            return Ownership::Borrowed;
+        }
         match &e.kind {
             ExprKind::BuildRecord { .. }
             | ExprKind::BuildList(_)
@@ -219,45 +223,58 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The list a loop walks, in `a`. A list reached from a variable or loop variable (itself,
-    /// or a field or item of it) is walked where it is, so changing the loop variable changes its
-    /// row; any other list that is borrowed (a field of a feature's result) is copied first.
-    /// `changed` says the body changes something: a walked list that is not an input's (an input
-    /// cannot be changed) is then made unique along its whole path, list included (P11), so a
-    /// change through the loop variable reaches no other name's value.
-    /// Gives whether the list in `a` is an owned temporary the loop must release.
-    pub fn walked_list(&mut self, e: &Expr, changed: bool) -> Result<bool, Diagnostic> {
+    /// The root of the path `e` (names, fields, items and parentheses), and whether a name holds
+    /// it: a variable, a loop variable, an input or a table. A zero-input feature call is also a
+    /// `Name`, and what it gives is owned, so it is not held by a name.
+    pub fn walk_root<'e>(&self, e: &'e Expr) -> (&'e Expr, bool) {
         let mut root = e;
         while let ExprKind::Paren(of) | ExprKind::FieldOf { of, .. } | ExprKind::ItemOf { of, .. } =
             &root.kind
         {
             root = &**of;
         }
-        // A zero-input feature call is also a `Name`, and what it gives is owned, so only a
-        // variable, a loop variable, an input or a table is walked in place.
-        let rooted = match root.kind {
-            ExprKind::Name(_) => !matches!(
+        let named = matches!(root.kind, ExprKind::Name(_))
+            && !matches!(
                 self.types.names.get(&root.id),
                 Some(NameKind::FeatureCall) | None
-            ),
-            _ => false,
-        };
+            );
+        (root, named)
+    }
+
+    /// Takes the root of a walked list that no name holds into an owned hidden temp, which the
+    /// loop releases at its exit, at `stop` and in teardown (P11): a borrowed root (a field of a
+    /// call result, say) is retained. Lowering the root afterwards loads the temp, and a path
+    /// through it can name it as a variable. Gives the root's expression id and that name.
+    pub fn hold_walk_root(&mut self, root: &Expr) -> Result<(u32, String), Diagnostic> {
+        self.own(root)?;
+        let held = self.new_temp();
+        self.emit(Inst::StoreSlot(held, Reg::A));
+        let ty = self.expr_ty(root);
+        self.pending.push((held, ty.clone()));
+        let name = format!("\0walk{held}");
+        self.temp_roots.insert(name.clone(), (held, ty));
+        self.fixed.insert(root.id.0, held);
+        Ok((root.id.0, name))
+    }
+
+    /// The list a loop walks, in `a`: read where it is, whatever holds it, so changing the loop
+    /// variable changes its row. A root that no name holds is held by the loop (no copy is made).
+    /// `changed` says the body changes something: a walked list that is not an input's (an input
+    /// cannot be changed) is then made unique along its whole path, list included (P11), so a
+    /// change through the loop variable reaches no other name's value.
+    pub fn walked_list(&mut self, e: &Expr, changed: bool) -> Result<(), Diagnostic> {
+        let (root, named) = self.walk_root(e);
         let input = matches!(self.types.names.get(&root.id), Some(NameKind::Input));
-        let path = if rooted && changed && !input {
-            path_of(e)
-        } else {
+        let stand_in = if named {
             None
+        } else {
+            Some(self.hold_walk_root(root)?)
         };
-        if let Some(path) = path {
-            self.load_target(&path)?;
-            return Ok(false);
+        let stand_in = stand_in.as_ref().map(|(id, name)| (*id, name.as_str()));
+        match path_of(e, stand_in) {
+            Some(path) if changed && !input => self.load_target(&path).map(|_| ()),
+            _ => self.expr(e),
         }
-        self.expr(e)?;
-        if !rooted && self.ownership(e) == Ownership::Borrowed && !Self::is_nothing(e) {
-            self.copy_value_of(e);
-            return Ok(true);
-        }
-        Ok(self.ownership(e) == Ownership::Owned)
     }
 
     /// Stores the owned value in `a` into frame `slot`, then releases what the slot held, by
@@ -305,42 +322,26 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.call(routine);
     }
-
-    /// Replaces the list or record in `a`, the value of `e`, by a copy.
-    fn copy_value_of(&mut self, e: &Expr) {
-        let ty = match self.types.expr_types.get(e.id.0 as usize) {
-            Some(Some(ty @ (Ty::Record(_) | Ty::List(_)))) => ty.clone(),
-            // A text, a number or a truth that may be nothing is shared: its box never changes.
-            Some(Some(ty @ Ty::Maybe(inner)))
-                if !matches!(**inner, Ty::Text | Ty::Number | Ty::Truth) =>
-            {
-                ty.clone()
-            }
-            Some(Some(Ty::Table { record, .. })) => Ty::List(Box::new(Ty::Record(record.clone()))),
-            _ => return,
-        };
-        let desc = self.type_desc(&ty);
-        self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
-        self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
-        self.emit(Inst::Push(Reg::A));
-        self.call("copy_value");
-    }
 }
 
-/// The path `e` names, when it is one: a name, or a field or item of a path.
-fn path_of(e: &Expr) -> Option<Target> {
+/// The path `e` names, when it is one: a name, or a field or item of a path. The expression
+/// with id `stand_in.0` is the path's root too, named `stand_in.1`.
+pub(super) fn path_of(e: &Expr, stand_in: Option<(u32, &str)>) -> Option<Target> {
+    if let Some((id, name)) = stand_in
+        && e.id.0 == id
+    {
+        return Some(Target::Var(name.to_string()));
+    }
     Some(match &e.kind {
-        ExprKind::Paren(inner) => return path_of(inner),
+        ExprKind::Paren(inner) => return path_of(inner, stand_in),
         ExprKind::Name(name) => Target::Var(name.clone()),
         ExprKind::FieldOf { field, of } => Target::Field {
             field: field.clone(),
-            of: Box::new(path_of(of)?),
+            of: Box::new(path_of(of, stand_in)?),
         },
         ExprKind::ItemOf { position, of } => Target::Item {
             position: position.clone(),
-            of: Box::new(path_of(of)?),
+            of: Box::new(path_of(of, stand_in)?),
         },
         _ => return None,
     })

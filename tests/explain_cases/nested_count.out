@@ -8,8 +8,8 @@ feature start (line 1)
 line 1: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 72
-    mov [rbp-72], rcx
+    sub rsp, 80
+    mov [rbp-80], rcx
     xor rdx, rdx
     mov [rbp-8], rdx                ; k
     mov [rbp-16], rdx               ; x
@@ -19,6 +19,7 @@ line 1: feature start
     mov [rbp-48], rdx
     mov [rbp-56], rdx
     mov [rbp-64], rdx
+    mov [rbp-72], rdx
 line 2: for each x in (list of 1, 2)
     movabs rax, 4
     push rax
@@ -40,6 +41,8 @@ line 2: for each x in (list of 1, 2)
     movabs rcx, 2
     mov rax, [rbp-48]
     mov [rax+0], rcx
+    mov [rbp-56], rax
+    mov rax, [rbp-56]
     mov [rbp-32], rax
     movabs rax, 0
     mov [rbp-40], rax
@@ -56,7 +59,7 @@ line 2: for each x in (list of 1, 2)
     mov [rbp-16], rax               ; x
 line 3: for each j from 1 to 2
     movabs rax, 10000
-    mov [rbp-56], rax
+    mov [rbp-64], rax
     mov rcx, rax
     cqo
     movabs rsi, 10000
@@ -65,7 +68,7 @@ line 3: for each j from 1 to 2
     cmp rax, rcx
     jne .L3                         ; failure 3: the start of a count must be whole (1 is …)
     movabs rax, 20000
-    mov [rbp-64], rax
+    mov [rbp-72], rax
     mov rcx, rax
     cqo
     movabs rsi, 10000
@@ -73,11 +76,11 @@ line 3: for each j from 1 to 2
     imul rax, rsi
     cmp rax, rcx
     jne .L4                         ; failure 3: the end of a count must be whole (2 is …)
-    mov rax, [rbp-56]
+    mov rax, [rbp-64]
     mov [rbp-24], rax               ; j
   .L5:
     mov rax, [rbp-24]               ; j
-    mov rcx, [rbp-64]
+    mov rcx, [rbp-72]
     cmp rax, rcx
     jg .L7
 line 4: set k to j
@@ -86,7 +89,7 @@ line 4: set k to j
 line 3: for each j from 1 to 2 (continued)
   .L6:
     mov rax, [rbp-24]               ; j
-    mov rcx, [rbp-64]
+    mov rcx, [rbp-72]
     cmp rax, rcx
     je .L7
     movabs rcx, 10000
@@ -102,7 +105,7 @@ line 2: for each x in (list of 1, 2) (continued)
     jmp .L0
   .L2:
     push rax
-    mov rax, [rbp-32]
+    mov rax, [rbp-56]
     push rax
     lea rax, [rip+desc_1]
     push rax
@@ -111,10 +114,10 @@ line 2: for each x in (list of 1, 2) (continued)
     call release
     add rsp, 24
     movabs rax, 0
-    mov [rbp-32], rax
+    mov [rbp-56], rax
     pop rax
 line 1: feature start (continued)
-    mov rcx, [rbp-72]
+    mov rcx, [rbp-80]
     mov rsp, rbp
     pop rbp
     ret
@@ -138,7 +141,7 @@ failure 3, line 3
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-56]
+    mov rax, [rbp-64]
     push rax
     call err_number
     add rsp, 8
@@ -167,7 +170,7 @@ failure 3, line 3
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-64]
+    mov rax, [rbp-72]
     push rax
     call err_number
     add rsp, 8

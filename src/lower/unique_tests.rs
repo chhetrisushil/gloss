@@ -346,3 +346,17 @@ fn stop_and_give_inside_a_walk_over_a_call_result_free_it() {
         "2\nOrder with lines (list of (Line with qty 1), (Line with qty 2))\n"
     );
 }
+
+#[test]
+fn walking_a_field_of_a_call_result_changes_a_copy_and_frees_it() {
+    // `same with o` shares `o`'s block, so a change through `l` copies it first (no deep copy
+    // of the list is made up front), leaves `o` alone, and frees the call result at the exit.
+    let start = "feature start\n  set o to Order with lines (list of (Line with qty 1))\n";
+    let walk = "  for each l in lines of (same with o)\n    add 1 to qty of l\n    show qty of l\n";
+    let (out, allocs) = shown(&format!("{ORDER}{SAME}{start}{walk}  show o\n"));
+    assert_eq!(out, "2\nOrder with lines (list of (Line with qty 1))\n");
+    let read = "  for each l in lines of (same with o)\n    show qty of l\n";
+    let base = shown(&format!("{ORDER}{SAME}{start}{read}  show o\n")).1;
+    // The one change copied the order, the list's header and items, and the line.
+    assert_eq!(allocs, base + 4);
+}
