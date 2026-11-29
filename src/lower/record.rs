@@ -232,6 +232,13 @@ mod tests {
                 "  push a\n",
                 "  call out_text\n",
                 "line 4\n",
+                "  a = slot 1\n",
+                "  push a\n",
+                "  a = address of desc 2\n",
+                "  push a\n",
+                "  a = 6\n",
+                "  push a\n",
+                "  call release\n",
                 "  return\n",
             )
         );

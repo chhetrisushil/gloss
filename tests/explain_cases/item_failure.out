@@ -89,6 +89,14 @@ line 3: show item 7 of xs
     call out_text
     add rsp, 8
 line 1: feature start (continued)
+    mov rax, [rbp-8]                ; xs
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 3
+    push rax
+    call release
+    add rsp, 24
     mov rcx, [rbp-48]
     mov rsp, rbp
     pop rbp

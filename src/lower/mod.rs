@@ -237,6 +237,7 @@ fn lower_feature(
         l.fall_off_end(&feature.name, feature.line);
     } else {
         l.emit(Inst::Line(feature.line));
+        l.teardown();
         l.emit(Inst::Return);
     }
     let name = function_name(&feature.name);

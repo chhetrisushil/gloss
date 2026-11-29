@@ -19,6 +19,15 @@ fn go(text: &str, tests: bool) -> Outcome {
 }
 
 #[test]
+fn a_feature_frees_its_locals() {
+    let text = "record R\n  name as text\n\nfeature start\n  set s to 7 as text\n  \
+                set r to R with name s\n  set xs to list of s, s\n  show r\n  show xs\n";
+    let o = go(text, false);
+    assert_eq!(o.stdout, b"R with name \"7\"\nlist of \"7\", \"7\"\n");
+    assert_eq!(o.heap, None);
+}
+
+#[test]
 fn a_test_body_frees_its_locals() {
     let text = "feature start\n  show 1\n\ntest \"t\"\n  set s to 7 as text\n  \
                 set xs to list of s\n  expect s is \"7\"\n";

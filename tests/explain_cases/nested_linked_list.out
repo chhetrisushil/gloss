@@ -192,6 +192,22 @@ line 12: repeat while c is not nothing (continued)
     jmp .L0
 line 5: feature start (continued)
   .L1:
+    mov rax, [rbp-8]                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 14
+    push rax
+    call release
+    add rsp, 24
+    mov rax, [rbp-16]               ; c
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 14
+    push rax
+    call release
+    add rsp, 24
     mov rcx, [rbp-48]
     mov rsp, rbp
     pop rbp
