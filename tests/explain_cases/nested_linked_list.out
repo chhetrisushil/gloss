@@ -157,6 +157,7 @@ out_number
 number_format
 copy_value
 list_push
+free
 alloc
 fail_memory
 fail_end

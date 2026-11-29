@@ -21,6 +21,8 @@ mod equal;
 mod equal_tests;
 mod file_read;
 #[cfg(test)]
+mod free_tests;
+#[cfg(test)]
 mod heap_tests;
 mod input;
 #[cfg(test)]
