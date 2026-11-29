@@ -1,0 +1,175 @@
+Explain nested_linked_list.gloss for x86-64 Linux
+
+feature start (line 5)
+  head: Cell or nothing, created on line 6, at [rbp-8]
+  c: Cell or nothing, created on line 11, at [rbp-16]
+
+line 5: feature start
+    push rbp
+    mov rbp, rsp
+    sub rsp, 48
+    mov [rbp-48], rcx
+    xor rdx, rdx
+    mov [rbp-8], rdx                ; head
+    mov [rbp-16], rdx               ; c
+    mov [rbp-24], rdx
+    mov [rbp-32], rdx
+    mov [rbp-40], rdx
+line 6: set head to nothing as Cell
+    movabs rax, 0
+    mov [rbp-8], rax                ; head
+line 7: set head to Cell with value 3, next head
+    movabs rax, 16
+    push rax
+    movabs rax, 7
+    push rax
+    call alloc
+    add rsp, 16
+    mov [rbp-24], rax
+    movabs rax, 30000
+    mov rcx, rax
+    mov rax, [rbp-24]
+    mov [rax+0], rcx
+    mov rax, [rbp-8]                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 7
+    push rax
+    call copy_value
+    add rsp, 24
+    mov rcx, rax
+    mov rax, [rbp-24]
+    mov [rax+8], rcx
+    mov rax, [rbp-24]
+    mov [rbp-8], rax                ; head
+line 8: set head to Cell with value 2, next head
+    movabs rax, 16
+    push rax
+    movabs rax, 8
+    push rax
+    call alloc
+    add rsp, 16
+    mov [rbp-32], rax
+    movabs rax, 20000
+    mov rcx, rax
+    mov rax, [rbp-32]
+    mov [rax+0], rcx
+    mov rax, [rbp-8]                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 8
+    push rax
+    call copy_value
+    add rsp, 24
+    mov rcx, rax
+    mov rax, [rbp-32]
+    mov [rax+8], rcx
+    mov rax, [rbp-32]
+    mov [rbp-8], rax                ; head
+line 9: set head to Cell with value 1, next head
+    movabs rax, 16
+    push rax
+    movabs rax, 9
+    push rax
+    call alloc
+    add rsp, 16
+    mov [rbp-40], rax
+    movabs rax, 10000
+    mov rcx, rax
+    mov rax, [rbp-40]
+    mov [rax+0], rcx
+    mov rax, [rbp-8]                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 9
+    push rax
+    call copy_value
+    add rsp, 24
+    mov rcx, rax
+    mov rax, [rbp-40]
+    mov [rax+8], rcx
+    mov rax, [rbp-40]
+    mov [rbp-8], rax                ; head
+line 11: set c to head
+    mov rax, [rbp-8]                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 11
+    push rax
+    call copy_value
+    add rsp, 24
+    mov [rbp-16], rax               ; c
+line 12: repeat while c is not nothing
+  .L0:
+    mov rax, [rbp-16]               ; c
+    movabs rcx, 0
+    cmp rax, rcx
+    setne al
+    and rax, 255
+    movabs rcx, 0
+    cmp rax, rcx
+    je .L1
+line 13: show value of c
+    mov rax, [rbp-16]               ; c
+    mov rax, [rax+0]
+    push rax
+    call out_number
+    add rsp, 8
+    lea rax, [rip+text_0]           ; "\u{000A}"
+    push rax
+    call out_text
+    add rsp, 8
+line 14: set c to next of c
+    mov rax, [rbp-16]               ; c
+    mov rax, [rax+8]
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 14
+    push rax
+    call copy_value
+    add rsp, 24
+    mov [rbp-16], rax               ; c
+line 12: repeat while c is not nothing (continued)
+    jmp .L0
+line 5: feature start (continued)
+  .L1:
+    mov rcx, [rbp-48]
+    mov rsp, rbp
+    pop rbp
+    ret
+
+runtime
+
+permissions_text
+tables_init
+out_text
+out_bytes
+buf_bytes
+write_all
+write_loop
+flush
+out_number
+number_format
+copy_value
+list_push
+alloc
+fail_memory
+fail_end
+err_text
+fail_begin
+err_int
+list_new
+work_pop
+_start
+args_check
+stack_init
+stack_limit
+heap_init
+x86_64.multiply_number
+x86_64.divide_number
+x86_64.remainder_number
