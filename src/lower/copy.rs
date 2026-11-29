@@ -158,6 +158,12 @@ impl Lowerer<'_> {
         self.emit(Inst::Pop(Reg::A));
     }
 
+    /// Whether a frame has anything to release now: a variable that holds a block, or an owned
+    /// hidden temp still live (a walked list of an enclosing loop).
+    pub fn holds_blocks(&self) -> bool {
+        !self.heap_slots.is_empty() || !self.pending.is_empty()
+    }
+
     /// Releases what the frame holds before it returns (P8, P11): every live owned hidden temp,
     /// then every variable that holds a block, each by its declared type. Inputs and loop
     /// variables are not released. `a` is not kept. Slots never set hold 0, which releases

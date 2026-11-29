@@ -112,6 +112,14 @@ impl Lowerer<'_> {
                 self.own(value)?;
                 // The value is owned first, so what it read can go before the return.
                 self.release_pending(mark);
+                if self.holds_blocks() {
+                    // The result survives the teardown, even a local being torn down: `own`
+                    // took a reference to it.
+                    let result = self.new_temp();
+                    self.emit(Inst::StoreSlot(result, Reg::A));
+                    self.teardown();
+                    self.emit(Inst::LoadSlot(Reg::A, result));
+                }
                 self.emit(Inst::Return);
                 Ok(())
             }
