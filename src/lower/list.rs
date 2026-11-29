@@ -210,10 +210,51 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Works out each position not yet worked out, in order, into a hidden slot that
-    /// `item_address` takes, so a call in one runs before any list on the path is loaded.
+    /// Whether working out `e` can run a feature: it holds a call, or the name of a feature
+    /// that needs no input. Anything else only reads names and literals.
+    fn runs_code(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Call { .. } => true,
+            ExprKind::Name(_) => matches!(
+                self.types.names.get(&e.id),
+                Some(crate::check::NameKind::FeatureCall)
+            ),
+            ExprKind::Paren(x)
+            | ExprKind::FieldOf { of: x, .. }
+            | ExprKind::Fact { of: x, .. }
+            | ExprKind::Negate(x)
+            | ExprKind::Convert { value: x, .. }
+            | ExprKind::IsNumber { value: x, .. }
+            | ExprKind::Not(x) => self.runs_code(x),
+            ExprKind::ItemOf { position: a, of: b }
+            | ExprKind::Remainder { of: a, by: b }
+            | ExprKind::Binary {
+                left: a, right: b, ..
+            }
+            | ExprKind::Compare {
+                left: a, right: b, ..
+            } => self.runs_code(a) || self.runs_code(b),
+            ExprKind::BuildList(xs) | ExprKind::And(xs) | ExprKind::Or(xs) => {
+                xs.iter().any(|x| self.runs_code(x))
+            }
+            ExprKind::BuildRecord { fields, .. } => fields.iter().any(|(_, x)| self.runs_code(x)),
+            ExprKind::Number(_)
+            | ExprKind::Text(_)
+            | ExprKind::Truth(_)
+            | ExprKind::Shown
+            | ExprKind::EmptyList(_)
+            | ExprKind::Nothing(_) => false,
+        }
+    }
+
+    /// Works out the positions that must be worked out early, in order, each into a hidden slot
+    /// that `item_address` takes, so a call in one runs before any list on the path is loaded
+    /// (R31). Those are the positions up to the last one that can run code; a later one is read
+    /// in place, since nothing can change what it reads before then.
     pub fn work_out(&mut self, positions: Vec<&Expr>) -> Result<(), Diagnostic> {
-        for position in positions {
+        let early = positions.iter().rposition(|p| self.runs_code(p));
+        let early = early.map_or(0, |last| last + 1);
+        for position in positions.into_iter().take(early) {
             if self.positions.contains_key(&position.id.0) {
                 continue;
             }

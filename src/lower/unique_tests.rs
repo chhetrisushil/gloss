@@ -242,3 +242,41 @@ fn a_change_through_a_shared_three_deep_record_copies_the_three_on_its_path() {
     // (the runtime test checks addresses and counts).
     assert_eq!(changed.1, base.1 + 3);
 }
+
+/// How many hidden-slot stores `f_start` makes.
+fn stores(m: &Module) -> usize {
+    let f = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+    f.body
+        .iter()
+        .filter(|i| matches!(i, Inst::StoreSlot(..)))
+        .count()
+}
+
+#[test]
+fn only_an_index_that_can_run_code_is_spilled_into_a_hidden_slot() {
+    // R31: a plain position is read in place, so it spends no slot; one with a call is worked
+    // out first, into a slot, and costs exactly that store.
+    let head = "feature one\n  give 1\n\nfeature start\n  set xs to list of 5\n  set i to 1\n";
+    let store = |position: &str| {
+        let text = format!("{head}  show item {position} of xs\n");
+        let (m, o) = run(&text, &[]);
+        assert_eq!(o.stdout, b"5\n");
+        stores(&m)
+    };
+    let (literal, name, call, name_call) =
+        (store("1"), store("i"), store("one"), store("(one * i)"));
+    assert_eq!(literal, name);
+    assert_eq!(call, literal + 1);
+    assert_eq!(name_call, literal + 1);
+    // A path of two positions: the call is first, so the plain one after it is read in place.
+    let two = |inner: &str, outer: &str| {
+        let text = format!(
+            "{head}  set g to list of (list of 7)\n  show item {outer} of item {inner} of g\n"
+        );
+        let (m, o) = run(&text, &[]);
+        assert_eq!(o.stdout, b"7\n");
+        stores(&m)
+    };
+    assert_eq!(two("one", "i"), two("i", "i") + 1);
+    assert_eq!(two("i", "one"), two("i", "i") + 2);
+}

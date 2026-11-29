@@ -6,15 +6,14 @@ feature start (line 1)
 line 1: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 56
-    mov [rbp-56], rcx
+    sub rsp, 48
+    mov [rbp-48], rcx
     xor rdx, rdx
     mov [rbp-8], rdx                ; xs
     mov [rbp-16], rdx
     mov [rbp-24], rdx
     mov [rbp-32], rdx
     mov [rbp-40], rdx
-    mov [rbp-48], rdx
 line 2: set xs to list of 4, 9, 2
     movabs rax, 4
     push rax
@@ -52,12 +51,10 @@ line 2: set xs to list of 4, 9, 2
     call release
     add rsp, 24
 line 3: show item 7 of xs
-    movabs rax, 70000
-    mov [rbp-24], rax
     mov rax, [rbp-8]                ; xs
+    mov [rbp-24], rax
+    movabs rax, 70000
     mov [rbp-32], rax
-    mov rax, [rbp-24]
-    mov [rbp-40], rax
     mov rcx, rax
     cqo
     movabs rsi, 10000
@@ -65,22 +62,22 @@ line 3: show item 7 of xs
     imul rax, rsi
     cmp rax, rcx
     jne .L0                         ; failure 3: an item position must be whole (7 is …)
-    mov rax, [rbp-40]
+    mov rax, [rbp-32]
     movabs rcx, 10000
     cqo
     idiv rcx
-    mov [rbp-48], rax
+    mov [rbp-40], rax
     movabs rcx, 1
     cmp rax, rcx
     jl .L1                          ; failure 2: there is no item … in xs; it has …
-    mov rcx, [rbp-32]
+    mov rcx, [rbp-24]
     mov rcx, [rcx+0]
     cmp rax, rcx
     jg .L1                          ; failure 2: there is no item … in xs; it has …
-    mov rax, [rbp-48]
+    mov rax, [rbp-40]
     add rax, -1
     shl rax, 3
-    mov rcx, [rbp-32]
+    mov rcx, [rbp-24]
     mov rcx, [rcx+16]
     add rax, rcx
     mov rax, [rax+0]
@@ -100,7 +97,7 @@ line 1: feature start (continued)
     push rax
     call release
     add rsp, 24
-    mov rcx, [rbp-56]
+    mov rcx, [rbp-48]
     mov rsp, rbp
     pop rbp
     ret
@@ -124,7 +121,7 @@ failure 3, line 3
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-40]
+    mov rax, [rbp-32]
     push rax
     call err_number
     add rsp, 8
@@ -145,7 +142,7 @@ failure 2, line 3
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-40]
+    mov rax, [rbp-32]
     push rax
     call err_number
     add rsp, 8
@@ -161,12 +158,12 @@ failure 2, line 3
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     mov rax, [rax+0]
     push rax
     call err_int
     add rsp, 8
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     mov rax, [rax+0]
     movabs rcx, 1
     cmp rax, rcx
