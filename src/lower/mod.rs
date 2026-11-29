@@ -13,6 +13,8 @@ mod path;
 mod record;
 mod stmt;
 mod table;
+#[cfg(test)]
+mod temp_tests;
 mod test;
 #[cfg(test)]
 mod tests;
@@ -65,6 +67,8 @@ pub(crate) struct Lowerer<'a> {
     pub loops: Vec<(Label, Label)>,
     /// Hidden slots handed out so far, numbered after the named ones.
     pub temps: u32,
+    /// Owned values a reader is looking at, in hidden slots, released once it is done (P6).
+    pub pending: Vec<(u32, Ty)>,
     /// A trace build's "made" flag slot of each variable: 0 until a `set` or `ask` makes it
     /// (frames start zeroed), 1 after. Empty outside a trace build.
     pub made: BTreeMap<String, u32>,
@@ -175,6 +179,7 @@ impl<'a> Lowerer<'a> {
             line: 0,
             loops: Vec::new(),
             temps: 0,
+            pending: Vec::new(),
             made: BTreeMap::new(),
             describing: Vec::new(),
             by_address: BTreeSet::new(),
