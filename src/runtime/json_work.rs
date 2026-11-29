@@ -7,11 +7,11 @@ use super::values::{ENTRY_SHOW, kind_of, pop_work, push_resume, push_show};
 use super::values::{field, field_name, item};
 use super::{
     JSON_BRACE, JSON_COLON, JSON_COMMA, JSON_FIELDS, JSON_LIST, JSON_LIST_END, JSON_NO,
-    JSON_NUMBER, JSON_NUMBER_END, JSON_RECORD, JSON_RECORD_END, JSON_TEXT, JSON_YES,
+    JSON_NOTHING, JSON_NUMBER, JSON_NUMBER_END, JSON_RECORD, JSON_RECORD_END, JSON_TEXT, JSON_YES,
 };
 use crate::ir::Cond::{Eq, Ge, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{DESC_LIST, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
+use crate::ir::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, Inst::*};
 
 /// `json_scalar(value, desc)`: a number, text or truth as a typed JSON value. It never calls
@@ -70,34 +70,7 @@ fn json_scalar() -> Function {
 /// push, 10 its descriptor, 12 a list's items.
 fn json_walk() -> Function {
     let mut s = Asm::default();
-    let (
-        reuse,
-        made,
-        again,
-        done,
-        resume,
-        record,
-        list,
-        items,
-        resume_record,
-        loop_items,
-        close,
-        item_comma,
-        fields,
-        record_end,
-        comma,
-        defer,
-        end_list,
-    ) = (
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
-        s.label(),
+    let (again, done, reuse, made, record, list, maybe, some) = (
         s.label(),
         s.label(),
         s.label(),
@@ -107,6 +80,18 @@ fn json_walk() -> Function {
         s.label(),
         s.label(),
     );
+    let (boxed, dispatch, resume, resume_record, fields, items, defer, close) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+    );
+    let (comma, item_comma, record_end, loop_items, end_list) =
+        (s.label(), s.label(), s.label(), s.label(), s.label());
     s.i(AddressOf(A, Data::Global(Global::JsonWork)));
     s.i(StoreSlot(2, A));
     load(&mut s, A, A, 0);
@@ -150,7 +135,10 @@ fn json_walk() -> Function {
     for slot in [4, 3, 5] {
         pop_work(&mut s, slot);
     }
+    s.i(Mark(dispatch));
     kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_MAYBE)));
+    s.jump_if(Eq, maybe);
     s.i(Const(B, i64::from(DESC_RECORD)));
     s.jump_if(Eq, record);
     s.i(Const(B, i64::from(DESC_LIST)));
@@ -159,6 +147,33 @@ fn json_walk() -> Function {
     s.push_slot(3);
     s.call("json_scalar");
     s.i(Jump(again));
+    // A `T or nothing`: `nothing` is 0; any other is written as a `T`. A number or truth is the
+    // address of a one-word box, so its word is read first.
+    s.i(Mark(maybe));
+    s.i(LoadSlot(A, 4));
+    s.i(Const(B, 0));
+    s.jump_if(Ne, some);
+    out_const(&mut s, JSON_NOTHING);
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 16);
+    s.i(Push(A));
+    s.call("json_text");
+    out_const(&mut s, JSON_BRACE);
+    s.i(Jump(again));
+    s.i(Mark(some));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(3, A));
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_NUMBER)));
+    s.jump_if(Eq, boxed);
+    s.i(Const(B, i64::from(DESC_TRUTH)));
+    s.jump_if(Ne, dispatch);
+    s.i(Mark(boxed));
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(4, A));
+    s.i(Jump(dispatch));
     s.i(Mark(list));
     out_const(&mut s, JSON_LIST);
     s.i(Jump(items));

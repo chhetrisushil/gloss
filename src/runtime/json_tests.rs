@@ -317,3 +317,53 @@ fn writing_a_flat_record_and_a_long_list_allocates_only_the_work_list_once() {
 }
 
 const TEA_ONLY: &str = r#"{"record":"Expense","fields":{"name":{"text":"tea"},"amount":{"number":"2.5"},"paid":{"truth":"no"}}}"#;
+
+/// The descriptors of a `Cell` (a number `n` and a `next` that is a `Cell or nothing`), of
+/// `Cell or nothing`, and of a number that may be nothing: `[cell, maybe_cell, maybe_number]`.
+fn cells() -> (Module, [u32; 3]) {
+    let mut d = Module::default();
+    let number = d.desc(Desc::Number);
+    let cell = d.reserve_desc();
+    let next = d.desc(Desc::Maybe(cell));
+    d.set_desc(
+        cell,
+        Desc::Record {
+            name: "Cell".into(),
+            fields: vec![("n".into(), number), ("next".into(), next)],
+        },
+    );
+    let maybe_number = d.desc(Desc::Maybe(number));
+    (d, [cell, next, maybe_number])
+}
+
+#[test]
+fn nothing_is_written_with_its_type() {
+    let (d, [_, maybe_cell, _]) = cells();
+    let mut h = Heap::default();
+    let none = h.nothing();
+    assert_eq!(walked(h, none, maybe_cell, d), r#"{"nothing":"Cell"}"#);
+}
+
+#[test]
+fn a_maybe_number_is_unboxed_or_nothing() {
+    let (d, [.., maybe_number]) = cells();
+    let mut h = Heap::default();
+    let boxed = h.block(&[W::N(25_000)]);
+    assert_eq!(walked(h, boxed, maybe_number, d), r#"{"number":"2.5"}"#);
+    let (d, [.., maybe_number]) = cells();
+    let mut h = Heap::default();
+    let none = h.nothing();
+    assert_eq!(walked(h, none, maybe_number, d), r#"{"nothing":"number"}"#);
+}
+
+#[test]
+fn nested_values_are_written_whole() {
+    // A cell holds a cell that holds nothing: records inside records, nothing at the end.
+    let (d, [cell, ..]) = cells();
+    let mut h = Heap::default();
+    let last = h.block(&[W::N(20_000), W::N(0)]);
+    let first = h.block(&[W::N(10_000), W::S(last)]);
+    let inner = r#"{"record":"Cell","fields":{"n":{"number":"2"},"next":{"nothing":"Cell"}}}"#;
+    let want = format!(r#"{{"record":"Cell","fields":{{"n":{{"number":"1"}},"next":{inner}}}}}"#);
+    assert_eq!(walked(h, first, cell, d), want);
+}
