@@ -415,4 +415,74 @@ mod tests {
         assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stdout));
         assert!(nothing_freed_held(&o), "{:?}", o.heap);
     }
+
+    #[test]
+    fn setting_a_maybe_text_field_frees_the_old_text() {
+        let text = "record T\n  s as text or nothing\n\nfeature start\n  set t to T with s (7 as text)\n  set s of t to 8 as text\n  show t\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"T with s \"8\"\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 2 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn setting_a_list_field_frees_the_old_list() {
+        let text = "record B\n  xs as list of number\n\nfeature start\n  set b to B with xs (list of 1, 2)\n  set xs of b to list of 3\n  show b\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"B with xs (list of 3)\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 3 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn setting_a_list_item_frees_the_old_text() {
+        let text = "feature start\n  set xs to list of (7 as text), (8 as text)\n  set item 1 of xs to 9 as text\n  show xs\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"list of \"9\", \"8\"\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 4 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn setting_a_field_to_itself_is_safe() {
+        let text = "record Inner\n  n as number\n\nrecord Outer\n  inner as Inner\n\nfeature start\n  set o to Outer with inner (Inner with n 1)\n  set inner of o to inner of o\n  show o\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"Outer with inner (Inner with n 1)\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 2 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn setting_a_list_item_to_itself_is_safe() {
+        let text = "feature start\n  set xs to list of 7 as text\n  set item 1 of xs to item 1 of xs\n  show xs\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"list of \"7\"\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 3 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn asking_twice_in_a_real_build_frees_the_first_answer() {
+        let text = "feature start\n  ask \"q\" into a\n  ask \"q\" into a\n  show a\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
+        let files = &mut Files::default();
+        let o = run_checked(&m, "_start", b"x\ny\n", &[], Faults::default(), files);
+        assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
+        // Only the second answer, held by `a`, is live.
+        let want = "heap check: 1 blocks leaked, 0 freed while still held";
+        assert_eq!(o.heap.as_deref(), Some(want));
+    }
 }
