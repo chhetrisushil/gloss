@@ -1,8 +1,19 @@
 //! Test support: values built in the heap by IR.
 
 use super::tests::{program, run};
+use crate::ir::Cond::{Eq, Ge};
+use crate::ir::Reg;
 use crate::ir::Reg::{A, B};
-use crate::ir::{Data, Global, Inst, Inst::*, IntOp, Module};
+use crate::ir::{Data, Global, Inst, Inst::*, IntOp, Label, Module, Shift};
+
+/// `to` = the word at the address in `base`.
+fn ld(to: Reg, base: Reg) -> Inst {
+    Load {
+        to,
+        base,
+        offset: 0,
+    }
+}
 
 /// A word of a block: a number or truth, a runtime text by index, or the block in a slot.
 pub(super) enum W {
@@ -16,6 +27,7 @@ pub(super) enum W {
 pub(super) struct Heap {
     body: Vec<Inst>,
     slots: u32,
+    labels: u32,
 }
 
 impl Heap {
@@ -194,6 +206,63 @@ impl Heap {
             StoreSlot(self.slots, A),
         ]);
         self.slots
+    }
+
+    /// Adds `code` to what the program runs.
+    pub fn run_code(&mut self, code: impl IntoIterator<Item = Inst>) {
+        self.body.extend(code);
+    }
+
+    /// Prints how many live blocks the heap holds (a number: that many ten-thousandths). It walks
+    /// the piece `alloc` mapped first, which is the only one while a test stays under 64 MiB,
+    /// from its start to `HeapNext`: each header gives the block's size in units of 8 bytes (0
+    /// marks the unused tail), and a block whose count is 0 is free; any other is live.
+    pub fn live_blocks(&mut self) {
+        let (cursor, size, live) = (self.slots + 1, self.slots + 2, self.slots + 3);
+        let (top, skip, end) = (self.labels + 1, self.labels + 2, self.labels + 3);
+        (self.slots, self.labels) = (self.slots + 3, self.labels + 3);
+        let (top, skip, end) = (Label(top), Label(skip), Label(end));
+        let global = |to, g| [AddressOf(to, Data::Global(g)), ld(to, to)];
+        let [next, heap_end] = [Global::HeapNext, Global::HeapEnd];
+        self.body.extend(global(A, heap_end));
+        self.body
+            .extend([Const(B, 64 << 20), Int(IntOp::Sub), StoreSlot(cursor, A)]);
+        self.body.extend([
+            Const(A, 0),
+            StoreSlot(live, A),
+            Mark(top),
+            LoadSlot(A, cursor),
+        ]);
+        self.body.extend(global(B, next));
+        self.body
+            .extend([Compare, JumpIf(Ge, end), LoadSlot(A, cursor), ld(A, A)]);
+        self.body
+            .extend([Shift(Shift::RightLogical, 32), StoreSlot(size, A)]);
+        self.body.extend([
+            Const(B, 0),
+            Compare,
+            JumpIf(Eq, end),
+            LoadSlot(A, cursor),
+            ld(A, A),
+        ]);
+        self.body
+            .extend([Shift(Shift::Left, 32), Shift(Shift::RightLogical, 32)]);
+        self.body.extend([Const(B, 0), Compare, JumpIf(Eq, skip)]);
+        self.body.extend([
+            LoadSlot(A, live),
+            AddImm(A, 1),
+            StoreSlot(live, A),
+            Mark(skip),
+        ]);
+        self.body.extend([
+            LoadSlot(A, size),
+            Shift(Shift::Left, 3),
+            LoadSlot(B, cursor),
+        ]);
+        self.body
+            .extend([Int(IntOp::Add), StoreSlot(cursor, A), Jump(top), Mark(end)]);
+        self.body
+            .extend([LoadSlot(A, live), Push(A), Call("out_number".into())]);
     }
 
     /// Prints the bytes the heap has grown by since `mark` (a number: that many ten-thousandths).

@@ -130,6 +130,7 @@ csv_add
 csv_cell
 number_format
 list_push
+free
 _start
 args_check
 out_text

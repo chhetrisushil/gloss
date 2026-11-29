@@ -95,6 +95,7 @@ number_format
 table_read
 fail_row
 list_push
+free
 table_record
 cell_truth
 err_shown

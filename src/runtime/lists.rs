@@ -112,6 +112,15 @@ fn list_push() -> Function {
     s.i(StoreSlot(2, A));
     s.i(Jump(again));
     s.i(Mark(copied));
+    // The old items block belongs to this list alone (P5), and every word is copied: free it.
+    s.i(LoadArg(A, 1));
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: 16,
+    });
+    s.i(Push(A));
+    s.call("free");
     s.i(LoadArg(A, 1));
     s.i(Load {
         to: A,
