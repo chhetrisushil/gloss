@@ -17,7 +17,7 @@ mod test;
 mod tests;
 mod trace;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::program::{FeatureDecl, Program};
 use crate::check::{LoopVar, Ty, TypeInfo};
@@ -67,6 +67,9 @@ pub(crate) struct Lowerer<'a> {
     pub made: BTreeMap<String, u32>,
     /// Records whose descriptors are being built, with the index a self-reference reserved.
     pub describing: Vec<(String, Option<u32>)>,
+    /// The loop variables of the `for each ... in` loops being lowered: each one's slot holds the
+    /// address of the item's slot (D71), so reading it loads through the address.
+    pub by_address: BTreeSet<String>,
 }
 
 impl Lowerer<'_> {
@@ -171,6 +174,7 @@ impl<'a> Lowerer<'a> {
             temps: 0,
             made: BTreeMap::new(),
             describing: Vec::new(),
+            by_address: BTreeSet::new(),
         };
         if mode == Mode::Trace {
             for (name, ..) in vars {

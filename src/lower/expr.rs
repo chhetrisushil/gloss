@@ -163,6 +163,13 @@ impl Lowerer<'_> {
         match self.types.names.get(&e.id) {
             Some(NameKind::Variable | NameKind::LoopVariable) => {
                 self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
+                if self.by_address.contains(name) {
+                    self.emit(Inst::Load {
+                        to: Reg::A,
+                        base: Reg::A,
+                        offset: 0,
+                    });
+                }
                 Ok(())
             }
             Some(NameKind::Input) => {
