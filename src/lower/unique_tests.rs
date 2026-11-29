@@ -203,3 +203,42 @@ fn set_c_to_next_of_c_walks_without_copying() {
     assert_eq!(four.0, "3\n2\n1\n0\n");
     assert_eq!(four.1, one.1 + 3);
 }
+
+const WIPE: &str = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
+                    feature wipe\n  clear rows\n  append (Row with n 7) to rows\n  give 1\n\n\
+                    feature start\n  clear rows\n  append (Row with n 1) to rows\n";
+
+#[test]
+fn an_index_that_replaces_the_table_is_worked_out_before_the_path_is_followed() {
+    // M8a followed the old list (a leaked block then) and wrote into it, so `rows` kept 7. The
+    // path is now followed after its index, so item 1 is the new list's, and nothing freed is read.
+    let write = format!("{WIPE}  set n of item (wipe) of rows to 5\n  show rows\n");
+    let (_, o) = run(&write, &[]);
+    assert_eq!(o.stdout, b"list of (Row with n 5)\n");
+    let read = format!("{WIPE}  show n of item (wipe) of rows\n  show rows\n");
+    let (_, o) = run(&read, &[]);
+    assert_eq!(o.stdout, b"7\nlist of (Row with n 7)\n");
+}
+
+#[test]
+fn a_change_through_a_shared_three_deep_record_copies_the_three_on_its_path() {
+    let types = "record Leaf\n  n as number\n\nrecord Mid\n  left as Leaf\n  right as Leaf\n\n\
+                 record Top\n  mid as Mid\n  other as Leaf\n\n";
+    let build = "feature start\n  set a to Top with mid (Mid with left (Leaf with n 1), right (Leaf with n 2)), other (Leaf with n 3)\n  set b to a\n";
+    let shows = "  show a\n  show b\n";
+    let (base, changed) = (
+        shown(&format!("{types}{build}{shows}")),
+        shown(&format!(
+            "{types}{build}  set n of left of mid of b to 9\n{shows}"
+        )),
+    );
+    assert_eq!(
+        changed.0.lines().next(),
+        base.0.lines().next(),
+        "a is unchanged"
+    );
+    assert_ne!(changed.0, base.0);
+    // Top, Mid and the left Leaf: not `right` or `other`, which stay the same blocks as a's
+    // (the runtime test checks addresses and counts).
+    assert_eq!(changed.1, base.1 + 3);
+}

@@ -22,6 +22,18 @@ impl Lowerer<'_> {
     /// for `nothing`: the checker has proved it is not. Also gives the slot that holds the whole
     /// item number of the last item step on the path, which a trace build's `set` event reads.
     pub(super) fn place(&mut self, target: &Target) -> Result<(Place, Option<u32>), Diagnostic> {
+        // Every position on the path is worked out, root first, before a container is loaded:
+        // a call in one may replace a table on the path, and nothing loaded may be left freed.
+        let mut at = target;
+        let mut positions = Vec::new();
+        while let Target::Field { of, .. } | Target::Item { of, .. } = at {
+            if let Target::Item { position, .. } = at {
+                positions.push(&**position);
+            }
+            at = of;
+        }
+        positions.reverse();
+        self.work_out(positions)?;
         match target {
             Target::Var(name) if self.table_index(name).is_some() => {
                 Ok((Place::Table(name.clone()), None))

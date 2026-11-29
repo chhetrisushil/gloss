@@ -3,7 +3,7 @@
 use super::{Lowerer, Mode};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
-use crate::ast::{Expr, Fact};
+use crate::ast::{Expr, ExprKind, Fact};
 use crate::check::Ty;
 use crate::check::rules::target_text;
 use crate::diag::Diagnostic;
@@ -175,11 +175,53 @@ impl Lowerer<'_> {
 
     /// `item p of xs`.
     pub fn item_of(&mut self, position: &Expr, of: &Expr) -> Result<(), Diagnostic> {
+        // A chain of names, fields and items has no call but its positions: they are all worked
+        // out, root first, before any list is loaded.
+        let mut chain = Vec::new();
+        if self.chain_positions(of, &mut chain) {
+            chain.push(position);
+            self.work_out(chain)?;
+        }
         let list = self.new_temp();
         self.read(of)?;
         self.emit(Inst::StoreSlot(list, Reg::A));
         self.item_address(list, &print::expr(of), position)?;
         self.load_a();
+        Ok(())
+    }
+
+    /// Adds the positions of the items on the path `e` names, root first, to `out`. Gives
+    /// whether `e` is only names, fields and items, so nothing else runs while it is followed.
+    fn chain_positions<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) -> bool {
+        match &e.kind {
+            ExprKind::Paren(inner) | ExprKind::FieldOf { of: inner, .. } => {
+                self.chain_positions(inner, out)
+            }
+            ExprKind::Name(_) => !matches!(
+                self.types.names.get(&e.id),
+                Some(crate::check::NameKind::FeatureCall)
+            ),
+            ExprKind::ItemOf { position, of } => {
+                let pure = self.chain_positions(of, out);
+                out.push(position);
+                pure
+            }
+            _ => false,
+        }
+    }
+
+    /// Works out each position not yet worked out, in order, into a hidden slot that
+    /// `item_address` takes, so a call in one runs before any list on the path is loaded.
+    pub fn work_out(&mut self, positions: Vec<&Expr>) -> Result<(), Diagnostic> {
+        for position in positions {
+            if self.positions.contains_key(&position.id.0) {
+                continue;
+            }
+            self.expr(position)?;
+            let slot = self.new_temp();
+            self.emit(Inst::StoreSlot(slot, Reg::A));
+            self.positions.insert(position.id.0, slot);
+        }
         Ok(())
     }
 
@@ -193,7 +235,10 @@ impl Lowerer<'_> {
         position: &Expr,
     ) -> Result<u32, Diagnostic> {
         let (pos, index) = (self.new_temp(), self.new_temp());
-        self.expr(position)?;
+        match self.positions.remove(&position.id.0) {
+            Some(done) => self.emit(Inst::LoadSlot(Reg::A, done)),
+            None => self.expr(position)?,
+        }
         self.emit(Inst::StoreSlot(pos, Reg::A));
         self.emit(Inst::Move {
             to: Reg::B,
