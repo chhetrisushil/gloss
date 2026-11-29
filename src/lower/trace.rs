@@ -1,10 +1,12 @@
 //! The `_start` of a trace executable: the real one without `args_check`, which a traced
 //! program (it takes no flags) has no use for.
+use super::path::is_v0_shape;
 use super::{Lowerer, Mode};
 use crate::ast::print;
 use crate::ast::program::Program;
 use crate::ast::stmt::Target;
 use crate::ast::{Expr, ExprKind};
+use crate::check::rules::target_text;
 use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Function, Global, Inst, Module, Prim, Reg};
@@ -38,26 +40,41 @@ pub(super) fn lower_start(
 }
 
 /// A field or an item a `set` event names: the list or variable `name`, the slot holding the
-/// whole item number, the field, and the slot holding the cell's address.
+/// whole item number, the field, and the slot holding the cell's address. A path that is not
+/// one of the v0 shapes names itself by `target` instead of an item and a field.
 pub(super) struct Cell<'a> {
     pub name: &'a str,
     pub item: Option<u32>,
     pub field: Option<&'a str>,
+    pub target: Option<String>,
     pub at: u32,
 }
 
 impl<'a> Cell<'a> {
-    /// The cell `target` names (a field of a record variable, an item, or a field of an
-    /// item), whose whole item number is in slot `item` when it is an item.
+    /// The cell `target` names. A v0 shape (a field of a record variable, an item, or a field
+    /// of an item) has its whole item number in slot `item` and its field; any other path has
+    /// its text as the `target`.
     pub fn of(target: &'a Target, item: Option<u32>, at: u32) -> Self {
+        let name = target.root();
+        if !is_v0_shape(target) {
+            let target = Some(target_text(target));
+            return Cell {
+                name,
+                item: None,
+                field: None,
+                target,
+                at,
+            };
+        }
         let field = match target {
             Target::Field { field, .. } => Some(field.as_str()),
             _ => None,
         };
         Cell {
-            name: target.root(),
+            name,
             item,
             field,
+            target: None,
             at,
         }
     }
@@ -69,6 +86,7 @@ struct SetPieces<'a> {
     name: &'a str,
     item: Option<u32>,
     field: Option<&'a str>,
+    target: Option<&'a str>,
     old: u32,
     made: Option<u32>,
 }
@@ -151,6 +169,7 @@ impl Lowerer<'_> {
             name,
             item: None,
             field: None,
+            target: None,
             old: self.slots[name],
             made: (!from_always).then(|| self.made[name]),
         };
@@ -176,6 +195,7 @@ impl Lowerer<'_> {
             name: cell.name,
             item: cell.item,
             field: cell.field,
+            target: cell.target.as_deref(),
             old,
             made: None,
         };
@@ -190,6 +210,10 @@ impl Lowerer<'_> {
         self.ev_open(line, "set");
         self.ev_key("name");
         self.ev_fixed_text(pieces.name);
+        if let Some(target) = pieces.target {
+            self.ev_key("target");
+            self.ev_fixed_text(target);
+        }
         if let Some(index) = pieces.item {
             self.ev_key("item");
             self.ev_int_from_slot(index);
@@ -216,8 +240,14 @@ impl Lowerer<'_> {
 
     /// Writes the `set` event of an `append` to `name`, whose list is in slot `list` and whose
     /// pushed item of type `ty` is in slot `item`: `"item"` is the new count, and only the new
-    /// item is written, never the whole list (D44).
-    pub(super) fn append_event(&mut self, name: &str, (list, item): (u32, u32), ty: &Ty) {
+    /// item is written, never the whole list (D44). A list below the variable is named by its
+    /// path, `target`.
+    pub(super) fn append_event(
+        &mut self,
+        (name, target): (&str, Option<&str>),
+        (list, item): (u32, u32),
+        ty: &Ty,
+    ) {
         let count = self.new_temp();
         self.emit(Inst::LoadSlot(Reg::A, list));
         self.emit(Inst::Load {
@@ -229,6 +259,10 @@ impl Lowerer<'_> {
         self.ev_open(self.line, "set");
         self.ev_key("name");
         self.ev_fixed_text(name);
+        if let Some(target) = target {
+            self.ev_key("target");
+            self.ev_fixed_text(target);
+        }
         self.ev_key("item");
         self.ev_int_from_slot(count);
         self.ev_key("to");

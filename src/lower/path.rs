@@ -109,11 +109,12 @@ impl Lowerer<'_> {
         self.store_value(value)?;
         self.emit(Inst::StoreSlot(held, Reg::A));
         let (_, index) = self.place(target)?;
-        if self.mode == Mode::Trace && is_v0_shape(target) {
+        if self.mode == Mode::Trace {
             let at = self.new_temp();
             self.emit(Inst::StoreSlot(at, Reg::A));
             self.emit(Inst::LoadSlot(Reg::A, held));
-            let ty = self.expr_ty(value);
+            // The declared type, so a `T or nothing` slot's box or 0 is written as such.
+            let ty = self.declared_ty(target);
             self.cell_set_event(&Cell::of(target, index, at), &ty);
             self.emit(Inst::LoadSlot(Reg::B, at));
         } else {
@@ -133,7 +134,8 @@ impl Lowerer<'_> {
 }
 
 /// Whether `target` is a field of a variable, an item of a list or a field of an item: the
-/// only paths v0 has, which a trace build's `set` event can name (nested ones are Task 16's).
+/// only paths v0 has, which a trace build's `set` event names by `item` and `field`; any other
+/// is named by its `target`.
 pub(super) fn is_v0_shape(target: &Target) -> bool {
     match target {
         Target::Var(_) => false,

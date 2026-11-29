@@ -5,6 +5,7 @@ use crate::ast::print;
 use crate::ast::stmt::{Stmt, Target};
 use crate::ast::{Expr, Fact};
 use crate::check::Ty;
+use crate::check::rules::target_text;
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Data, Desc, Inst, IntOp, Reg, Shift};
 use crate::number::SCALE;
@@ -242,10 +243,12 @@ impl Lowerer<'_> {
         self.emit(Inst::Const(Reg::A, i64::from(self.line)));
         self.emit(Inst::Push(Reg::A));
         self.call("list_push");
-        // A path below a variable gets its event with the other nested ones (Task 19).
-        let named = matches!(target, Target::Var(name) if !self.by_address.contains(name));
-        if self.mode == Mode::Trace && named {
-            self.append_event(target.root(), (slot, item), &self.expr_ty(value));
+        if self.mode == Mode::Trace {
+            // A bare name is the list itself; a longer path (or a loop variable) is named too.
+            let named = matches!(target, Target::Var(name) if !self.by_address.contains(name));
+            let path = (!named).then(|| target_text(target));
+            let at = (target.root(), path.as_deref());
+            self.append_event(at, (slot, item), &self.expr_ty(value));
         }
         Ok(())
     }
