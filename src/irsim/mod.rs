@@ -35,7 +35,8 @@ pub struct Outcome {
     pub open_fds: Vec<i64>,
     /// The leak check's complaint, when a run that exited with status 0 failed it.
     pub heap: Option<String>,
-    /// How many blocks the program allocated.
+    /// How many blocks the program allocated. The counter lives in the leak check's `Heap`, which
+    /// `run_with` always installs, so it counts in every run.
     pub allocs: usize,
 }
 
