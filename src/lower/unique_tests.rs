@@ -306,3 +306,43 @@ fn an_argument_borrowed_from_a_table_outlives_a_call_that_replaces_the_table() {
         assert_eq!(o.stdout, b"1\n7\nlist of (Row with n 7)\n");
     }
 }
+
+#[test]
+fn nested_walks_change_through_both_loop_variables_and_share_nothing() {
+    // The two boxes share one block, and so do their lines; each change copies its own path.
+    let text = format!(
+        "{ORDER}record Box\n  tag as number\n  lines as list of Line\n\n\
+         feature start\n  set bx to Box with tag 0, lines (list of (Line with qty 1), (Line with qty 2))\n  \
+         set boxes to list of bx, bx\n  set saved to boxes\n  for each b in boxes\n    \
+         add 1 to tag of b\n    for each l in lines of b\n      add 10 to qty of l\n  \
+         show saved\n  show boxes\n  show bx\n"
+    );
+    let old = "Box with tag 0, lines (list of (Line with qty 1), (Line with qty 2))";
+    let new = "Box with tag 1, lines (list of (Line with qty 11), (Line with qty 12))";
+    let want = format!("list of ({old}), ({old})\nlist of ({new}), ({new})\n{old}\n");
+    assert_eq!(shown(&text).0, want);
+}
+
+/// A feature that gives its input back, so its result shares the caller's block.
+const SAME: &str = "feature same\n  needs o as Order\n  give o\n\n";
+
+#[test]
+fn stop_and_give_inside_a_walk_over_a_call_result_free_it() {
+    let start = "feature start\n  set o to Order with lines (list of (Line with qty 1), (Line with qty 2))\n";
+    let stop =
+        "  for each l in lines of (same with o)\n    add 1 to qty of l\n    stop\n  show o\n";
+    let (out, _) = shown(&format!("{ORDER}{SAME}{start}{stop}"));
+    assert_eq!(
+        out,
+        "Order with lines (list of (Line with qty 1), (Line with qty 2))\n"
+    );
+    let give = "feature first_qty\n  needs o as Order\n  for each l in lines of (same with o)\n    \
+                add 1 to qty of l\n    give qty of l\n  give 0\n\n";
+    let (out, _) = shown(&format!(
+        "{ORDER}{SAME}{give}{start}  show (first_qty with o)\n  show o\n"
+    ));
+    assert_eq!(
+        out,
+        "2\nOrder with lines (list of (Line with qty 1), (Line with qty 2))\n"
+    );
+}
