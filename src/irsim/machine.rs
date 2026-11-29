@@ -76,6 +76,8 @@ pub struct Machine<'m> {
     pub children: std::collections::BTreeMap<i64, i32>,
     /// The pid the next `Fork` hands out.
     pub next_pid: i64,
+    /// The blocks `alloc` and `free` handed out, when the leak check is on.
+    pub heap: Option<super::heap::Heap>,
 }
 
 fn label_positions(function: &Function) -> HashMap<Label, usize> {
@@ -112,6 +114,7 @@ impl<'m> Machine<'m> {
             fds: std::collections::BTreeMap::new(),
             children: std::collections::BTreeMap::new(),
             next_pid: 100,
+            heap: None,
         }
     }
 
@@ -198,10 +201,15 @@ impl<'m> Machine<'m> {
         let func = self.function_index(name);
         let f = &self.module.functions[func];
         let params = f.params as u64;
-        let args = (1..=params)
+        let args: Vec<i64> = (1..=params)
             .map(|i| self.memory.read(self.sp + 8 * (params - i)))
             .collect();
         let return_sp = self.sp + 8 * params;
+        if name == "free" {
+            if let Some(heap) = &mut self.heap {
+                heap.freed(args[0] as u64);
+            }
+        }
         // A return address, a saved frame pointer and a saved `b`, then the slots: the x86
         // frame of ruling M2-R12, so `StackPointer` agrees with hardware.
         self.sp -= 8 * (f.slots as u64 + 3);
@@ -218,6 +226,11 @@ impl<'m> Machine<'m> {
     /// Pops the current frame; gives the result when it was the outermost.
     pub fn leave(&mut self) -> Option<i64> {
         let frame = self.frames.pop().expect("no active frame");
+        if let Some(heap) = &mut self.heap {
+            if self.module.functions[frame.func].name == "alloc" {
+                heap.allocated(self.a as u64);
+            }
+        }
         self.sp = frame.return_sp;
         self.b = frame.saved_b;
         self.frames.is_empty().then_some(self.a)

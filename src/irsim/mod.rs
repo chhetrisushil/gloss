@@ -5,6 +5,9 @@
 mod cases;
 mod exec;
 mod files;
+mod heap;
+#[cfg(test)]
+mod heap_tests;
 mod test_cases;
 mod trace_cases;
 pub use files::Files;
@@ -30,6 +33,8 @@ pub struct Outcome {
     pub files: Files,
     /// The descriptors from `Open` still open when it ended.
     pub open_fds: Vec<i64>,
+    /// The leak check's complaint, when it was on and a run that exited with status 0 failed it.
+    pub heap: Option<String>,
 }
 
 /// Parses, checks, lowers (real mode) and runs `text`, for tests that need its output.
@@ -92,7 +97,33 @@ pub fn run_with(
     faults: Faults,
     files: &mut Files,
 ) -> Outcome {
+    run_inner(m, entry, stdin, args, faults, files, false)
+}
+
+/// Like `run_with`, with the leak check on: `Outcome::heap` says what it found at an exit
+/// with status 0.
+pub fn run_checked(
+    m: &Module,
+    entry: &str,
+    stdin: &[u8],
+    args: &[&str],
+    faults: Faults,
+    files: &mut Files,
+) -> Outcome {
+    run_inner(m, entry, stdin, args, faults, files, true)
+}
+
+fn run_inner(
+    m: &Module,
+    entry: &str,
+    stdin: &[u8],
+    args: &[&str],
+    faults: Faults,
+    files: &mut Files,
+    checked: bool,
+) -> Outcome {
     let mut machine = Machine::new(m);
+    machine.heap = checked.then(heap::Heap::default);
     machine.files = files.clone();
     machine.faults = faults;
     machine.stdin = stdin.to_vec();
@@ -108,6 +139,7 @@ pub fn run_with(
         status,
         writes: machine.writes,
         open_fds: machine.fds.keys().copied().collect(),
+        heap: machine.heap.and_then(|h| h.verdict),
         files: machine.files,
     }
 }
