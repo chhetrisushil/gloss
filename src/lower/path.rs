@@ -106,7 +106,7 @@ impl Lowerer<'_> {
     /// (D44), so a call in it runs before the path is followed.
     pub fn set_path(&mut self, target: &Target, value: &Expr) -> Result<(), Diagnostic> {
         let held = self.new_temp();
-        self.store_value(value)?;
+        self.own(value)?;
         self.emit(Inst::StoreSlot(held, Reg::A));
         let (_, index) = self.place(target)?;
         if self.mode == Mode::Trace {

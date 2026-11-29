@@ -50,7 +50,7 @@ impl Lowerer<'_> {
                 || self.list_item_type(value).is_some() =>
             {
                 self.mark_line(s.line);
-                self.store_value(value)?;
+                self.own(value)?;
                 if self.mode == Mode::Trace {
                     self.set_event(s.line, name, false);
                 }
@@ -99,7 +99,7 @@ impl Lowerer<'_> {
             }
             StmtKind::Give(value) => {
                 self.mark_line(s.line);
-                self.expr(value)?;
+                self.own(value)?;
                 self.emit(Inst::Return);
                 Ok(())
             }

@@ -1,37 +1,123 @@
-//! Copy semantics: a list or record is copied when it is stored, so two variables never share
-//! one. A value that was just built (`list of`, `empty list of`, `E with`) has no other owner
-//! and is stored as it is.
+//! Ownership: every expression of a heap type is owned (it gives the receiver a reference) or
+//! borrowed (it names a value someone else holds). A store takes an owned value, so a borrowed
+//! one is retained, or, for a record or list until copy-on-change exists (Task 11), copied, so
+//! two variables never share a mutable block.
 use super::Lowerer;
-use crate::ast::{Expr, ExprKind};
+use crate::ast::{Conversion, Expr, ExprKind, Fact};
 use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Inst, Reg};
 
+/// What an expression's value is to the code that receives it (P6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ownership {
+    /// The receiver gets a reference of its own.
+    Owned,
+    /// The value is held elsewhere; a store must take a reference.
+    Borrowed,
+    /// A number or truth that is not boxed: there is nothing to count.
+    Scalar,
+}
+
 impl Lowerer<'_> {
-    /// Whether `e` builds its list or record itself.
-    fn is_fresh(e: &Expr) -> bool {
+    /// Whether the value of `e` is owned, borrowed or a plain scalar. A number or truth is a
+    /// scalar unless the checker marks it boxed, and `box_value` makes an owned box. The match
+    /// has no wildcard arm, so a new kind of expression must be classified here.
+    pub fn ownership(&self, e: &Expr) -> Ownership {
+        let ty = self.types.expr_types.get(e.id.0 as usize);
+        if matches!(ty, Some(Some(Ty::Number | Ty::Truth))) {
+            return if self.types.boxed.contains(&e.id) {
+                Ownership::Owned
+            } else {
+                Ownership::Scalar
+            };
+        }
         match &e.kind {
             ExprKind::BuildRecord { .. }
-            | ExprKind::EmptyList(_)
             | ExprKind::BuildList(_)
-            | ExprKind::Nothing(_) => true,
-            ExprKind::Paren(inner) => Self::is_fresh(inner),
+            | ExprKind::EmptyList(_)
+            | ExprKind::Call { .. }
+            | ExprKind::Shown
+            | ExprKind::Convert {
+                to: Conversion::ToText | Conversion::ToTextPlaces(_),
+                ..
+            } => Ownership::Owned,
+            // A zero-input feature call is also a `Name`.
+            ExprKind::Name(_) => match self.types.names.get(&e.id) {
+                Some(NameKind::FeatureCall) => Ownership::Owned,
+                _ => Ownership::Borrowed,
+            },
+            ExprKind::Text(_)
+            | ExprKind::Nothing(_)
+            | ExprKind::FieldOf { .. }
+            | ExprKind::ItemOf { .. }
+            | ExprKind::Fact {
+                fact: Fact::First | Fact::Last,
+                ..
+            } => Ownership::Borrowed,
+            ExprKind::Paren(inner) => self.ownership(inner),
+            ExprKind::Number(_)
+            | ExprKind::Truth(_)
+            | ExprKind::Fact {
+                fact: Fact::Count | Fact::Whole,
+                ..
+            }
+            | ExprKind::Remainder { .. }
+            | ExprKind::Negate(_)
+            | ExprKind::Convert {
+                to: Conversion::ToNumber,
+                ..
+            }
+            | ExprKind::Binary { .. }
+            | ExprKind::Compare { .. }
+            | ExprKind::IsNumber { .. }
+            | ExprKind::Not(_)
+            | ExprKind::And(_)
+            | ExprKind::Or(_) => Ownership::Scalar,
+        }
+    }
+
+    /// Whether `e` is `nothing` (0), which has nothing to count or copy.
+    fn is_nothing(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Nothing(_) => true,
+            ExprKind::Paren(inner) => Self::is_nothing(inner),
             _ => false,
         }
     }
 
-    /// The value of `e` in `a`, ready to be stored: a list or record that already has an owner
-    /// is copied, with the records inside a list.
-    pub fn store_value(&mut self, e: &Expr) -> Result<(), Diagnostic> {
+    /// The value of `e` in `a`, owned: a borrowed value is retained, or, for a record or list,
+    /// copied (until Task 11 copies on change). A store takes its value from here.
+    pub fn own(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         self.expr(e)?;
-        self.copy_unless_fresh(e);
+        if self.ownership(e) == Ownership::Borrowed && !Self::is_nothing(e) {
+            self.take_reference(e);
+        }
         Ok(())
+    }
+
+    /// Makes the borrowed value of `e` in `a` one the receiver owns.
+    fn take_reference(&mut self, e: &Expr) {
+        match self.types.expr_types.get(e.id.0 as usize) {
+            Some(Some(Ty::Record(_) | Ty::List(_) | Ty::Table { .. })) => self.copy_value_of(e),
+            Some(Some(Ty::Maybe(inner))) if matches!(**inner, Ty::Record(_) | Ty::List(_)) => {
+                self.copy_value_of(e);
+            }
+            // A text literal is immortal, so a store need not count it.
+            Some(Some(Ty::Text)) if matches!(e.kind, ExprKind::Text(_)) => {}
+            Some(Some(Ty::Text | Ty::Maybe(_))) => {
+                self.emit(Inst::Push(Reg::A));
+                self.emit(Inst::Push(Reg::A));
+                self.call("retain");
+                self.emit(Inst::Pop(Reg::A));
+            }
+            _ => {}
+        }
     }
 
     /// The list a loop walks, in `a`. A list reached from a variable or loop variable (itself,
     /// or a field or item of it) is walked where it is, so changing the loop variable changes its
-    /// row; any other list that already has an owner (a feature's result may be a caller's own
-    /// value, as may a field of it) is copied first.
+    /// row; any other list that is borrowed (a field of a feature's result) is copied first.
     pub fn walked_list(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         self.expr(e)?;
         let mut root = e;
@@ -40,23 +126,23 @@ impl Lowerer<'_> {
         {
             root = &**of;
         }
-        // A zero-input feature call is also a `Name`, and what it gives may be a table's own
-        // list (`give rs`), so only a variable, a loop variable, an input or a table is owned.
-        let owned = match root.kind {
+        // A zero-input feature call is also a `Name`, and what it gives is owned, so only a
+        // variable, a loop variable, an input or a table is walked in place.
+        let rooted = match root.kind {
             ExprKind::Name(_) => !matches!(
                 self.types.names.get(&root.id),
                 Some(NameKind::FeatureCall) | None
             ),
             _ => false,
         };
-        if !owned {
-            self.copy_unless_fresh(e);
+        if !rooted && self.ownership(e) == Ownership::Borrowed && !Self::is_nothing(e) {
+            self.copy_value_of(e);
         }
         Ok(())
     }
 
-    /// Replaces the list or record in `a`, the value of `e`, by a copy, unless `e` built it.
-    fn copy_unless_fresh(&mut self, e: &Expr) {
+    /// Replaces the list or record in `a`, the value of `e`, by a copy.
+    fn copy_value_of(&mut self, e: &Expr) {
         let ty = match self.types.expr_types.get(e.id.0 as usize) {
             Some(Some(ty @ (Ty::Record(_) | Ty::List(_)))) => ty.clone(),
             // A text, a number or a truth that may be nothing is shared: its box never changes.
@@ -68,9 +154,6 @@ impl Lowerer<'_> {
             Some(Some(Ty::Table { record, .. })) => Ty::List(Box::new(Ty::Record(record.clone()))),
             _ => return,
         };
-        if Self::is_fresh(e) {
-            return;
-        }
         let desc = self.type_desc(&ty);
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
@@ -78,5 +161,57 @@ impl Lowerer<'_> {
         self.emit(Inst::Const(Reg::A, i64::from(self.line)));
         self.emit(Inst::Push(Reg::A));
         self.call("copy_value");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ir::{Inst, Module};
+    use crate::irsim::{Faults, Files, Outcome, run_checked};
+
+    /// Runs `text` with the leak check; the programs still leak until Tasks 7 to 9.
+    fn run(text: &str) -> (Module, Outcome) {
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let m = crate::lower::lower(&program, &types, &src).expect("lowers");
+        let files = &mut Files::default();
+        let o = run_checked(&m, "_start", b"", &[], Faults::default(), files);
+        assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
+        (m, o)
+    }
+
+    fn calls(m: &Module, function: &str, routine: &str) -> usize {
+        let f = m.functions.iter().find(|f| f.name == function).unwrap();
+        let is = |i: &&Inst| matches!(i, Inst::Call(n) if n == routine);
+        f.body.iter().filter(is).count()
+    }
+
+    #[test]
+    fn a_stored_text_is_retained_not_copied() {
+        let (m, o) = run("feature start\n  set s to 7 as text\n  set t to s\n  show t\n");
+        assert_eq!(o.stdout, b"7\n");
+        assert_eq!(calls(&m, "f_start", "retain"), 1);
+        // One block, held by two names: a copy would leave two.
+        let leak = "heap check: 1 blocks leaked, 0 freed while still held";
+        assert_eq!(o.heap.as_deref(), Some(leak));
+    }
+
+    #[test]
+    fn a_record_build_owns_a_copy_of_a_borrowed_list() {
+        let text = "record Bag\n  items as list of number\n\nfeature start\n  \
+                    set xs to list of 1, 2\n  set b to Bag with items xs\n  append 3 to xs\n  \
+                    show b\n  show xs\n";
+        let (_, o) = run(text);
+        assert_eq!(
+            o.stdout,
+            b"Bag with items (list of 1, 2)\nlist of 1, 2, 3\n"
+        );
+    }
+
+    #[test]
+    fn set_x_to_x_is_safe() {
+        let (_, o) = run("feature start\n  set s to 7 as text\n  set s to s\n  show s\n");
+        assert_eq!(o.stdout, b"7\n");
     }
 }
