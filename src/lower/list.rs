@@ -377,19 +377,8 @@ impl Lowerer<'_> {
         // A list that is not rooted at a name is released at the loop's exit (P11).
         let mark = self.pending.len();
         let changed = body_changes(body);
-        let owned = self.walked_list(list, changed)?;
+        self.walked_list(list, changed)?;
         self.emit(Inst::StoreSlot(held, Reg::A));
-        if owned {
-            let ty = self.expr_ty(list);
-            self.pending.push((held, ty.clone()));
-            // An owned list may be shared with the value it came from (`give rs` hands out the
-            // table's list), so a body that changes its items first takes a copy of its own.
-            if changed {
-                self.emit(Inst::LoadSlot(Reg::A, held));
-                self.unique(&ty, "unique_block");
-                self.emit(Inst::StoreSlot(held, Reg::A));
-            }
-        }
         self.emit(Inst::Const(Reg::A, 0));
         self.emit(Inst::StoreSlot(at, Reg::A));
         let (top, next, exit) = (self.new_label(), self.new_label(), self.new_label());

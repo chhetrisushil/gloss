@@ -87,6 +87,12 @@ pub(crate) struct Lowerer<'a> {
     /// The list each loop variable walks, by name: an argument that is a loop variable is
     /// borrowed from a table when its list is (R30).
     pub walked: BTreeMap<String, crate::ast::Expr>,
+    /// The hidden slot that holds the value of an expression worked out once, by its id: the
+    /// root of a walked list that no name holds. Lowering such an expression loads the slot.
+    pub fixed: BTreeMap<u32, u32>,
+    /// Owned hidden slots that stand for a variable in a path: the root of a walked list that
+    /// no name holds, under a made-up name no program can write.
+    pub temp_roots: BTreeMap<String, (u32, Ty)>,
     /// The hidden slot that holds the value of an item position already worked out, by the
     /// position's expression id: a path's positions are all worked out before any container on
     /// it is loaded, so a call in one cannot leave a freed block loaded. `item_address` takes
@@ -200,6 +206,8 @@ impl<'a> Lowerer<'a> {
             describing: Vec::new(),
             by_address: BTreeSet::new(),
             walked: BTreeMap::new(),
+            fixed: BTreeMap::new(),
+            temp_roots: BTreeMap::new(),
             positions: BTreeMap::new(),
         };
         let heap = |ty: &Ty| matches!(ty, Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Maybe(_));

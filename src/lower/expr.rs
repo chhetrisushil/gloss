@@ -12,6 +12,11 @@ impl Lowerer<'_> {
     /// nothing is read through its box (D69). Both marks may be on one expression: it is read
     /// through its box first, then boxed again.
     pub fn expr(&mut self, e: &Expr) -> Result<(), Diagnostic> {
+        // A walk took this one into a hidden slot before its list was walked.
+        if let Some(&slot) = self.fixed.get(&e.id.0) {
+            self.emit(Inst::LoadSlot(Reg::A, slot));
+            return Ok(());
+        }
         self.expr_value(e)?;
         // One expression may carry both marks: a checked read that is stored where a
         // `T or nothing` is wanted is read through its box, then put in a new one (R37).
