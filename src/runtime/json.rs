@@ -174,12 +174,12 @@ fn json_text() -> Function {
     s.finish("json_text", 1, 0)
 }
 
-// Slots of `json_record` and `json_list`.
+// Slots of `json_record_old` and `json_list_old`.
 const INDEX: u32 = 1;
 const COUNT: u32 = 2;
-// Slot of `json_list` holding the item descriptor.
+// Slot of `json_list_old` holding the item descriptor.
 const ITEM_DESC: u32 = 3;
-// `json_list`'s slot count: INDEX, COUNT and ITEM_DESC.
+// `json_list_old`'s slot count: INDEX, COUNT and ITEM_DESC.
 const LIST_SLOTS: u32 = 3;
 
 /// Writes `,` before every item but the first, when the index in `INDEX` is not 0.
@@ -210,10 +210,10 @@ fn indexed(s: &mut Asm, base: u32, shift: u8, offset: i32) {
     });
 }
 
-/// `json_record(value, desc)`: `{"record":"E","fields":{"f":v,…}}`, fields in declaration
+/// `json_record_old(value, desc)`: `{"record":"E","fields":{"f":v,…}}`, fields in declaration
 /// order. A field's name sits at `desc + 24 + 16 * i`, its descriptor 8 bytes on, its value at
 /// `value + 8 * i`.
-fn json_record() -> Function {
+fn json_record_old() -> Function {
     let mut s = Asm::default();
     let (again, done) = (s.label(), s.label());
     out_const(&mut s, JSON_RECORD);
@@ -240,19 +240,19 @@ fn json_record() -> Function {
     s.i(Push(A));
     indexed(&mut s, 2, 4, 32);
     s.i(Push(A));
-    s.call("json_value");
+    s.call("json_value_old");
     s.i(LoadSlot(A, INDEX));
     s.i(AddImm(A, 1));
     s.i(StoreSlot(INDEX, A));
     s.i(Jump(again));
     s.i(Mark(done));
     out_const(&mut s, JSON_RECORD_END);
-    s.finish("json_record", 2, 2)
+    s.finish("json_record_old", 2, 2)
 }
 
-/// `json_list(list, desc)`: `{"list":[v,…]}`. The list is `[count, capacity, items]`, the item
+/// `json_list_old(list, desc)`: `{"list":[v,…]}`. The list is `[count, capacity, items]`, the item
 /// at `items + 8 * i`; the item descriptor is the word after the kind. `ITEM_DESC` holds it.
-fn json_list() -> Function {
+fn json_list_old() -> Function {
     let mut s = Asm::default();
     let (again, done) = (s.label(), s.label());
     out_const(&mut s, JSON_LIST);
@@ -277,22 +277,22 @@ fn json_list() -> Function {
     load(&mut s, A, A, 0);
     s.i(Push(A));
     s.push_slot(ITEM_DESC);
-    s.call("json_value");
+    s.call("json_value_old");
     s.i(LoadSlot(A, INDEX));
     s.i(AddImm(A, 1));
     s.i(StoreSlot(INDEX, A));
     s.i(Jump(again));
     s.i(Mark(done));
     out_const(&mut s, JSON_LIST_END);
-    s.finish("json_list", 2, LIST_SLOTS)
+    s.finish("json_list_old", 2, LIST_SLOTS)
 }
 
-/// `json_value(value, desc)`: the typed JSON value by the kind of the descriptor (see
+/// `json_value_old(value, desc)`: the typed JSON value by the kind of the descriptor (see
 /// `ir::Desc`), as `show_value` walks it.
 ///
 /// Callers must have `ESCAPING` at 0: the fixed JSON pieces and the quotes go through
 /// `out_bytes`, which would escape them (`\"`) otherwise. Nothing here sets `ESCAPING`.
-fn json_value() -> Function {
+fn json_value_old() -> Function {
     let mut s = Asm::default();
     let (text, truth, no, record, list) = (s.label(), s.label(), s.label(), s.label(), s.label());
     s.i(LoadArg(A, 2));
@@ -325,14 +325,14 @@ fn json_value() -> Function {
     s.i(Mark(no));
     out_const(&mut s, JSON_NO);
     s.i(Return);
-    for (label, routine) in [(record, "json_record"), (list, "json_list")] {
+    for (label, routine) in [(record, "json_record_old"), (list, "json_list_old")] {
         s.i(Mark(label));
         s.push_arg(1);
         s.push_arg(2);
         s.call(routine);
         s.i(Return);
     }
-    s.finish("json_value", 2, 0)
+    s.finish("json_value_old", 2, 0)
 }
 
 pub fn routines() -> Vec<Function> {
@@ -340,9 +340,9 @@ pub fn routines() -> Vec<Function> {
         json_bytes(),
         json_int(),
         json_text(),
-        json_value(),
-        json_record(),
-        json_list(),
+        json_value_old(),
+        json_record_old(),
+        json_list_old(),
     ];
     all.extend(super::json_work::routines());
     all

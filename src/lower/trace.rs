@@ -112,7 +112,7 @@ impl Lowerer<'_> {
             self.emit(Inst::Push(Reg::A));
             self.emit(Inst::Const(Reg::A, i64::from(self.line)));
             self.emit(Inst::Push(Reg::A));
-            self.call("json_walk");
+            self.call("json_value");
         }
     }
 
