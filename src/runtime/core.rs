@@ -3,10 +3,12 @@
 use super::asm::Asm;
 use crate::ir::Cond::{Eq, Ge, Gt, Le, Lt, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{Function, Global, Inst::*, IntOp, Label, Prim};
+use crate::ir::{Data, Function, Global, Inst::*, IntOp, Label, Prim};
 
 pub use crate::ir::{HEADER, IMMORTAL};
 
+/// The whole size in bytes of the biggest class; a bigger block goes on `FreeLarge`.
+const BIGGEST_CLASS: i64 = 4096;
 /// The most a header's size field holds, in bytes: `0xFFFF_FFFF` units of 8.
 const MAX_BLOCK: i64 = 0xFFFF_FFFF * 8;
 
@@ -116,6 +118,79 @@ fn alloc() -> Function {
     s.i(AddImm(A, HEADER as i32));
     s.i(Return);
     s.finish("alloc", 2, 3)
+}
+
+/// `free(block)`: gives a block back. Its count becomes 0 (its size stays), and it is pushed
+/// onto the free list of its class, or onto `FreeLarge` when it is over the biggest class; a
+/// free block's first payload word links to the next one. A leaf: it calls nothing (D70).
+/// Slots: 1 the size in units, 2 the class number, 3 the class size in units, 4 the address of
+/// the list's head word.
+fn free() -> Function {
+    let mut s = Asm::default();
+    let (top, found, large, link) = (s.label(), s.label(), s.label(), s.label());
+    s.i(LoadArg(A, 1));
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: -(HEADER as i32),
+    });
+    s.i(Shift(crate::ir::Shift::RightLogical, 32));
+    s.i(StoreSlot(1, A));
+    // Keep the size, clear the count.
+    s.i(Shift(crate::ir::Shift::Left, 32));
+    s.i(LoadArg(B, 1));
+    s.i(Store {
+        base: B,
+        offset: -(HEADER as i32),
+        from: A,
+    });
+    s.i(LoadSlot(A, 1));
+    s.i(Const(B, BIGGEST_CLASS / 8));
+    s.jump_if(Gt, large);
+    // The class number is how many doublings take 16 bytes (2 units) to the block's size.
+    s.i(Const(A, 2));
+    s.i(StoreSlot(3, A));
+    s.i(Mark(top));
+    s.i(LoadSlot(A, 3));
+    s.i(LoadSlot(B, 1));
+    s.jump_if(Ge, found);
+    s.i(Shift(crate::ir::Shift::Left, 1));
+    s.i(StoreSlot(3, A));
+    s.i(LoadSlot(A, 2));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(2, A));
+    s.i(Jump(top));
+    s.i(Mark(found));
+    s.i(LoadSlot(A, 2));
+    s.i(Shift(crate::ir::Shift::Left, 3));
+    s.i(AddressOf(B, Data::Global(Global::FreeLists)));
+    s.i(Int(IntOp::Add));
+    s.i(StoreSlot(4, A));
+    s.i(Jump(link));
+    s.i(Mark(large));
+    s.i(AddressOf(A, Data::Global(Global::FreeLarge)));
+    s.i(StoreSlot(4, A));
+    // The block's link is the old head; the head is the block.
+    s.i(Mark(link));
+    s.i(LoadSlot(A, 4));
+    s.i(Load {
+        to: B,
+        base: A,
+        offset: 0,
+    });
+    s.i(LoadArg(A, 1));
+    s.i(Store {
+        base: A,
+        offset: 0,
+        from: B,
+    });
+    s.i(LoadSlot(B, 4));
+    s.i(Store {
+        base: B,
+        offset: 0,
+        from: A,
+    });
+    s.finish("free", 1, 4)
 }
 
 fn fail_memory() -> Function {
@@ -287,6 +362,7 @@ pub fn routines() -> Vec<Function> {
         heap_init(),
         tables_init(),
         alloc(),
+        free(),
         fail_memory(),
         stack_limit(),
         stack_init(),

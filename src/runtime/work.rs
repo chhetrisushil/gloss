@@ -150,6 +150,15 @@ mod tests {
     }
 
     #[test]
+    fn free_never_calls_anything() {
+        // `free` is a leaf in every build: it can never join a call cycle, whatever calls it.
+        for backend in [Backend::Real, Backend::Test, Backend::Trace] {
+            let g = graph(backend);
+            assert_eq!(g.get("free"), Some(&Vec::new()), "{backend:?}");
+        }
+    }
+
+    #[test]
     fn no_runtime_routine_recurses() {
         for backend in [Backend::Real, Backend::Test, Backend::Trace] {
             let g = graph(backend);
