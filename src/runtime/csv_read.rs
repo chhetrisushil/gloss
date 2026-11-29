@@ -851,8 +851,8 @@ pub(super) mod tests {
 
     #[test]
     fn a_file_of_commas_takes_under_48_bytes_of_heap_per_byte() {
-        // Before the cells shared one scratch text it was 74: a 24-byte builder and a
-        // 24-byte text for each cell, on top of a list slot.
+        // Before the cells shared one scratch text it was about 90 with block headers (74
+        // before them): a builder and a text for each cell, on top of a list slot.
         let n = 20000;
         let bytes = heap_for_one_row(",".repeat(n).as_bytes());
         assert!(

@@ -52,11 +52,20 @@ fn heap_init() -> Function {
 
 /// `alloc(bytes, line)`: the address of `bytes` zeroed bytes (at least 8, rounded up to a
 /// multiple of 8), right after a header word holding count 1 and the whole block's size in
-/// 8-byte units. Slots: 1 the whole size (header included), 2 the size of a new piece, 3 the
-/// block's address (the header).
+/// 8-byte units. A request whose block (`bytes` and the header) fits a class of 16, 32, ...
+/// 4096 bytes gets a block of the smallest such class, the head of that class's free list if
+/// there is one. A bigger request gets the first block on `FreeLarge` that is big enough (it
+/// keeps its own size: no splitting), else a block of its own size rounded to 8. With nothing
+/// to reuse, the block is bumped from the heap. A reused block is zeroed first.
+/// Slots: 1 the whole size (header included), 2 the size of a new piece, 3 the block's address
+/// (the header's, when bumped; the payload's, when reused), 4 the address of the word that holds
+/// the block, `FreeLarge` or a class's head or the link of the block before it, 5 the class
+/// number, then the bytes of the payload still to zero.
 fn alloc() -> Function {
     let mut s = Asm::default();
     let (nonzero, fits, big, mapped, bad) = (s.label(), s.label(), s.label(), s.label(), s.label());
+    let (large, top, found, search, take) = (s.label(), s.label(), s.label(), s.label(), s.label());
+    let (zero, zeroed, bump) = (s.label(), s.label(), s.label());
     // A negative size, or one whose block would not fit the header's size field, is out of
     // memory.
     s.i(LoadArg(A, 1));
@@ -73,7 +82,112 @@ fn alloc() -> Function {
     s.i(Mark(nonzero));
     s.i(AddImm(A, HEADER as i32));
     s.i(StoreSlot(1, A));
-    // It fits when the room left, `heap_end - heap_next`, is at least the size.
+    s.i(Const(B, BIGGEST_CLASS));
+    s.jump_if(Gt, large);
+    // The class: the number of doublings from 16 bytes to the first size that holds the block.
+    s.i(Const(A, 16));
+    s.i(Const(B, 0));
+    s.i(StoreSlot(5, B));
+    s.i(Mark(top));
+    s.i(LoadSlot(B, 1));
+    s.jump_if(Ge, found);
+    s.i(Shift(crate::ir::Shift::Left, 1));
+    s.i(LoadSlot(B, 5));
+    s.i(AddImm(B, 1));
+    s.i(StoreSlot(5, B));
+    s.i(Jump(top));
+    s.i(Mark(found));
+    s.i(StoreSlot(1, A));
+    s.i(LoadSlot(A, 5));
+    s.i(Shift(crate::ir::Shift::Left, 3));
+    s.i(AddressOf(B, Data::Global(Global::FreeLists)));
+    s.i(Int(IntOp::Add));
+    s.i(StoreSlot(4, A));
+    s.i(Jump(search));
+    s.i(Mark(large));
+    s.i(AddressOf(A, Data::Global(Global::FreeLarge)));
+    s.i(StoreSlot(4, A));
+    // Walk the list from the word in slot 4: no block left means bump a new one, and the first
+    // block that is big enough is taken (every block on a class's list is exactly its size).
+    s.i(Mark(search));
+    s.i(LoadSlot(A, 4));
+    s.i(Load {
+        to: B,
+        base: A,
+        offset: 0,
+    });
+    s.i(Const(A, 0));
+    s.jump_if(Eq, bump);
+    s.i(StoreSlot(3, B));
+    s.i(Load {
+        to: A,
+        base: B,
+        offset: -(HEADER as i32),
+    });
+    s.i(Shift(crate::ir::Shift::RightLogical, 32));
+    s.i(Shift(crate::ir::Shift::Left, 3));
+    s.i(LoadSlot(B, 1));
+    s.jump_if(Ge, take);
+    s.i(LoadSlot(A, 3));
+    s.i(StoreSlot(4, A));
+    s.i(Jump(search));
+    // Unlink the block, zero its payload, and give it a count of 1.
+    s.i(Mark(take));
+    s.i(LoadSlot(B, 3));
+    s.i(Load {
+        to: A,
+        base: B,
+        offset: 0,
+    });
+    s.i(LoadSlot(B, 4));
+    s.i(Store {
+        base: B,
+        offset: 0,
+        from: A,
+    });
+    s.i(LoadSlot(B, 3));
+    s.i(Load {
+        to: A,
+        base: B,
+        offset: -(HEADER as i32),
+    });
+    s.i(Shift(crate::ir::Shift::RightLogical, 32));
+    s.i(Shift(crate::ir::Shift::Left, 3));
+    s.i(AddImm(A, -(HEADER as i32)));
+    s.i(StoreSlot(5, A));
+    s.i(Mark(zero));
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, 0));
+    s.jump_if(Le, zeroed);
+    s.i(AddImm(A, -8));
+    s.i(StoreSlot(5, A));
+    s.i(LoadSlot(B, 3));
+    s.i(Int(IntOp::Add));
+    s.i(Const(B, 0));
+    s.i(Store {
+        base: A,
+        offset: 0,
+        from: B,
+    });
+    s.i(Jump(zero));
+    s.i(Mark(zeroed));
+    s.i(LoadSlot(B, 3));
+    s.i(Load {
+        to: A,
+        base: B,
+        offset: -(HEADER as i32),
+    });
+    s.i(AddImm(A, 1));
+    s.i(Store {
+        base: B,
+        offset: -(HEADER as i32),
+        from: A,
+    });
+    s.i(Move { to: A, from: B });
+    s.i(Return);
+    // Nothing to reuse. It fits when the room left, `heap_end - heap_next`, is at least the
+    // size.
+    s.i(Mark(bump));
     s.gload(A, Global::HeapEnd);
     s.gload(B, Global::HeapNext);
     s.i(Int(IntOp::Sub));
@@ -117,7 +231,7 @@ fn alloc() -> Function {
     s.i(Move { to: A, from: B });
     s.i(AddImm(A, HEADER as i32));
     s.i(Return);
-    s.finish("alloc", 2, 3)
+    s.finish("alloc", 2, 5)
 }
 
 /// `free(block)`: gives a block back. Its count becomes 0 (its size stays), and it is pushed
