@@ -1,0 +1,7 @@
+feature start
+  show 1
+
+test "a grid changes in place"
+  set grid to list of (list of 1, 2), (list of 3, 4)
+  set item 1 of item 2 of grid to 9
+  expect item 1 of item 2 of grid is 3
