@@ -9,15 +9,15 @@ fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
     s.i(Load { to, base, offset });
 }
 
-fn store(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
+pub(super) fn store(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
     s.i(Store { base, offset, from });
 }
 
-fn load_byte(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
+pub(super) fn load_byte(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
     s.i(LoadByte { to, base, offset });
 }
 
-fn store_byte(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
+pub(super) fn store_byte(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
     s.i(StoreByte { base, offset, from });
 }
 

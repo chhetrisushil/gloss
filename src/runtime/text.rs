@@ -1,7 +1,8 @@
 //! Comparing text.
 
 use super::asm::Asm;
-use crate::ir::Cond::{Ge, Le, Ne};
+use super::core::{HEADER, IMMORTAL};
+use crate::ir::Cond::{Eq, Ge, Le, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{Function, Inst::*, IntOp};
 
@@ -63,13 +64,35 @@ fn text_equal() -> Function {
     s.finish("text_equal", 2, 3)
 }
 
+/// `drop_text(text)`: frees `text` unless it is 0 or a text constant (an immortal header), the
+/// two things a text that is given up can be that `free` must not take.
+fn drop_text() -> Function {
+    let mut s = Asm::default();
+    let done = s.label();
+    s.i(LoadArg(A, 1));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, done);
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: -(HEADER as i32),
+    });
+    s.i(Shift(crate::ir::Shift::Left, 32));
+    s.i(Shift(crate::ir::Shift::RightLogical, 32));
+    s.i(Const(B, IMMORTAL));
+    s.jump_if(Eq, done);
+    s.push_arg(1);
+    s.call("free");
+    s.i(Mark(done));
+    s.finish("drop_text", 1, 0)
+}
+
 /// `grow_text(old, len, room, line)`: a new text with room for `2 * room` bytes whose first
-/// `len` bytes are those of `old`; its length word is left for the caller to set. Callers keep
-/// `len <= 2 * room`, the capacity of the new text (`len <= room` for a growing builder; the
-/// exact-size copy of a cell in `csv_read_cell` passes `room = (len + 1) / 2` and relies on
-/// the wider bound). It allocates `2 * room + 8` bytes, so a `room` above 2^60 asks `alloc` for -1,
-/// which is failure 10 like any size it refuses. Slots: 1 the new text, 2 how many bytes
-/// are copied.
+/// `len` bytes are those of `old`, which it then frees (`drop_text`: `old` may be 0 or a
+/// constant); its length word is left for the caller to set, and the caller must keep nothing
+/// that points at `old`. Callers keep `len <= 2 * room`, the capacity of the new text. It
+/// allocates `2 * room + 8` bytes, so a `room` above 2^60 asks `alloc` for -1, which is
+/// failure 10 like any size it refuses. Slots: 1 the new text, 2 how many bytes are copied.
 fn grow_text() -> Function {
     let mut s = Asm::default();
     let (small, asked, again, copied) = (s.label(), s.label(), s.label(), s.label());
@@ -115,11 +138,13 @@ fn grow_text() -> Function {
     s.i(StoreSlot(2, A));
     s.i(Jump(again));
     s.i(Mark(copied));
+    s.push_arg(1);
+    s.call("drop_text");
     s.i(LoadSlot(A, 1));
     s.i(Return);
     s.finish("grow_text", 4, 2)
 }
 
 pub fn routines() -> Vec<Function> {
-    vec![text_equal(), grow_text()]
+    vec![text_equal(), drop_text(), grow_text()]
 }
