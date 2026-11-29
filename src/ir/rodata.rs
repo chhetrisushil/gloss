@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use crate::runtime::IMMORTAL;
+
 use super::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH, Desc, Module};
 
 /// The read-only bytes and where each text and descriptor starts in them.
@@ -51,6 +53,8 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
     let mut bytes = Vec::new();
     let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
     let add_text = |bytes: &mut Vec<u8>, text: &[u8]| -> usize {
+        // The header's count is `IMMORTAL` and its size field 0; the text's address is `len`'s.
+        push_word(bytes, IMMORTAL as u64);
         let start = bytes.len();
         push_word(bytes, text.len() as u64);
         bytes.extend_from_slice(text);
@@ -143,8 +147,8 @@ mod tests {
         let r = rodata(&m, 0x1000);
         let at = |offset: usize| 0x1000 + offset as u64;
         // `amount` is reused; `E` and `name` follow it.
-        assert_eq!(r.texts, vec![0]);
-        let (e, name) = (16, 32);
+        assert_eq!(r.texts, vec![8]);
+        let (e, name) = (32, 56);
         assert_eq!(word(&r, e), 1);
         assert_eq!(&r.bytes[e + 8..e + 9], b"E");
         assert_eq!(&r.bytes[name + 8..name + 12], b"name");
@@ -154,11 +158,34 @@ mod tests {
         assert_eq!(word(&r, d + 16), 2);
         assert_eq!(word(&r, d + 24), at(name));
         assert_eq!(word(&r, d + 32), at(r.descs[text as usize]));
-        assert_eq!(word(&r, d + 40), at(0));
+        assert_eq!(word(&r, d + 40), at(8));
         assert_eq!(word(&r, d + 48), at(r.descs[number as usize]));
         let l = r.descs[list as usize];
         assert_eq!((word(&r, l), word(&r, l + 8)), (4, at(d)));
         assert_eq!(r.bytes.len(), l + 16);
+    }
+
+    #[test]
+    fn a_text_constant_is_immortal() {
+        let mut m = Module::default();
+        m.text(b"hello");
+        m.text(b"");
+        let number = m.desc(Desc::Number);
+        let record = m.desc(Desc::Record {
+            name: "E".into(),
+            fields: vec![("name".into(), number)],
+        });
+        let r = rodata(&m, 0x1000);
+        let mut names: Vec<usize> = r.texts.clone();
+        let d = r.descs[record as usize];
+        names.extend([word(&r, d + 8), word(&r, d + 24)].map(|a| a as usize - 0x1000));
+        for at in names {
+            // `[count IMMORTAL, size 0][len][bytes]`, and the address points at `len`.
+            assert_eq!(word(&r, at - 8), 0xFFFF_FFFF);
+        }
+        assert_eq!(word(&r, r.texts[0]), 5);
+        assert_eq!(&r.bytes[r.texts[0] + 8..r.texts[0] + 13], b"hello");
+        assert_eq!(word(&r, r.texts[1]), 0);
     }
 
     #[test]
@@ -169,8 +196,8 @@ mod tests {
         let (a, b) = (m.desc(Desc::Maybe(number)), m.desc(Desc::Maybe(list)));
         let r = rodata(&m, 0x2000);
         let at = |offset: usize| 0x2000 + offset as u64;
-        // The names `number` and `list of number` come first, 16 and 24 bytes.
-        let (n, l) = (0, 16);
+        // The names `number` and `list of number` come first, 24 and 32 bytes with headers.
+        let (n, l) = (8, 32);
         assert_eq!(&r.bytes[n + 8..n + 14], b"number");
         assert_eq!(&r.bytes[l + 8..l + 22], b"list of number");
         for (d, inner, name) in [(a, number, n), (b, list, l)] {
@@ -199,11 +226,12 @@ mod tests {
         let base = 0x4000;
         let r = rodata(&m, base);
         let at = |i: usize| base + r.descs[i] as u64;
-        // The names `R`, `a` and `b` come first, 16 bytes each; then the descriptors in order.
-        assert_eq!(r.descs, vec![48, 64, 64 + 56, 64 + 64]);
+        // The names `R`, `a` and `b` come first, 24 bytes each with their headers; then the descriptors
+        // in order.
+        assert_eq!(r.descs, vec![72, 88, 88 + 56, 88 + 64]);
         let (list, rec) = (r.descs[0], r.descs[1]);
         assert_eq!((word(&r, list), word(&r, list + 8)), (4, at(1)));
-        let want = [3, base, 2, base + 16, at(2), base + 32, at(3)];
+        let want = [3, base + 8, 2, base + 32, at(2), base + 56, at(3)];
         for (i, w) in want.iter().enumerate() {
             assert_eq!(word(&r, rec + 8 * i), *w, "word {i}");
         }

@@ -11,6 +11,7 @@ mod copy;
 #[cfg(test)]
 mod copy_tests;
 mod core;
+pub use self::core::{HEADER, IMMORTAL};
 mod csv_cells;
 mod csv_header;
 mod csv_read;

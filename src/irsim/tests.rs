@@ -561,7 +561,7 @@ fn jump_if_without_a_compare_panics() {
 }
 
 #[test]
-#[should_panic(expected = "0x10000000")]
+#[should_panic(expected = "0x10000008")]
 fn writing_a_text_panics() {
     let mut m = single(vec![
         AddressOf(B, Data::Text(0)),

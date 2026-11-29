@@ -5,6 +5,8 @@ use crate::ir::Cond::{Eq, Ge, Gt, Le, Lt, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{Function, Global, Inst::*, IntOp, Label, Prim};
 
+/// The count that means "never counted and never freed" (text constants in read-only data).
+pub const IMMORTAL: i64 = 0xFFFF_FFFF;
 /// The bytes of a block's header word: the count in bits 0 to 31, and the whole block's size
 /// (header included) in 8-byte units in bits 32 to 63.
 pub const HEADER: i64 = 8;
