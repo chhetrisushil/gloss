@@ -3,11 +3,15 @@
 use super::asm::Asm;
 use super::copy::load;
 use super::values::out_const;
-use super::values::{pop_work, push_show};
-use super::{JSON_BRACE, JSON_NO, JSON_NUMBER, JSON_NUMBER_END, JSON_TEXT, JSON_YES};
-use crate::ir::Cond::{Eq, Ne};
+use super::values::{ENTRY_SHOW, kind_of, pop_work, push_resume, push_show};
+use super::values::{field, field_name};
+use super::{
+    JSON_BRACE, JSON_COLON, JSON_COMMA, JSON_FIELDS, JSON_NO, JSON_NUMBER, JSON_NUMBER_END,
+    JSON_RECORD, JSON_RECORD_END, JSON_TEXT, JSON_YES,
+};
+use crate::ir::Cond::{Eq, Ge, Ne};
 use crate::ir::Reg::{A, B};
-use crate::ir::{DESC_TEXT, DESC_TRUTH};
+use crate::ir::{DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, Inst::*};
 
 /// `json_scalar(value, desc)`: a number, text or truth as a typed JSON value. It never calls
@@ -66,7 +70,33 @@ fn json_scalar() -> Function {
 /// push, 10 its descriptor, 12 a list's items.
 fn json_walk() -> Function {
     let mut s = Asm::default();
-    let (reuse, made, again, done) = (s.label(), s.label(), s.label(), s.label());
+    let (
+        reuse,
+        made,
+        again,
+        done,
+        resume,
+        record,
+        items,
+        resume_record,
+        record_end,
+        close,
+        comma,
+        defer,
+    ) = (
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+        s.label(),
+    );
     s.i(AddressOf(A, Data::Global(Global::JsonWork)));
     s.i(StoreSlot(2, A));
     load(&mut s, A, A, 0);
@@ -104,12 +134,78 @@ fn json_walk() -> Function {
     s.i(Const(B, 0));
     s.jump_if(Eq, done);
     pop_work(&mut s, 5);
+    s.i(LoadSlot(A, 5));
+    s.i(Const(B, ENTRY_SHOW));
+    s.jump_if(Ne, resume);
     for slot in [4, 3, 5] {
         pop_work(&mut s, slot);
     }
+    kind_of(&mut s, 3);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Eq, record);
     s.push_slot(4);
     s.push_slot(3);
     s.call("json_scalar");
+    s.i(Jump(again));
+    s.i(Mark(record));
+    out_const(&mut s, JSON_RECORD);
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 8);
+    s.i(Push(A));
+    s.call("json_text");
+    out_const(&mut s, JSON_FIELDS);
+    // One entry stands for all of a container's elements, from index 0.
+    s.i(Mark(items));
+    s.i(Const(A, 0));
+    s.i(StoreSlot(6, A));
+    push_resume(&mut s);
+    s.i(Jump(again));
+    // `continue container at index`: writes elements from the index on, scalars at once. At the
+    // first one that is not a scalar it leaves an entry for the elements after it, then the
+    // element itself on top, and goes on from the work list.
+    s.i(Mark(resume));
+    for slot in [4, 3, 5, 6] {
+        pop_work(&mut s, slot);
+    }
+    s.i(Mark(resume_record));
+    s.i(LoadSlot(A, 3));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(7, A));
+    s.i(Mark(record_end));
+    s.i(LoadSlot(A, 6));
+    s.i(LoadSlot(B, 7));
+    s.jump_if(Ge, close);
+    field(&mut s, 6);
+    s.i(LoadSlot(A, 6));
+    s.i(Const(B, 0));
+    s.jump_if(Eq, comma);
+    out_const(&mut s, JSON_COMMA);
+    s.i(Mark(comma));
+    field_name(&mut s, 6);
+    s.i(Push(A));
+    s.call("json_text");
+    out_const(&mut s, JSON_COLON);
+    // Slot 8 holds the element and slot 10 its descriptor; a record's field set slot 10 above.
+    kind_of(&mut s, 10);
+    s.i(Const(B, i64::from(DESC_RECORD)));
+    s.jump_if(Ge, defer);
+    s.push_slot(8);
+    s.push_slot(10);
+    s.call("json_scalar");
+    s.i(LoadSlot(A, 6));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(6, A));
+    s.i(Jump(record_end));
+    s.i(Mark(defer));
+    s.i(LoadSlot(A, 6));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(6, A));
+    push_resume(&mut s);
+    push_show(&mut s, 0, 8, 10);
+    s.i(Jump(again));
+    // The end of a container: `}}` for a record, `]}` for a list.
+    s.i(Mark(close));
+    out_const(&mut s, JSON_RECORD_END);
     s.i(Jump(again));
     s.i(Mark(done));
     s.finish("json_walk", 3, 12)
