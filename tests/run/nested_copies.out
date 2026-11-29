@@ -4,3 +4,7 @@ Pair with nums (list of 1, 2), size 1
 Pair with nums (list of 1, 2, 3), size 6
 different
 same
+Cell with value 1, next (Cell with value 2, next nothing)
+Cell with value 1, next (Cell with value 9, next nothing)
+list of (Cell with value 1, next (Cell with value 2, next nothing))
+list of (Cell with value 5, next (Cell with value 8, next nothing))

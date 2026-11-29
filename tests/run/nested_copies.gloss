@@ -1,3 +1,7 @@
+record Cell
+  value as number
+  next as Cell or nothing
+
 record Pair
   nums as list of number
   size as number
@@ -22,3 +26,17 @@ feature start
   set b to a
   if a is b
     show "same"
+
+  set c to Cell with value 1, next (Cell with value 2, next nothing)
+  set d to c
+  if next of d is not nothing
+    set value of next of d to 9
+  show c
+  show d
+  set cells to list of c
+  set moved to cells
+  set value of item 1 of moved to 5
+  if next of item 1 of moved is not nothing
+    set value of next of item 1 of moved to 8
+  show cells
+  show moved

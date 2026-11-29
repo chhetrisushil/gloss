@@ -20,6 +20,13 @@ test "a copied record stays apart"
   set value of d to 9
   expect value of c is 1
   expect value of d is 9
+  set e to Cell with value 1, next (Cell with value 2, next nothing)
+  set f to Cell with value 1, next (Cell with value 2, next nothing)
+  expect e is f
+  expect e is c
+  if next of e is not nothing
+    expect value of next of e is 2
+  expect next of e is next of f
 
 test "the end of a list is nothing"
   set c to Cell with value 1, next nothing
