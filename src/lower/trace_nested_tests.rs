@@ -88,6 +88,24 @@ fn a_set_of_a_maybe_field_writes_the_value_or_nothing() {
 }
 
 #[test]
+fn a_check_does_not_read_through_nothing() {
+    let text = format!(
+        "{CELL}feature start\n  set c to nothing as Cell\n  \
+         if c is not nothing and value of c is 3\n    show \"yes\"\n"
+    );
+    let out = traced(&text);
+    let check = out.lines().find(|l| l.contains("\"check\"")).unwrap();
+    let values = check
+        .split("\"values\":")
+        .nth(1)
+        .unwrap()
+        .split(",\"result\"")
+        .next()
+        .unwrap();
+    assert_eq!(values, "{\"c\":{\"nothing\":\"Cell\"}}");
+}
+
+#[test]
 fn a_maybe_number_is_written_through_its_box() {
     let text = "record R\n  score as number or nothing\n\nfeature start\n  set r to R with score 5\n  \
                 if score of r is not nothing\n    add 1 to score of r\n";

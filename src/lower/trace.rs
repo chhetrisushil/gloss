@@ -374,15 +374,27 @@ impl Lowerer<'_> {
             _ => false,
         };
         if read {
-            let text = print::expr(e);
-            if !out.iter().any(|(t, _)| *t == text) {
-                out.push((text, e));
+            // A read through `nothing` would load through 0 (F6), so the event leaves it out.
+            if !self.reads_through_nothing(e) {
+                let text = print::expr(e);
+                if !out.iter().any(|(t, _)| *t == text) {
+                    out.push((text, e));
+                }
             }
             return;
         }
         for child in crate::ast::walk::children(e) {
             self.condition_values(child, out);
         }
+    }
+
+    /// Whether reading `e` goes through a `T or nothing`: it holds an expression the checker
+    /// narrowed (it is not nothing only where a check proved it), or it is a field of one.
+    fn reads_through_nothing(&self, e: &Expr) -> bool {
+        let of_maybe = matches!(&e.kind, ExprKind::FieldOf { of, .. }
+            if matches!(self.types.expr_types[of.id.0 as usize], Some(Ty::Maybe(_))));
+        let narrowed = |x: &Expr| self.types.narrowed.contains(&x.id);
+        of_maybe || narrowed(e) || crate::ast::walk::children(e).into_iter().any(narrowed)
     }
 
     /// A hidden slot for a loop's turn number in a trace build (none otherwise, so a real
