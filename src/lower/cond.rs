@@ -22,6 +22,20 @@ impl Lowerer<'_> {
                 self.emit(Inst::Const(Reg::A, i64::from(*v)));
                 Ok(())
             }
+            // `x is nothing` and `x is not nothing` compare with 0 and call nothing.
+            ExprKind::Compare { op, left, right } if is_nothing(left) != is_nothing(right) => {
+                let other = if is_nothing(right) { left } else { right };
+                self.compare_with_nothing(*op == CompareOp::IsNot, other)
+            }
+            // A value that may be nothing is compared by its parts, by its `Maybe` descriptor.
+            ExprKind::Compare { op, left, right }
+                if self
+                    .maybe_type(left)
+                    .or_else(|| self.maybe_type(right))
+                    .is_some() =>
+            {
+                self.compare_values(*op == CompareOp::IsNot, left, right)
+            }
             ExprKind::Compare { op, left, right }
                 if self.is_number(left) || self.is_truth(left) =>
             {
@@ -59,6 +73,23 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// `other` is 0 or not.
+    fn compare_with_nothing(&mut self, negate: bool, other: &Expr) -> Result<(), Diagnostic> {
+        self.expr(other)?;
+        self.emit(Inst::Const(Reg::B, 0));
+        self.emit(Inst::Compare);
+        self.emit(Inst::SetIf(if negate { Cond::Ne } else { Cond::Eq }));
+        Ok(())
+    }
+
+    /// The type of `e` when it may be nothing.
+    pub fn maybe_type(&self, e: &Expr) -> Option<Ty> {
+        match self.types.expr_types.get(e.id.0 as usize) {
+            Some(Some(ty @ Ty::Maybe(_))) => Some(ty.clone()),
+            _ => None,
+        }
+    }
+
     /// Both texts are pushed for `text_equal`; `is not` flips its answer.
     fn compare_text(&mut self, negate: bool, left: &Expr, right: &Expr) -> Result<(), Diagnostic> {
         self.expr(left)?;
@@ -84,8 +115,11 @@ impl Lowerer<'_> {
         left: &Expr,
         right: &Expr,
     ) -> Result<(), Diagnostic> {
-        let ty = self.types.expr_types[left.id.0 as usize].clone();
-        let desc = self.type_desc(&ty.expect("the checker typed the left side"));
+        let ty = match self.maybe_type(left).or_else(|| self.maybe_type(right)) {
+            Some(maybe) => maybe,
+            None => self.expr_ty(left),
+        };
+        let desc = self.type_desc(&ty);
         self.expr(left)?;
         self.emit(Inst::Push(Reg::A));
         self.expr(right)?;
@@ -220,5 +254,14 @@ impl Lowerer<'_> {
         self.emit(Inst::Jump(top));
         self.emit(Inst::Mark(end));
         Ok(())
+    }
+}
+
+/// Whether `e` is the literal `nothing`, however it is parenthesised.
+fn is_nothing(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Nothing(_) => true,
+        ExprKind::Paren(inner) => is_nothing(inner),
+        _ => false,
     }
 }

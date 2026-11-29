@@ -45,6 +45,7 @@ impl Lowerer<'_> {
                 value,
             } if self.is_number(value)
                 || self.is_truth(value)
+                || self.may_be_nothing(value)
                 || self.is_text(value)
                 || self.record_type(value).is_some()
                 || self.list_item_type(value).is_some() =>
@@ -245,6 +246,14 @@ impl Lowerer<'_> {
         )
     }
 
+    /// Whether `e` is `nothing` or a value that may be.
+    pub fn may_be_nothing(&self, e: &Expr) -> bool {
+        matches!(
+            self.types.expr_types.get(e.id.0 as usize),
+            Some(Some(Ty::Maybe(_) | Ty::NothingLit))
+        )
+    }
+
     pub fn is_text(&self, e: &Expr) -> bool {
         matches!(
             self.types.expr_types.get(e.id.0 as usize),
@@ -279,6 +288,9 @@ impl Lowerer<'_> {
             }
             _ if self.list_item_type(item).is_some() => {
                 self.show_list(&self.list_item_type(item).expect("just checked"));
+            }
+            _ if self.maybe_type(item).is_some() => {
+                self.show_typed(&self.maybe_type(item).expect("just checked"));
             }
             _ => {
                 return Err(Diagnostic::error(
