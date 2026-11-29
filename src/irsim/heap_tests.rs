@@ -1,8 +1,9 @@
 //! The leak check: what it reports at an exit with status 0.
 
+use super::heap::{Heap, heap_check};
 use super::{Faults, Files, Outcome, run_checked};
 use crate::ir::{
-    Data, Function, Global, Inst,
+    Data, Desc, Function, Global, Inst,
     Inst::*,
     Module, Prim,
     Reg::{A, B},
@@ -100,9 +101,8 @@ fn lowered(text: &str, tests: bool, files: &mut Files) -> Outcome {
 }
 
 /// The test runner's parent leaks the two count texts it prints ("0" passed and "0" failed)
-/// until lowering releases them, so it always reports 2. A child is checked first and its report
-/// is kept: a test that leaks one text (`show 5 as text`) is reported as 1, whether it runs first
-/// or second.
+/// until lowering releases them. Every complaint is kept: a child's names its test and comes
+/// first, the parent's follows, and the counts are summed in a last line.
 #[test]
 fn each_test_child_is_checked() {
     let tests = |one: &str, two: &str| {
@@ -110,16 +110,23 @@ fn each_test_child_is_checked() {
         format!("{head}test \"a\"\n  {one}\n\ntest \"b\"\n  {two}\n")
     };
     let leak = "show 5 as text";
-    let clean = tests("show 1", "show 2");
-    let first = tests(leak, "show 2");
-    let second = tests("show 1", leak);
     let report = |text: &str| lowered(text, true, &mut Files::default()).heap.unwrap();
-    assert_eq!(
-        report(&clean),
-        "heap check: 2 blocks leaked, 0 freed while still held"
-    );
-    let one = "heap check: 1 blocks leaked, 0 freed while still held";
-    assert_eq!((report(&first), report(&second)), (one.into(), one.into()));
+    let line =
+        |n: u32, who: &str| format!("heap check{who}: {n} blocks leaked, 0 freed while still held");
+    let parent = line(2, "");
+    assert_eq!(report(&tests("show 1", "show 2")), parent);
+    let first = [line(1, " in test \"a\""), parent.clone(), line(3, "")];
+    assert_eq!(report(&tests(leak, "show 2")), first.join("\n"));
+    let second = [line(1, " in test \"b\""), parent.clone(), line(3, "")];
+    assert_eq!(report(&tests("show 1", leak)), second.join("\n"));
+    // Both children leak: neither is lost, and the sum counts both.
+    let both = [
+        line(1, " in test \"a\""),
+        line(1, " in test \"b\""),
+        parent,
+        line(4, ""),
+    ];
+    assert_eq!(report(&tests(leak, leak)), both.join("\n"));
 }
 
 /// A block freed twice that a root still reaches is one block held, plus the one extra free.
@@ -139,6 +146,62 @@ fn a_reached_block_freed_twice_counts_once() {
     let body = [alloc(1), free(1), free(1), reach(1)].concat();
     let want = "heap check: 0 blocks leaked, 1 freed while still held";
     assert_eq!(heap_of(1, body, 0), (0, Some(want.to_string())));
+}
+
+/// Builds the blocks of one table of `Rec { box: number or nothing, grid: list of list of
+/// number }` in memory and runs the check on them: with the table's descriptor recorded, a
+/// `Maybe` number's box and every block of the nested lists are reached; a block nothing
+/// reaches is the one leak.
+#[test]
+fn a_box_and_nested_lists_are_reached_by_kind() {
+    use crate::irsim::machine::Machine;
+    let mut m = Module::default();
+    let number = m.desc(Desc::Number);
+    let maybe = m.desc(Desc::Maybe(number));
+    let row = m.desc(Desc::List(number));
+    let grid = m.desc(Desc::List(row));
+    let fields = vec![("box".to_string(), maybe), ("grid".to_string(), grid)];
+    let rec = m.desc(Desc::Record {
+        name: "Rec".into(),
+        fields,
+    });
+    m.table_records = vec![Some(rec)];
+    let init = vec![Enter(0), Const(A, 16), Call("list_new".into()), Return];
+    let f = Function {
+        name: "tables_init".into(),
+        params: 0,
+        slots: 0,
+        body: init,
+    };
+    m.functions.push(f);
+    let mut machine = Machine::new(&m);
+    let mut heap = Heap::default();
+    // Addresses of the blocks, each at least 64 bytes apart.
+    let at = |n: u64| 0x4000_0000_0000 + 64 * n;
+    let mut put = |block: u64, words: &[u64]| {
+        heap.allocated(block);
+        for (i, w) in words.iter().enumerate() {
+            machine.memory.write(block + 8 * i as u64, *w as i64);
+        }
+    };
+    let (tables, list, items, record, boxed) = (at(1), at(2), at(3), at(4), at(5));
+    let (grid_list, grid_items, row_list, row_items) = (at(6), at(7), at(8), at(9));
+    put(tables, &[list, 1]);
+    put(list, &[1, 4, items]);
+    put(items, &[record]);
+    put(record, &[boxed, grid_list]);
+    put(boxed, &[7]);
+    put(grid_list, &[1, 4, grid_items]);
+    put(grid_items, &[row_list]);
+    put(row_list, &[1, 4, row_items]);
+    put(row_items, &[3]);
+    let tables_word = machine.memory.address_of(Data::Global(Global::Tables));
+    machine.memory.write(tables_word, tables as i64);
+    machine.heap = Some(heap);
+    assert_eq!(heap_check(&machine), Ok(()));
+    machine.heap.as_mut().unwrap().allocated(at(20));
+    let want = "heap check: 1 blocks leaked, 0 freed while still held";
+    assert_eq!(heap_check(&machine), Err(want.to_string()));
 }
 
 const ROWS: &str = "record Row\n  n as number\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  load rows\n  show count of rows\n";

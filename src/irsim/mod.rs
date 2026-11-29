@@ -139,7 +139,7 @@ fn run_inner(
         status,
         writes: machine.writes,
         open_fds: machine.fds.keys().copied().collect(),
-        heap: machine.heap.and_then(|h| h.verdict),
+        heap: machine.heap.and_then(|h| h.report()),
         files: machine.files,
     }
 }
