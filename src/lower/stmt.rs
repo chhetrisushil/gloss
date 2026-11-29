@@ -55,19 +55,7 @@ impl Lowerer<'_> {
                     self.set_event(s.line, name, false);
                 }
                 // P7: the new value is stored first, then the old one is released.
-                let slot = self.slots[name];
-                let target = Target::Var(name.clone());
-                if matches!(self.declared_ty(&target), Ty::Number | Ty::Truth) {
-                    self.emit(Inst::StoreSlot(slot, Reg::A));
-                    return Ok(());
-                }
-                self.emit(Inst::Move {
-                    to: Reg::B,
-                    from: Reg::A,
-                });
-                self.emit(Inst::LoadSlot(Reg::A, slot));
-                self.emit(Inst::StoreSlot(slot, Reg::B));
-                self.release_old(&target);
+                self.replace_slot(self.slots[name], &Target::Var(name.clone()));
                 Ok(())
             }
             StmtKind::Append { value, target } => {
@@ -240,9 +228,28 @@ impl Lowerer<'_> {
             }
         }
         let Some((at, _)) = cell else {
-            self.emit(Inst::StoreSlot(self.slots[target.root()], Reg::A));
+            // The old box is released after the new one is stored (P7, R15).
+            self.replace_slot(self.slots[target.root()], target);
             return Ok(());
         };
+        let old = if boxed { self.new_temp() } else { 0 };
+        if boxed {
+            self.emit(Inst::Move {
+                to: Reg::B,
+                from: Reg::A,
+            });
+            self.emit(Inst::LoadSlot(Reg::A, at));
+            self.emit(Inst::Load {
+                to: Reg::A,
+                base: Reg::A,
+                offset: 0,
+            });
+            self.emit(Inst::StoreSlot(old, Reg::A));
+            self.emit(Inst::Move {
+                to: Reg::A,
+                from: Reg::B,
+            });
+        }
         self.emit(Inst::Move {
             to: Reg::B,
             from: Reg::A,
@@ -253,6 +260,10 @@ impl Lowerer<'_> {
             offset: 0,
             from: Reg::B,
         });
+        if boxed {
+            self.emit(Inst::LoadSlot(Reg::A, old));
+            self.release_old(target);
+        }
         Ok(())
     }
 
