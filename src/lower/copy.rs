@@ -145,6 +145,22 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// Stores the owned value in `a` into frame `slot`, then releases what the slot held, by
+    /// `target`'s declared type (P7). A number or truth slot holds no block, so it is just stored.
+    pub fn replace_slot(&mut self, slot: u32, target: &Target) {
+        if matches!(self.declared_ty(target), Ty::Number | Ty::Truth) {
+            self.emit(Inst::StoreSlot(slot, Reg::A));
+            return;
+        }
+        self.emit(Inst::Move {
+            to: Reg::B,
+            from: Reg::A,
+        });
+        self.emit(Inst::LoadSlot(Reg::A, slot));
+        self.emit(Inst::StoreSlot(slot, Reg::B));
+        self.release_old(target);
+    }
+
     /// Releases the old value of `target`, in `a`, by the descriptor of its declared type.
     pub fn release_old(&mut self, target: &Target) {
         let ty = self.declared_ty(target);
@@ -308,5 +324,62 @@ mod tests {
         let (_, o) = run(text);
         assert_eq!(o.stdout, b"R with n 5\n4\n");
         assert!(nothing_freed_held(&o), "{:?}", o.heap);
+    }
+
+    fn leaked(o: &Outcome) -> String {
+        o.heap.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn setting_a_field_releases_its_old_record() {
+        let text = "record Inner\n  n as number\n\nrecord Outer\n  inner as Inner\n\n\
+                    feature start\n  set o to Outer with inner (Inner with n 1)\n  \
+                    set inner of o to Inner with n 2\n  show o\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"Outer with inner (Inner with n 2)\n");
+        // Only the outer record and the new inner one are held.
+        assert_eq!(
+            leaked(&o),
+            "heap check: 2 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn setting_through_a_loop_variable_releases_the_old_value() {
+        let text = "record Inner\n  n as number\n\nrecord Outer\n  inner as Inner\n\n\
+                    feature start\n  set os to list of (Outer with inner (Inner with n 1))\n  \
+                    for each o in os\n    set inner of o to Inner with n 2\n  show os\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"list of (Outer with inner (Inner with n 2))\n");
+        // The list and its items block, the outer record, the new inner one.
+        assert_eq!(
+            leaked(&o),
+            "heap check: 4 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn a_verb_on_a_boxed_number_releases_the_old_box() {
+        let text = "feature start\n  set m to nothing as number\n  set m to 4\n  if m is not nothing\n    add 1 to m\n  \
+                    if m is not nothing\n    add 1 to m\n  show m\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"6\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 1 blocks leaked, 0 freed while still held"
+        );
+    }
+
+    #[test]
+    fn a_verb_on_a_boxed_field_releases_the_old_box() {
+        let text = "record R\n  n as number or nothing\n\nfeature start\n  set r to R with n 5\n  \
+                    if n of r is not nothing\n    add 1 to n of r\n  \
+                    if n of r is not nothing\n    add 1 to n of r\n  show r\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"R with n 7\n");
+        assert_eq!(
+            leaked(&o),
+            "heap check: 2 blocks leaked, 0 freed while still held"
+        );
     }
 }

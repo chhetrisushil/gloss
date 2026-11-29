@@ -123,12 +123,28 @@ impl Lowerer<'_> {
                 from: Reg::A,
             });
         }
+        // P7: the old value is loaded, the new one stored, then the old one released. A number
+        // or truth slot holds no block.
+        let scalar = matches!(self.declared_ty(target), Ty::Number | Ty::Truth);
+        let old = if scalar { 0 } else { self.new_temp() };
+        if !scalar {
+            self.emit(Inst::Load {
+                to: Reg::A,
+                base: Reg::B,
+                offset: 0,
+            });
+            self.emit(Inst::StoreSlot(old, Reg::A));
+        }
         self.emit(Inst::LoadSlot(Reg::A, held));
         self.emit(Inst::Store {
             base: Reg::B,
             offset: 0,
             from: Reg::A,
         });
+        if !scalar {
+            self.emit(Inst::LoadSlot(Reg::A, old));
+            self.release_old(target);
+        }
         Ok(())
     }
 }
