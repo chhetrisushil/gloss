@@ -81,6 +81,63 @@ fn a_block_freed_twice_is_reported() {
     assert_eq!(heap_of(2, body, 0), (0, Some(want.to_string())));
 }
 
+/// `release(slot, text descriptor, line 7)`; `desc` is the descriptor's index.
+fn release(slot: u32, desc: u32) -> Vec<Inst> {
+    let load = [
+        LoadSlot(A, slot),
+        Push(A),
+        AddressOf(A, Data::Desc(desc)),
+        Push(A),
+    ];
+    let line = [Const(A, 7), Push(A), Call("release".into())];
+    load.into_iter().chain(line).collect()
+}
+
+fn retain(slot: u32) -> Vec<Inst> {
+    vec![LoadSlot(A, slot), Push(A), Call("retain".into())]
+}
+
+/// Runs `body` in a program that has a text descriptor, whose index `body` is given.
+fn with_text_desc(slots: u32, body: impl Fn(u32) -> Vec<Inst>) -> (i32, Option<String>) {
+    let mut m = program(slots, body(0), 0);
+    let desc = m.desc(Desc::Text);
+    m.functions[0].body = program(slots, body(desc), 0).functions.remove(0).body;
+    let o = checked(&m, &mut Files::default());
+    (o.status, o.heap)
+}
+
+/// R22: a second `release` of a freed block is seen (its count of 0 would otherwise borrow from
+/// the size field and make the block immortal, never reaching `free`).
+#[test]
+fn a_block_released_twice_is_reported() {
+    let once = with_text_desc(1, |d| [alloc(1), release(1, d)].concat());
+    assert_eq!(once, (0, None));
+    let twice = with_text_desc(1, |d| [alloc(1), release(1, d), release(1, d)].concat());
+    let want = "heap check: 0 blocks leaked, 1 freed while still held";
+    assert_eq!(twice, (0, Some(want.to_string())));
+}
+
+/// R22: `retain` of a freed block is a block held after it was freed; nothing, a constant and a
+/// live block are not.
+#[test]
+fn a_freed_block_retained_is_reported() {
+    let body = [alloc(1), free(1), retain(1)].concat();
+    let want = "heap check: 0 blocks leaked, 1 freed while still held";
+    assert_eq!(heap_of(1, body, 0), (0, Some(want.to_string())));
+    let live = [alloc(1), retain(1), free(1)].concat();
+    assert_eq!(heap_of(1, live, 0), (0, None));
+    let none = [vec![Const(A, 0), StoreSlot(1, A)], retain(1)].concat();
+    assert_eq!(heap_of(1, none, 0), (0, None));
+    let constant = [
+        vec![AddressOf(A, Data::Text(0)), StoreSlot(1, A)],
+        retain(1),
+    ]
+    .concat();
+    let mut m = program(1, constant, 0);
+    m.texts.push(b"c".to_vec());
+    assert_eq!(checked(&m, &mut Files::default()).heap, None);
+}
+
 #[test]
 fn a_failing_run_is_not_checked() {
     assert_eq!(heap_of(1, alloc(1), 2), (2, None));

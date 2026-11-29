@@ -63,6 +63,13 @@ impl Heap {
             *self.double_frees.entry(addr).or_default() += 1;
         }
     }
+
+    /// A `retain` or `release` of a heap block that is not live: held after it was freed.
+    pub fn used(&mut self, addr: u64) {
+        if !self.live.contains(&addr) {
+            *self.double_frees.entry(addr).or_default() += 1;
+        }
+    }
 }
 
 /// What a word holds, so the walk knows what it points to.
