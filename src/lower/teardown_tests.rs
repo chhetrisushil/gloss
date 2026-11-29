@@ -40,10 +40,12 @@ fn give_hands_over_its_value() {
 
 #[test]
 fn give_of_an_input_retains_it() {
-    let text = "feature same\n  needs t as text\n  give t\n\n\
-                feature start\n  set s to 7 as text\n  set u to same with s\n  show u\n  show s\n";
+    let text = "feature same\n  needs t as text\n  set copy to t\n  give t\n\n\
+                feature start\n  set s to 7 as text\n  set u to same with s\n  \
+                set s to 8 as text\n  set w to 9 as text\n  show u\n  show s\n  show w\n";
     let o = go(text, false);
-    assert_eq!(o.stdout, b"7\n7\n");
+    // Without the retain, `u` and `s` share one block: setting `s` frees it and `w` reuses it.
+    assert_eq!(o.stdout, b"7\n8\n9\n");
     assert_eq!(o.heap, None);
 }
 

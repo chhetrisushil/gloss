@@ -56,7 +56,7 @@ line 1: feature start (continued)
     push rax
     lea rax, [rip+desc_0]
     push rax
-    movabs rax, 4
+    movabs rax, 1
     push rax
     call release
     add rsp, 24
