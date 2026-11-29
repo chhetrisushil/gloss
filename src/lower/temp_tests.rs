@@ -1,4 +1,5 @@
 //! Owned values that are not stored are released after their last use (P6, P8).
+use crate::ir::Inst;
 use crate::irsim::{Faults, Files, Outcome, run_checked};
 use crate::lower::{lower, lower_trace};
 use crate::source::Source;
@@ -47,15 +48,40 @@ fn as_text_in_a_show_is_freed() {
 
 #[test]
 fn a_traced_show_still_writes_the_value() {
-    let o = go(&format!("{MAKE}feature start\n  show make\n"), true);
+    let text = format!("{MAKE}feature start\n  show make\n");
+    let o = go(&text, true);
     let out = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(out.contains("list of 1, 2"), "{out}");
     assert_eq!(o.heap, None);
+    // The event is written through `out_text`; the temporary goes after its last piece, the
+    // closing `}`, which writes nothing a release could clobber but must not be cut short.
+    let src = Source::new(&text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = crate::check::check(&program, &src).types.expect("checks");
+    let m = lower_trace(&program, &types, &src).expect("lowers");
+    let body = &m
+        .functions
+        .iter()
+        .find(|f| f.name == "f_start")
+        .unwrap()
+        .body;
+    let last = |name: &str| {
+        body.iter()
+            .rposition(|i| matches!(i, Inst::Call(n) if n == name))
+    };
+    assert!(
+        last("release") > last("out_text"),
+        "released before the event closed"
+    );
 }
 
 #[test]
 fn comparing_two_call_results_frees_both() {
-    let text = format!("{MAKE}feature start\n  if make is make\n    show \"same\"\n");
+    // Records of text and number: a block freed and reused before `equal_values` reads it
+    // would change what it reads, so the answer pins the release after the comparison.
+    let rec = "record R\n  name as text\n  xs as list of number\n\n\
+               feature make\n  give R with name (7 as text), xs (list of 1, 2)\n\n";
+    let text = format!("{rec}feature start\n  if make is make\n    show \"same\"\n");
     let o = go(&text, false);
     assert_eq!(o.stdout, b"same\n");
     assert_eq!(o.heap, None);
@@ -105,4 +131,13 @@ fn reading_an_item_of_a_temporary_frees_it_and_a_kept_read_survives() {
         kept.heap.as_deref(),
         Some("heap check: 1 blocks leaked, 0 freed while still held")
     );
+}
+
+#[test]
+fn a_bound_worked_out_on_every_turn_frees_its_value_each_time() {
+    let loops = "feature start\n  for each i from 1 to 4\n    for each j from 1 to count of make\n      \
+                 show j\n  set n to 0\n  repeat while n is less than count of make\n    add 1 to n\n";
+    let o = go(&format!("{MAKE}{loops}"), false);
+    assert_eq!(o.stdout, b"1\n2\n1\n2\n1\n2\n1\n2\n");
+    assert_eq!(o.heap, None);
 }
