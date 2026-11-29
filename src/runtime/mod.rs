@@ -143,12 +143,14 @@ const FAIL_CLOSE: u32 = 81;
 const SHOW_EVENT: u32 = 82;
 /// What `show` writes for a `T or nothing` that is nothing.
 const NOTHING: u32 = 83;
+/// The start of a trace value that is `nothing`, before the name of its type.
+const JSON_NOTHING: u32 = 84;
 
 /// The index of the table of invisible characters, which `shown::unshowable_table` builds.
 const UNSHOWABLE: u32 = TEXTS.len() as u32;
 
 /// The texts the routines refer to.
-const TEXTS: [&[u8]; 84] = [
+const TEXTS: [&[u8]; 85] = [
     b"line ",
     b": failure ",
     b": ",
@@ -233,6 +235,7 @@ const TEXTS: [&[u8]; 84] = [
     b"\"}\n",
     b",\"event\":\"show\",\"text\":\"",
     b"nothing",
+    b"{\"nothing\":",
 ];
 
 /// The bytes of the runtime text `i`.
