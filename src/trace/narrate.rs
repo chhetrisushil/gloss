@@ -89,6 +89,7 @@ impl<'p> Narrator<'p> {
                 field,
                 from,
                 to,
+                ..
             } => set_sentence(line, &name, item, field.as_deref(), from.is_some(), &to),
             Event::Check {
                 line,
