@@ -489,6 +489,138 @@ fn freed_blocks_chain_newest_first() {
     assert_eq!(checked(body), 0);
 }
 
+/// The difference between the address of `first` bytes, freed, and then of `second` bytes.
+fn reuse(first: i64, second: i64) -> i64 {
+    let mut body = alloc(first, 1);
+    body.extend(free(1));
+    body.extend(alloc(second, 2));
+    body.extend([LoadSlot(A, 1), LoadSlot(B, 2), Int(IntOp::Sub), Return]);
+    irsim::call(&returning(2, body), "main", &[])
+}
+
+#[test]
+fn a_freed_block_is_reused_by_its_class() {
+    // 24 and 20 bytes both make a 32-byte block, so the second takes the first's place.
+    assert_eq!(reuse(24, 20), 0);
+    assert_eq!(reuse(1, 8), 0);
+}
+
+#[test]
+fn classes_do_not_mix() {
+    // A freed 16-byte block is not for 100 bytes (a 128-byte block), and stays free for 8.
+    assert_ne!(reuse(8, 100), 0);
+    let mut body = alloc(8, 1);
+    body.extend(free(1));
+    body.extend(alloc(100, 2));
+    body.extend(alloc(8, 3));
+    body.extend([LoadSlot(A, 1), LoadSlot(B, 3), Int(IntOp::Sub), Return]);
+    assert_eq!(irsim::call(&returning(3, body), "main", &[]), 0);
+}
+
+#[test]
+fn every_class_boundary_picks_its_class() {
+    // The payload that just fits a class, and one byte more (the next class), with the units
+    // of the block's header; 4089 is the first large block, 4104 bytes whole.
+    let sizes = [
+        (0, 2),
+        (8, 2),
+        (9, 4),
+        (24, 4),
+        (25, 8),
+        (56, 8),
+        (57, 16),
+        (4088, 512),
+    ];
+    for (payload, units) in sizes.into_iter().chain([(4089, 513), (10_000, 1251)]) {
+        let mut body = alloc(payload, 1);
+        body.extend([LoadSlot(A, 1), at(A, -8), Return]);
+        let got = irsim::call(&returning(1, body), "main", &[]);
+        assert_eq!(got, (units << 32) | 1, "{payload}");
+    }
+    // A block at the top of one class is not reused one byte up, and the reverse.
+    for (low, high) in [(8, 9), (24, 25), (4088, 4089), (4089, 4088)] {
+        assert_ne!(reuse(low, high), 0, "{low} then {high}");
+    }
+    assert_eq!(reuse(4089, 4089), 0);
+    assert_eq!(reuse(4088, 4088), 0);
+}
+
+#[test]
+fn a_large_block_is_reused_first_fit() {
+    assert_eq!(reuse(10_000, 9_000), 0);
+    // Free the 20 000-byte block, then the 5 000: the list is 5 000 then 20 000, and a request
+    // of 6 000 skips the first and takes the second.
+    let mut body = alloc(20_000, 1);
+    body.extend(alloc(5_000, 2));
+    body.extend(free(1));
+    body.extend(free(2));
+    body.extend(alloc(6_000, 3));
+    body.extend([LoadSlot(A, 1), LoadSlot(B, 3), Int(IntOp::Sub), Return]);
+    assert_eq!(irsim::call(&returning(3, body.clone()), "main", &[]), 0);
+    // The 5 000 is still free, and is the first fit for 4 500.
+    let mut again = body.clone();
+    again.truncate(again.len() - 4);
+    again.extend(alloc(4_500, 4));
+    again.extend([LoadSlot(A, 2), LoadSlot(B, 4), Int(IntOp::Sub), Return]);
+    assert_eq!(irsim::call(&returning(4, again), "main", &[]), 0);
+}
+
+/// Fills the `words` words of the block in slot `slot` with -1.
+fn fill(slot: u32, words: i64) -> Vec<Inst> {
+    let mut body = vec![];
+    for i in 0..words {
+        body.extend([LoadSlot(A, slot), Const(B, -1)]);
+        body.push(Store {
+            base: A,
+            offset: 8 * i as i32,
+            from: B,
+        });
+    }
+    body
+}
+
+/// The header of the block in slot `slot` must be `units << 32 | 1`: its own size, count 1.
+fn header_is(slot: u32, units: i64) -> Vec<Inst> {
+    must_be(
+        vec![LoadSlot(A, slot), at(A, -8)],
+        Const(B, (units << 32) | 1),
+    )
+}
+
+#[test]
+fn a_reused_block_is_zeroed_and_counted() {
+    // (payload, the block's own units): two blocks are freed, so the head's link word is the
+    // other block, not 0; the reused head must have it zeroed too, and a count of 1.
+    for (payload, units) in [(24, 4), (100, 16), (4088, 512), (5_000, 626)] {
+        let words = (payload + 7) / 8;
+        let mut body = alloc(payload, 1);
+        body.extend(alloc(payload, 3));
+        body.extend(fill(1, words));
+        body.extend(fill(3, words));
+        body.extend(free(1));
+        body.extend(free(3));
+        body.extend(alloc(payload, 2));
+        for i in 0..words {
+            let word = vec![LoadSlot(A, 2), at(A, 8 * i as i32)];
+            body.extend(must_be(word, Const(B, 0)));
+        }
+        body.extend(must_be(vec![LoadSlot(A, 2)], LoadSlot(B, 3)));
+        body.extend(header_is(2, units));
+        assert_eq!(checked(body), 0, "{payload}");
+    }
+}
+
+#[test]
+fn a_reused_large_block_keeps_its_own_size() {
+    // 10 000 bytes is 1251 units whole; a 9 000-byte request reuses it and the header says so.
+    let mut body = alloc(10_000, 1);
+    body.extend(free(1));
+    body.extend(alloc(9_000, 2));
+    body.extend(must_be(vec![LoadSlot(A, 2)], LoadSlot(B, 1)));
+    body.extend(header_is(2, 1251));
+    assert_eq!(checked(body), 0);
+}
+
 #[test]
 fn a_program_that_shows_nothing_exits_0_with_no_output() {
     let mut m = Module::default();

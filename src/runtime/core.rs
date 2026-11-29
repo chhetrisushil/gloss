@@ -237,11 +237,15 @@ fn alloc() -> Function {
 /// `free(block)`: gives a block back. Its count becomes 0 (its size stays), and it is pushed
 /// onto the free list of its class, or onto `FreeLarge` when it is over the biggest class; a
 /// free block's first payload word links to the next one. A leaf: it calls nothing (D70).
+/// The caller's contract: `block` is not 0, not immortal (a text constant), and not already free;
+/// `free` checks none of it.
 /// Slots: 1 the size in units, 2 the class number, 3 the class size in units, 4 the address of
 /// the list's head word.
 fn free() -> Function {
     let mut s = Asm::default();
     let (top, found, large, link) = (s.label(), s.label(), s.label(), s.label());
+    s.i(Const(A, 0));
+    s.i(StoreSlot(2, A));
     s.i(LoadArg(A, 1));
     s.i(Load {
         to: A,
