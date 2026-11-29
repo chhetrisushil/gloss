@@ -87,3 +87,36 @@ fn a_change_to_an_unshared_value_copies_nothing() {
     // The appended record is the only new block.
     assert_eq!(changed.1, base.1 + 1);
 }
+
+#[test]
+fn a_loop_whose_body_changes_walks_a_unique_path_and_one_that_does_not_does_not() {
+    let rows = "record Line\n  qty as number\n\nrecord Order\n  lines as list of Line\n\n";
+    let head =
+        format!("{rows}feature start\n  set o to Order with lines (list of (Line with qty 1))\n");
+    let counts = |body: &str| {
+        let (m, _) = run(&format!("{head}{body}"), &[]);
+        (calls(&m, "unique_block"), calls(&m, "unique"))
+    };
+    // Reading only: nothing is made unique.
+    assert_eq!(
+        counts("  for each l in lines of o\n    show qty of l\n"),
+        (0, 0)
+    );
+    // A change through the loop variable: `o` and `lines of o` before the walk, and the item
+    // when `l` is gone through.
+    assert_eq!(
+        counts("  for each l in lines of o\n    add 1 to qty of l\n"),
+        (1, 2)
+    );
+    // The change may be in a nested block.
+    let nested = "  for each l in lines of o\n    if qty of l is 1\n      set qty of l to 2\n";
+    assert_eq!(counts(nested), (1, 2));
+    // A plain variable is replaced, not changed in place.
+    let total = "  set n to 0\n  for each l in lines of o\n    add 1 to n\n";
+    assert_eq!(counts(total), (0, 0));
+    // A table is walked in place too.
+    let table = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
+                 feature start\n  for each r in rows\n    add 1 to n of r\n";
+    let (m, _) = run(table, &[("rows.csv", b"n\n1\n")]);
+    assert_eq!((calls(&m, "unique_block"), calls(&m, "unique")), (0, 2));
+}

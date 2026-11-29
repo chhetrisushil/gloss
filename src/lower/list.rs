@@ -2,7 +2,7 @@
 //! the address of `capacity` 8-byte slots (see `ir::Desc`).
 use super::{Lowerer, Mode};
 use crate::ast::print;
-use crate::ast::stmt::{Stmt, Target};
+use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{Expr, Fact};
 use crate::check::Ty;
 use crate::check::rules::target_text;
@@ -16,6 +16,32 @@ const ITEMS: i32 = 16;
 
 /// A new list has room for at least this many items.
 const MIN_ROOM: usize = 4;
+
+/// Whether `stmts`, nested blocks included, change a value in place (P11): a `set`, `add`,
+/// `subtract`, `multiply` or `divide` of a path (a plain variable is replaced, not changed in
+/// place, and the checker refuses a change to the loop variable itself), or any `append`, since
+/// `append 0 to row` may name the loop variable.
+fn body_changes(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Set { target, .. }
+        | StmtKind::Add { target, .. }
+        | StmtKind::Subtract { target, .. }
+        | StmtKind::Multiply { target, .. }
+        | StmtKind::Divide { target, .. } => !matches!(target, Target::Var(_)),
+        StmtKind::Append { .. } => true,
+        StmtKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches.iter().any(|(_, body)| body_changes(body))
+                || otherwise.as_deref().is_some_and(body_changes)
+        }
+        StmtKind::ForEachIn { body, .. }
+        | StmtKind::ForEachRange { body, .. }
+        | StmtKind::RepeatWhile { body, .. } => body_changes(body),
+        _ => false,
+    })
+}
 
 impl Lowerer<'_> {
     /// The type of `e`, which the checker found.
@@ -264,7 +290,7 @@ impl Lowerer<'_> {
         let (held, at) = (self.new_temp(), self.new_temp());
         // A list that is not rooted at a name is released at the loop's exit (P11).
         let mark = self.pending.len();
-        let owned = self.walked_list(list)?;
+        let owned = self.walked_list(list, body_changes(body))?;
         self.emit(Inst::StoreSlot(held, Reg::A));
         if owned {
             self.pending.push((held, self.expr_ty(list)));
