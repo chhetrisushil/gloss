@@ -3,6 +3,7 @@
 //! one is retained, or, for a record or list until copy-on-change exists (Task 11), copied, so
 //! two variables never share a mutable block.
 use super::Lowerer;
+use crate::ast::stmt::Target;
 use crate::ast::{Conversion, Expr, ExprKind, Fact};
 use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
@@ -141,6 +142,18 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// Releases the old value of `target`, in `a`, by the descriptor of its declared type.
+    pub fn release_old(&mut self, target: &Target) {
+        let ty = self.declared_ty(target);
+        let desc = self.type_desc(&ty);
+        self.emit(Inst::Push(Reg::A));
+        self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
+        self.emit(Inst::Push(Reg::A));
+        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Push(Reg::A));
+        self.call("release");
+    }
+
     /// Replaces the list or record in `a`, the value of `e`, by a copy.
     fn copy_value_of(&mut self, e: &Expr) {
         let ty = match self.types.expr_types.get(e.id.0 as usize) {
@@ -213,5 +226,25 @@ mod tests {
     fn set_x_to_x_is_safe() {
         let (_, o) = run("feature start\n  set s to 7 as text\n  set s to s\n  show s\n");
         assert_eq!(o.stdout, b"7\n");
+    }
+
+    #[test]
+    fn overwriting_a_variable_releases_the_old_value() {
+        let (_, o) = run("feature start\n  set s to 7 as text\n  set s to 8 as text\n  show s\n");
+        assert_eq!(o.stdout, b"8\n");
+        let leak = "heap check: 1 blocks leaked, 0 freed while still held";
+        assert_eq!(o.heap.as_deref(), Some(leak));
+    }
+
+    #[test]
+    fn a_copied_record_keeps_its_text_after_the_original_is_released() {
+        let text = "record R\n  name as text\n\nfeature start\n  set s to 7 as text\n  \
+                    set q to R with name s\n  set r to q\n  set q to R with name \"z\"\n  \
+                    set s to \"w\"\n  show r\n";
+        let (_, o) = run(text);
+        assert_eq!(o.stdout, b"R with name \"7\"\n");
+        // The text, r and the new q are still held; the old q was freed.
+        let leak = "heap check: 3 blocks leaked, 0 freed while still held";
+        assert_eq!(o.heap.as_deref(), Some(leak));
     }
 }
