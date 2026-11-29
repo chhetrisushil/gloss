@@ -259,23 +259,45 @@ impl Machine<'_> {
     }
 }
 
+/// The instructions that take a block nothing holds.
+#[cfg(test)]
+fn leak_code(m: &mut Module) -> Vec<Inst> {
+    use crate::ir::Reg::A;
+    crate::runtime::add_reachable(m, &["alloc".to_string()]);
+    let (size, zero) = (Inst::Const(A, 16), Inst::Const(A, 0));
+    vec![
+        size,
+        Inst::Push(A),
+        zero,
+        Inst::Push(A),
+        Inst::Call("alloc".into()),
+    ]
+}
+
 /// Makes `_start` take a block that nothing holds, so a run that exits with status 0 fails the
 /// check: the sweeps' proof that they look at `Outcome::heap`.
 #[cfg(test)]
 pub(super) fn leak_a_block(m: &mut Module) {
-    let size = [
-        Inst::Const(crate::ir::Reg::A, 16),
-        Inst::Push(crate::ir::Reg::A),
-    ];
-    let zero = [
-        Inst::Const(crate::ir::Reg::A, 0),
-        Inst::Push(crate::ir::Reg::A),
-    ];
-    let make = size
-        .into_iter()
-        .chain(zero)
-        .chain([Inst::Call("alloc".into())]);
-    crate::runtime::add_reachable(m, &["alloc".to_string()]);
+    let make = leak_code(m);
     let start = m.functions.iter_mut().find(|f| f.name == "_start").unwrap();
     start.body.splice(1..1, make);
+}
+
+/// Makes every test body (`t_0`, `t_1`, ...) take a block nothing holds before it returns, so
+/// the leak is in a forked child and its complaint names the test.
+#[cfg(test)]
+pub(super) fn leak_in_test_children(m: &mut Module) {
+    let make = leak_code(m);
+    for f in &mut m.functions {
+        let is_test = f
+            .name
+            .strip_prefix("t_")
+            .is_some_and(|n| n.parse::<u32>().is_ok());
+        if let (true, Some(at)) = (
+            is_test,
+            f.body.iter().rposition(|i| matches!(i, Inst::Return)),
+        ) {
+            f.body.splice(at..at, make.clone());
+        }
+    }
 }

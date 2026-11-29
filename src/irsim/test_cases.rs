@@ -71,16 +71,23 @@ fn the_irsim_harness_is_not_vacuous() {
     assert!(compare(&case, b"not what the case prints\n").is_err());
 }
 
+/// A leak made in a test child, after the fork: the sweep's failure carries the child's own line,
+/// which names the test, not only the parent's.
 #[test]
 fn the_heap_check_is_on_in_every_sweep() {
+    let has_test = |c: &PathBuf| {
+        let text = std::fs::read_to_string(c).unwrap();
+        !c.with_extension("status").is_file() && text.lines().any(|l| l.starts_with("test "))
+    };
     let case = cases()
         .into_iter()
-        .find(|c| !c.with_extension("status").is_file());
-    let case = case.expect("a passing case");
+        .find(has_test)
+        .expect("a passing case with a test");
     let out = std::fs::read(case.with_extension("out")).unwrap();
-    let err = compare_with(&case, &out, crate::irsim::heap::leak_a_block).unwrap_err();
+    let err = compare_with(&case, &out, crate::irsim::heap::leak_in_test_children).unwrap_err();
+    assert!(err.contains("heap check in test \""), "{err}");
     assert!(
-        err.contains("heap check: 1 blocks leaked, 0 freed"),
+        err.contains("blocks leaked, 0 freed while still held"),
         "{err}"
     );
 }
