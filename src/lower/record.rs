@@ -236,7 +236,7 @@ mod tests {
                 "  push a\n",
                 "  a = address of desc 2\n",
                 "  push a\n",
-                "  a = 6\n",
+                "  a = 4\n",
                 "  push a\n",
                 "  call release\n",
                 "  return\n",

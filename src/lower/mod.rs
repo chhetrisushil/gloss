@@ -237,6 +237,8 @@ fn lower_feature(
         l.fall_off_end(&feature.name, feature.line);
     } else {
         l.emit(Inst::Line(feature.line));
+        // The releases at the end report the feature's line, not the last statement's.
+        l.line = feature.line;
         l.teardown();
         l.emit(Inst::Return);
     }

@@ -112,7 +112,8 @@ fn leaking(text: &str, leaks: &[&str]) -> Option<String> {
         .iter_mut()
         .filter(|f| leaks.contains(&f.name.as_str()))
     {
-        let at = f.body.len() - 1;
+        let at = f.body.iter().rposition(|i| matches!(i, Return));
+        let at = at.expect("a test body ends in a Return");
         let make = [
             Const(A, 16),
             Push(A),

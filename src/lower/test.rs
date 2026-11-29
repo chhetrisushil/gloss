@@ -27,6 +27,7 @@ pub(super) fn lower_test(
         Vec::new(),
     );
     l.stmts(&test.body)?;
+    l.line = test.line;
     l.teardown();
     l.emit(Inst::Return);
     let (slots, body) = l.finish(called);
