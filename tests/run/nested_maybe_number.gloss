@@ -1,0 +1,30 @@
+feature pick
+  needs n as number
+  if n is greater than 5
+    give n
+  give nothing
+
+feature half
+  needs n as number or nothing
+  if n is nothing
+    give 0
+  give n / 2
+
+feature start
+  set a to pick with 8
+  set b to pick with 2
+  set d to pick with 1
+  show a
+  show b
+  set r to half with a
+  show r
+  set r to half with b
+  show r
+  if a is b
+    show "equal"
+  otherwise
+    show "unequal"
+  if b is d
+    show "equal"
+  otherwise
+    show "unequal"
