@@ -52,7 +52,13 @@ impl Machine<'_> {
                 let len = self.pop();
                 self.a = self.memory.map(len) as i64;
             }
-            Prim::Exit => return Some(Ended::Exited(self.pop() as i32 & 0xff)),
+            Prim::Exit => {
+                let status = self.pop() as i32 & 0xff;
+                if status == 0 {
+                    self.finish_heap();
+                }
+                return Some(Ended::Exited(status));
+            }
             Prim::StackSize => self.a = STACK_SIZE,
             Prim::Open(mode) => self.open(mode),
             Prim::Close => {
@@ -137,6 +143,9 @@ impl Machine<'_> {
         self.writes = child.writes;
         self.file_reads = child.file_reads;
         self.stdin_pos = child.stdin_pos;
+        if let (Some(mine), Some(theirs)) = (&mut self.heap, &child.heap) {
+            mine.verdict = mine.verdict.take().or_else(|| theirs.verdict.clone());
+        }
         self.next_pid = child.next_pid;
         self.a = pid;
     }
