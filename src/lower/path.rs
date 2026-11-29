@@ -71,7 +71,16 @@ impl Lowerer<'_> {
 
     /// The type of `target`, with a `nothing` option removed: what a step goes through.
     fn step_ty(&self, target: &Target) -> Ty {
-        let ty = match target {
+        match self.declared_ty(target) {
+            Ty::Maybe(inner) => *inner,
+            other => other,
+        }
+    }
+
+    /// The type `target` was declared with, a `nothing` option included. Lowering decides how
+    /// a slot is held from this, not from `narrowed`: a target is not an expression (R15).
+    pub(super) fn declared_ty(&self, target: &Target) -> Ty {
+        match target {
             Target::Var(name) => match self.vars.get(name) {
                 Some(ty) => ty.clone(),
                 None => {
@@ -90,10 +99,6 @@ impl Lowerer<'_> {
                 Ty::List(item) => *item,
                 _ => unreachable!("the checker knows a list here"),
             },
-        };
-        match ty {
-            Ty::Maybe(inner) => *inner,
-            other => other,
         }
     }
 

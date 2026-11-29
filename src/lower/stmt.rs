@@ -172,6 +172,9 @@ impl Lowerer<'_> {
         self.expr(operand)?;
         // A variable needs no address; any other path leaves its slot's address in `at`.
         let mut cell = None;
+        // A target declared `number or nothing` holds a box: read through it, and store a new
+        // box, so a box another value shares is never changed (R15).
+        let boxed = self.declared_ty(target) == Ty::Maybe(Box::new(Ty::Number));
         if let Target::Var(name) = target {
             self.emit(Inst::Move {
                 to: Reg::B,
@@ -190,6 +193,9 @@ impl Lowerer<'_> {
             });
             self.emit(Inst::LoadSlot(Reg::B, held));
             cell = Some((at, index));
+        }
+        if boxed {
+            self.unbox_a();
         }
         // One line: a wrapped statement's continuation lines lose their indentation.
         let lines = format::print::stmt(s, 0);
@@ -213,6 +219,9 @@ impl Lowerer<'_> {
                 }
                 _ => {}
             }
+        }
+        if boxed {
+            self.box_a();
         }
         let Some((at, _)) = cell else {
             self.emit(Inst::StoreSlot(self.slots[target.root()], Reg::A));
