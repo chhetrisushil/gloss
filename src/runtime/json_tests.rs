@@ -335,7 +335,7 @@ fn a_grid_and_the_fields_after_a_nested_one_come_out_in_order() {
 
 #[test]
 fn writing_a_flat_record_and_a_long_list_allocates_only_the_work_list_once() {
-    // The work list (24 + 16 * 8) is made by the first write; scalars never push an entry.
+    // The work list (168 bytes with the two headers) is made by the first write; scalars never push an entry.
     let (d, [expense, numbers, _]) = types();
     let mut h = Heap::default();
     let tea = h.block(&[W::T(0), W::N(25_000), W::N(0)]);
@@ -349,7 +349,7 @@ fn writing_a_flat_record_and_a_long_list_allocates_only_the_work_list_once() {
     let out = String::from_utf8(h.finish_with(&[b"tea"], d)).unwrap();
     let number = r#"{"number":"1"}"#;
     let list = format!(r#"{{"list":[{}]}}"#, vec![number; 100].join(","));
-    assert_eq!(out, format!("{TEA_ONLY}0.0152{TEA_ONLY}0{list}0"));
+    assert_eq!(out, format!("{TEA_ONLY}0.0168{TEA_ONLY}0{list}0"));
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn writing_a_long_list_of_records_with_list_fields_does_not_grow_the_work_list()
     let one =
         r#"{"record":"Row","fields":{"name":{"text":"tea"},"tags":{"list":[{"number":"1"}]}}}"#;
     let list = format!(r#"{{"list":[{}]}}"#, vec![one; 100].join(","));
-    assert_eq!(out, format!("{one}0.0152{list}0"));
+    assert_eq!(out, format!("{one}0.0168{list}0"));
 }
 
 const TEA_ONLY: &str = r#"{"record":"Expense","fields":{"name":{"text":"tea"},"amount":{"number":"2.5"},"paid":{"truth":"no"}}}"#;
