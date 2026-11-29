@@ -250,8 +250,14 @@ impl Lowerer<'_> {
         let mut held = Vec::new();
         for input in inputs {
             self.expr(input)?;
-            // The call borrows its inputs (P8): an owned one is released after it returns.
-            self.hold(input);
+            // The call borrows its inputs (P8): an owned one is released after it returns. A
+            // value borrowed from a table is retained until then (R30), since the callee may
+            // replace the table.
+            if self.table_rooted(input) {
+                self.hold_reference(input);
+            } else {
+                self.hold(input);
+            }
             if self.mode == Mode::Trace {
                 let slot = self.new_temp();
                 self.emit(Inst::StoreSlot(slot, Reg::A));
