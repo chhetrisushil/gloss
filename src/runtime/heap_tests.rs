@@ -168,7 +168,7 @@ impl Heap {
         ]);
     }
 
-    /// Writes the value in slot `value` (type `desc`) with `json_walk`.
+    /// Writes the value in slot `value` (type `desc`) with `json_value`.
     pub fn json(&mut self, value: u32, desc: u32) {
         self.body.extend([
             LoadSlot(A, value),
@@ -177,7 +177,7 @@ impl Heap {
             Push(A),
             Const(A, 7),
             Push(A),
-            Call("json_walk".into()),
+            Call("json_value".into()),
         ]);
     }
 
@@ -256,7 +256,7 @@ impl Heap {
             self.body.extend([LoadSlot(A, *s), Push(A)]);
         }
         self.body.extend([AddressOf(A, Data::Desc(desc)), Push(A)]);
-        if matches!(routine, "equal_values" | "show_value" | "json_walk") {
+        if matches!(routine, "equal_values" | "show_value" | "json_value") {
             self.body.extend([Const(A, 7), Push(A)]);
         }
         self.body.push(Call(routine.into()));

@@ -49,7 +49,7 @@ fn json_scalar() -> Function {
     s.finish("json_scalar", 2, 0)
 }
 
-/// `json_walk(value, desc, line)`: the typed JSON value by the kind of the descriptor (see
+/// `json_value(value, desc, line)`: the typed JSON value by the kind of the descriptor (see
 /// `ir::Desc`), of any depth, written as `show_value` walks it: a stack of entries on a work
 /// list on the heap, so nothing recurses. An entry is `show (value, desc)` or `continue
 /// (value, desc, index)`, told apart by a tag word. A scalar is written at once and never
@@ -60,7 +60,7 @@ fn json_scalar() -> Function {
 /// reading a number's or truth's one-word box first.
 ///
 /// All writes share one work list (`Global::JsonWork`), made by the first and emptied by each
-/// one; that is safe only because `json_walk` never calls itself. `line` is the source line an
+/// one; that is safe only because `json_value` never calls itself. `line` is the source line an
 /// out-of-memory failure names.
 ///
 /// Callers must have `ESCAPING` at 0 (see `json_text`).
@@ -68,7 +68,7 @@ fn json_scalar() -> Function {
 /// Slots: 1 the work list, 2 the address of `Global::JsonWork`, 3 the descriptor, 4 the value,
 /// 5 the tag, 6 the field or item index, 7 the count, 8 a field's or item's value, 9 the word to
 /// push, 10 its descriptor, 12 a list's items.
-fn json_walk() -> Function {
+fn json_value() -> Function {
     let mut s = Asm::default();
     let (again, done, reuse, made, record, list, maybe, some) = (
         s.label(),
@@ -271,9 +271,9 @@ fn json_walk() -> Function {
     out_const(&mut s, JSON_LIST_END);
     s.i(Jump(again));
     s.i(Mark(done));
-    s.finish("json_walk", 3, 12)
+    s.finish("json_value", 3, 12)
 }
 
 pub(super) fn routines() -> Vec<Function> {
-    vec![json_scalar(), json_walk()]
+    vec![json_scalar(), json_value()]
 }
