@@ -52,12 +52,6 @@ mod tests {
 
     type Graph = HashMap<String, Vec<String>>;
 
-    /// The trace value writer's cycles: `json_value_old` calls `json_record_old` and `json_list_old`, which
-    /// call it back. The depth is the value's nesting. This belongs to Task 19, which rewrites
-    /// `json_value_old` on the work list and must empty this list (the test fails while a listed
-    /// routine is no longer on a cycle).
-    const JSON: [&str; 3] = ["json_value_old", "json_record_old", "json_list_old"];
-
     /// The Test backend's cycle: `flush`, `write_all(1)`, `shown_add`, `grow_text` or
     /// `shown_init`, `alloc`, `fail_memory`, `fail_begin`, then `flush`, `err_text` or `err_int`
     /// and `write_all` again. It is bounded, whatever the data: `fail_begin` sets `FAILING`
@@ -80,8 +74,7 @@ mod tests {
             Backend::Test => TEST_CYCLE,
             Backend::Trace => TRACE_CYCLE,
         };
-        let names = JSON.into_iter().chain(more.split_whitespace());
-        names.map(String::from).collect()
+        more.split_whitespace().map(String::from).collect()
     }
 
     /// Every routine that can reach itself through calls, without recursion.
@@ -160,7 +153,7 @@ mod tests {
     fn no_runtime_routine_recurses() {
         for backend in [Backend::Real, Backend::Test, Backend::Trace] {
             let g = graph(backend);
-            for routine in ["copy_value", "equal_values", "show_value"] {
+            for routine in ["copy_value", "equal_values", "show_value", "json_value"] {
                 assert!(g.contains_key(routine), "{backend:?} has no {routine}");
             }
             assert_eq!(
