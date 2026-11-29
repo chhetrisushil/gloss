@@ -352,4 +352,33 @@ fn writing_a_flat_record_and_a_long_list_allocates_only_the_work_list_once() {
     assert_eq!(out, format!("{TEA_ONLY}0.0152{TEA_ONLY}0{list}0"));
 }
 
+#[test]
+fn writing_a_long_list_of_records_with_list_fields_does_not_grow_the_work_list() {
+    // One resume entry per container, not one entry per item: 100 records, each holding a list.
+    let mut d = Module::default();
+    let (number, text) = (d.desc(Desc::Number), d.desc(Desc::Text));
+    let tags = d.desc(Desc::List(number));
+    let fields = vec![("name".into(), text), ("tags".into(), tags)];
+    let row = d.desc(Desc::Record {
+        name: "Row".into(),
+        fields,
+    });
+    let rows = d.desc(Desc::List(row));
+    let mut h = Heap::default();
+    let tag_list = h.list(&[W::N(10_000)]);
+    let one = h.block(&[W::T(0), W::S(tag_list)]);
+    let items: Vec<W> = (0..100).map(|_| W::S(one)).collect();
+    let long = h.list(&items);
+    for (value, desc) in [(one, row), (long, rows)] {
+        let mark = h.mark();
+        h.json(value, desc);
+        h.print_growth(mark);
+    }
+    let out = String::from_utf8(h.finish_with(&[b"tea"], d)).unwrap();
+    let one =
+        r#"{"record":"Row","fields":{"name":{"text":"tea"},"tags":{"list":[{"number":"1"}]}}}"#;
+    let list = format!(r#"{{"list":[{}]}}"#, vec![one; 100].join(","));
+    assert_eq!(out, format!("{one}0.0152{list}0"));
+}
+
 const TEA_ONLY: &str = r#"{"record":"Expense","fields":{"name":{"text":"tea"},"amount":{"number":"2.5"},"paid":{"truth":"no"}}}"#;

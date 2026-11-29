@@ -390,6 +390,9 @@ impl Lowerer<'_> {
 
     /// Whether reading `e` goes through a `T or nothing`: it holds an expression the checker
     /// narrowed (it is not nothing only where a check proved it), or it is a field of one.
+    /// `of_maybe` is defensive: the checker already refuses a field read through an un-narrowed
+    /// `T or nothing`. `narrowed(e)` deliberately leaves out values narrowed by an enclosing
+    /// `if`, which would be safe to read, for simplicity.
     fn reads_through_nothing(&self, e: &Expr) -> bool {
         let of_maybe = matches!(&e.kind, ExprKind::FieldOf { of, .. }
             if matches!(self.types.expr_types[of.id.0 as usize], Some(Ty::Maybe(_))));
