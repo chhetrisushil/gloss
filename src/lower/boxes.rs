@@ -150,6 +150,7 @@ mod tests {
              give m * 2\n\nfeature pick\n  needs f as F\n  if n of f is not nothing\n    \
              give n of f\n  give nothing\n\nfeature pick_on\n  needs f as F\n  \
              if on of f is not nothing\n    give on of f\n  give nothing\n\n\
+             feature tell\n  needs t as truth or nothing\n  show t\n\n\
              feature start\n  set f to F with on no, n 5\n  set g to F with on nothing, n nothing\n  \
              set best to nothing as number\n  set flag to nothing as truth\n"
         );
@@ -185,8 +186,11 @@ mod tests {
 
     #[test]
     fn a_checked_read_is_passed_to_a_maybe_input() {
-        let text = checked("  if n of f is not nothing\n    show (twice with n of f)\n");
-        assert_eq!(shown(&text), "10\n");
+        let text = checked(
+            "  if n of f is not nothing\n    show (twice with n of f)\n  \
+             if on of f is not nothing\n    run tell with on of f\n",
+        );
+        assert_eq!(shown(&text), "10\nno\n");
     }
 
     #[test]
