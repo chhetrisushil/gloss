@@ -158,6 +158,19 @@ impl Lowerer<'_> {
         self.emit(Inst::Pop(Reg::A));
     }
 
+    /// Releases what the frame holds before it returns (P8, P11): every live owned hidden temp,
+    /// then every variable that holds a block, each by its declared type. Inputs and loop
+    /// variables are not released. `a` is not kept. Slots never set hold 0, which releases
+    /// nothing. `pending` is left as it is: the code after a `give` still runs on other paths.
+    pub fn teardown(&mut self) {
+        let temps = self.pending.clone().into_iter().rev();
+        let slots: Vec<(u32, Ty)> = temps.chain(self.heap_slots.clone()).collect();
+        for (slot, ty) in slots {
+            self.emit(Inst::LoadSlot(Reg::A, slot));
+            self.release_old_ty(&ty);
+        }
+    }
+
     /// The list a loop walks, in `a`. A list reached from a variable or loop variable (itself,
     /// or a field or item of it) is walked where it is, so changing the loop variable changes its
     /// row; any other list that is borrowed (a field of a feature's result) is copied first.
@@ -455,8 +468,9 @@ mod tests {
         let types = crate::check::check(&program, &src).types.expect("checks");
         let m = crate::lower::lower_tests(&program, &types, &src).expect("lowers");
         // The answers list keeps each answer, so the leak check cannot see a missing release;
-        // each `ask` releases the text its variable held, which is 0 the first time.
-        assert_eq!(calls(&m, "t_0", "release"), 2);
+        // each `ask` releases the text its variable held, which is 0 the first time, and the
+        // teardown releases `a`.
+        assert_eq!(calls(&m, "t_0", "release"), 3);
         let o = run_tests(&text);
         assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stdout));
         assert!(nothing_freed_held(&o), "{:?}", o.heap);
