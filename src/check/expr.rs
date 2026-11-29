@@ -66,6 +66,11 @@ pub fn type_of(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) 
 /// Like `type_of`, for a path judged by its declared type, as `is nothing` and `is` do: a
 /// check already made on it does not make it a `T`.
 fn type_declared(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty {
+    // A parenthesis is transparent: `(score of r) is nothing` judges the path as it is declared.
+    if let ExprKind::Paren(inner) = &e.kind {
+        let ty = type_declared(ctx, env, inner, types);
+        return record(e, ty, types);
+    }
     let ty = infer(ctx, env, e, types);
     record(e, ty, types)
 }

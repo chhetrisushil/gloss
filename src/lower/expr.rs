@@ -9,18 +9,22 @@ use crate::ir::{Cond, Data, Global, Inst, Reg};
 impl Lowerer<'_> {
     /// Lowers `e`. The checker's marks decide what happens to the value: one in `boxed` is put
     /// in a box right after it is computed, and a checked read of a number or truth that may be
-    /// nothing is read through its box (D69).
+    /// nothing is read through its box (D69). Both marks may be on one expression: it is read
+    /// through its box first, then boxed again.
     pub fn expr(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         self.expr_value(e)?;
-        if self.types.boxed.contains(&e.id) {
-            self.box_a();
-        } else if self.types.narrowed.contains(&e.id)
+        // One expression may carry both marks: a checked read that is stored where a
+        // `T or nothing` is wanted is read through its box, then put in a new one (R37).
+        if self.types.narrowed.contains(&e.id)
             && matches!(
                 self.types.expr_types.get(e.id.0 as usize),
                 Some(Some(Ty::Number | Ty::Truth))
             )
         {
             self.unbox_a();
+        }
+        if self.types.boxed.contains(&e.id) {
+            self.box_a();
         }
         Ok(())
     }
