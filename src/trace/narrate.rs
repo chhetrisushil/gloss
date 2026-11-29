@@ -87,10 +87,18 @@ impl<'p> Narrator<'p> {
                 name,
                 item,
                 field,
+                target,
                 from,
                 to,
-                ..
-            } => set_sentence(line, &name, item, field.as_deref(), from.is_some(), &to),
+            } => {
+                let path = Path {
+                    name: &name,
+                    item,
+                    field: field.as_deref(),
+                    target: target.as_deref(),
+                };
+                set_sentence(line, &path, from.is_some(), &to)
+            }
             Event::Check {
                 line,
                 values,
@@ -211,26 +219,39 @@ impl<'p> Narrator<'p> {
     }
 }
 
-/// The sentence for a `set` event. An item with no old value and no field is an append.
-fn set_sentence(
-    line: u32,
-    name: &str,
+/// What a `set` event changed: the variable, and the item, field or whole path below it.
+struct Path<'a> {
+    name: &'a str,
     item: Option<i64>,
-    field: Option<&str>,
-    had_old: bool,
-    to: &Value,
-) -> Option<String> {
+    field: Option<&'a str>,
+    target: Option<&'a str>,
+}
+
+/// The sentence for a `set` event. An item with no old value and no field is an append. A
+/// `target` is the whole path and stands in for the name, item and field.
+fn set_sentence(line: u32, path: &Path, had_old: bool, to: &Value) -> Option<String> {
     let value = say(to);
+    let Path {
+        name,
+        item,
+        field,
+        target,
+    } = *path;
+    let appended = |n: i64, whole: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("line {line}: {value} is appended to {whole} (now {n} item{s})")
+    };
+    if let Some(whole) = target {
+        return Some(match item {
+            Some(n) if !had_old => appended(n, whole),
+            _ => format!("line {line}: {whole} becomes {value}"),
+        });
+    }
     let target = match (item, field) {
         (None, None) if !had_old => return Some(format!("line {line}: {name} is {value}")),
         (None, None) => name.to_string(),
         (None, Some(f)) => format!("{f} of {name}"),
-        (Some(n), None) if !had_old => {
-            let s = if n == 1 { "" } else { "s" };
-            return Some(format!(
-                "line {line}: {value} is appended to {name} (now {n} item{s})"
-            ));
-        }
+        (Some(n), None) if !had_old => return Some(appended(n, name)),
         (Some(n), None) => format!("item {n} of {name}"),
         (Some(n), Some(f)) => format!("{f} of item {n} of {name}"),
     };
@@ -314,6 +335,78 @@ mod tests {
         );
         assert_eq!(out, "hi \"there\"\n");
         assert_eq!(err, "line 2: failure 1: dividing by zero (n is 0)\n");
+    }
+
+    /// The narration of one `set` event whose keys after `name` are `rest`.
+    fn set_line(rest: &str) -> String {
+        let l = format!(r#"{{"line":6,"event":"set","name":"grid"{rest}}}"#);
+        narrate("  show 1\n", &[l.as_str()]).0
+    }
+
+    #[test]
+    fn deep_sets_are_narrated() {
+        let said = set_line(&format!(
+            r#","target":"item 2 of item 1 of grid","from":{N}2"}},"to":{N}9"}}"#
+        ));
+        assert_eq!(said, "line 6: item 2 of item 1 of grid becomes 9\n");
+    }
+
+    #[test]
+    fn nothing_is_said() {
+        let cell = r#"{"nothing":"Cell"}"#;
+        assert_eq!(
+            set_line(&format!(r#","to":{cell}"#)),
+            "line 6: grid is nothing\n"
+        );
+        assert_eq!(
+            set_line(&format!(r#","from":{N}1"}},"to":{cell}"#)),
+            "line 6: grid becomes nothing\n"
+        );
+        let said = set_line(&format!(
+            r#","target":"next of grid","from":{N}1"}},"to":{cell}"#
+        ));
+        assert_eq!(said, "line 6: next of grid becomes nothing\n");
+    }
+
+    #[test]
+    fn nested_values_are_said_in_source_form() {
+        let row = |a: &str, b: &str| format!(r#"{{"list":[{N}{a}"}},{N}{b}"}}]}}"#);
+        let grid = format!(r#"{{"list":[{},{}]}}"#, row("1", "2"), row("3", "4"));
+        assert_eq!(
+            set_line(&format!(r#","to":{grid}"#)),
+            "line 6: grid is list of (list of 1, 2), (list of 3, 4)\n"
+        );
+        let cell = r#"{"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"nothing":"Cell"}}}}}"#;
+        assert_eq!(
+            set_line(&format!(r#","to":{cell}"#)),
+            "line 6: grid is Cell with value 1, next (Cell with value 2, next nothing)\n"
+        );
+        // The three-item cut is for the top level only; inner lists are said whole.
+        let long = format!(
+            r#"{{"list":[{}]}}"#,
+            row("1", "2").replace("]}", ",{\"number\":\"3\"},{\"number\":\"4\"}]}")
+        );
+        let outer = format!(r#"{{"list":[{long}]}}"#);
+        assert_eq!(
+            set_line(&format!(r#","to":{outer}"#)),
+            "line 6: grid is list of (list of (list of 1, 2, 3, 4))\n"
+        );
+    }
+
+    #[test]
+    fn appends_to_paths_are_narrated() {
+        assert_eq!(
+            set_line(&format!(
+                r#","target":"item 1 of grid","item":4,"to":{N}7"}}"#
+            )),
+            "line 6: 7 is appended to item 1 of grid (now 4 items)\n"
+        );
+        assert_eq!(
+            set_line(&format!(
+                r#","target":"children of root","item":1,"to":{N}7"}}"#
+            )),
+            "line 6: 7 is appended to children of root (now 1 item)\n"
+        );
     }
 
     #[test]
