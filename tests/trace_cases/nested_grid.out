@@ -1,0 +1,5 @@
+line 2: grid is list of (list of 1, 2, 3), (list of 4, 5, 6)
+line 3: item 2 of item 1 of grid becomes 9
+line 4: 7 is appended to item 2 of grid (now 4 items)
+9
+list of (list of 1, 9, 3), (list of 4, 5, 6, 7)

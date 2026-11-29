@@ -1,0 +1,10 @@
+{"line":13,"event":"set","name":"students","to":{"list":[{"record":"Student","fields":{"name":{"text":"Asha"},"marks":{"number":"82"}}},{"record":"Student","fields":{"name":{"text":"Ravi"},"marks":{"number":"67"}}}]}}
+{"line":14,"event":"enter","feature":"find","inputs":{"students":{"list":[{"record":"Student","fields":{"name":{"text":"Asha"},"marks":{"number":"82"}}},{"record":"Student","fields":{"name":{"text":"Ravi"},"marks":{"number":"67"}}}]},"wanted":{"text":"Ravi"}}}
+{"line":7,"event":"loop","name":"s","turn":1,"value":{"record":"Student","fields":{"name":{"text":"Asha"},"marks":{"number":"82"}}}}
+{"line":8,"event":"check","condition":"name of s is wanted","values":{"name of s":{"text":"Asha"},"wanted":{"text":"Ravi"}},"result":"no"}
+{"line":7,"event":"loop","name":"s","turn":2,"value":{"record":"Student","fields":{"name":{"text":"Ravi"},"marks":{"number":"67"}}}}
+{"line":8,"event":"check","condition":"name of s is wanted","values":{"name of s":{"text":"Ravi"},"wanted":{"text":"Ravi"}},"result":"yes"}
+{"line":14,"event":"leave","feature":"find","result":{"record":"Student","fields":{"name":{"text":"Ravi"},"marks":{"number":"67"}}}}
+{"line":14,"event":"set","name":"hit","to":{"record":"Student","fields":{"name":{"text":"Ravi"},"marks":{"number":"67"}}}}
+{"line":15,"event":"check","condition":"hit is not nothing","values":{"hit":{"record":"Student","fields":{"name":{"text":"Ravi"},"marks":{"number":"67"}}}},"result":"yes"}
+{"line":16,"event":"show","text":"67"}
