@@ -57,7 +57,12 @@ impl Lowerer<'_> {
 
     /// Shows the list in `a`, whose items have type `item`.
     pub fn show_list(&mut self, item: &Ty) {
-        let desc = self.type_desc(&Ty::List(Box::new(item.clone())));
+        self.show_typed(&Ty::List(Box::new(item.clone())));
+    }
+
+    /// Shows the value in `a`, which has type `ty`, by its descriptor.
+    pub fn show_typed(&mut self, ty: &Ty) {
+        let desc = self.type_desc(ty);
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
