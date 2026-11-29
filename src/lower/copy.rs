@@ -1,7 +1,6 @@
 //! Ownership: every expression of a heap type is owned (it gives the receiver a reference) or
 //! borrowed (it names a value someone else holds). A store takes an owned value, so a borrowed
-//! one is retained, or, for a record or list until copy-on-change exists (Task 11), copied, so
-//! two variables never share a mutable block.
+//! one is retained, and two names may share a block until a change copies it (`unique`).
 use super::Lowerer;
 use crate::ast::stmt::Target;
 use crate::ast::{Conversion, Expr, ExprKind, Fact};
@@ -90,8 +89,8 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The value of `e` in `a`, owned: a borrowed value is retained, or, for a record or list,
-    /// copied (until Task 11 copies on change). A store takes its value from here.
+    /// The value of `e` in `a`, owned: a borrowed value is retained. A store takes its value
+    /// from here.
     pub fn own(&mut self, e: &Expr) -> Result<(), Diagnostic> {
         self.expr(e)?;
         if self.ownership(e) == Ownership::Borrowed && !Self::is_nothing(e) {
@@ -103,13 +102,12 @@ impl Lowerer<'_> {
     /// Makes the borrowed value of `e` in `a` one the receiver owns.
     fn take_reference(&mut self, e: &Expr) {
         match self.types.expr_types.get(e.id.0 as usize) {
-            Some(Some(Ty::Record(_) | Ty::List(_) | Ty::Table { .. })) => self.copy_value_of(e),
-            Some(Some(Ty::Maybe(inner))) if matches!(**inner, Ty::Record(_) | Ty::List(_)) => {
-                self.copy_value_of(e);
-            }
             // A text literal is immortal, so a store need not count it.
             Some(Some(Ty::Text)) if matches!(e.kind, ExprKind::Text(_)) => {}
-            Some(Some(Ty::Text | Ty::Maybe(_))) => {
+            // A record or list is shared, not copied: a change copies what it touches (P10).
+            Some(Some(
+                Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Table { .. } | Ty::Maybe(_),
+            )) => {
                 self.emit(Inst::Push(Reg::A));
                 self.emit(Inst::Push(Reg::A));
                 self.call("retain");

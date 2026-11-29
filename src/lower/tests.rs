@@ -191,10 +191,11 @@ fn a_negative_position_is_failure_2_and_the_last_item_is_reachable() {
 }
 
 #[test]
-fn a_stored_record_is_copied_unless_it_was_just_built() {
+fn a_stored_record_is_retained_unless_it_was_just_built() {
     let rec = "record B\n  n as number\n\nfeature start\n  set xs to list of (B with n 1)\n  set item 1 of xs to item 1 of xs\n";
     let t = start_text(&lowered(rec).unwrap());
-    assert_eq!(t.matches("call copy_value").count(), 1, "{t}");
+    assert_eq!(t.matches("call copy_value").count(), 0, "{t}");
+    assert_eq!(t.matches("call retain").count(), 1, "{t}");
 }
 
 #[test]

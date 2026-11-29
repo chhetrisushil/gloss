@@ -41,12 +41,10 @@ line 7: set head to Cell with value 3, next head
     mov [rax+0], rcx
     mov rax, [rbp-8]                ; head
     push rax
-    lea rax, [rip+desc_2]
     push rax
-    movabs rax, 7
-    push rax
-    call copy_value
-    add rsp, 24
+    call retain
+    add rsp, 8
+    pop rax
     mov rcx, rax
     mov rax, [rbp-24]
     mov [rax+8], rcx
@@ -75,12 +73,10 @@ line 8: set head to Cell with value 2, next head
     mov [rax+0], rcx
     mov rax, [rbp-8]                ; head
     push rax
-    lea rax, [rip+desc_2]
     push rax
-    movabs rax, 8
-    push rax
-    call copy_value
-    add rsp, 24
+    call retain
+    add rsp, 8
+    pop rax
     mov rcx, rax
     mov rax, [rbp-32]
     mov [rax+8], rcx
@@ -109,12 +105,10 @@ line 9: set head to Cell with value 1, next head
     mov [rax+0], rcx
     mov rax, [rbp-8]                ; head
     push rax
-    lea rax, [rip+desc_2]
     push rax
-    movabs rax, 9
-    push rax
-    call copy_value
-    add rsp, 24
+    call retain
+    add rsp, 8
+    pop rax
     mov rcx, rax
     mov rax, [rbp-40]
     mov [rax+8], rcx
@@ -132,12 +126,10 @@ line 9: set head to Cell with value 1, next head
 line 11: set c to head
     mov rax, [rbp-8]                ; head
     push rax
-    lea rax, [rip+desc_2]
     push rax
-    movabs rax, 11
-    push rax
-    call copy_value
-    add rsp, 24
+    call retain
+    add rsp, 8
+    pop rax
     mov rcx, rax
     mov rax, [rbp-16]               ; c
     mov [rbp-16], rcx               ; c
@@ -172,12 +164,10 @@ line 14: set c to next of c
     mov rax, [rbp-16]               ; c
     mov rax, [rax+8]
     push rax
-    lea rax, [rip+desc_2]
     push rax
-    movabs rax, 14
-    push rax
-    call copy_value
-    add rsp, 24
+    call retain
+    add rsp, 8
+    pop rax
     mov rcx, rax
     mov rax, [rbp-16]               ; c
     mov [rbp-16], rcx               ; c
@@ -225,19 +215,18 @@ write_loop
 flush
 out_number
 number_format
-copy_value
-list_push
-free
+retain
 alloc
 fail_memory
 fail_end
 err_text
 fail_begin
 err_int
-retain
-list_new
-work_pop
 release
+free
+list_push
+work_pop
+list_new
 _start
 args_check
 stack_init
