@@ -7,7 +7,7 @@ use crate::ir::Reg::{A, B};
 use crate::ir::{Data, Desc, Global, Inst, Inst::*, Label, Module, Shift};
 
 /// Prints the count (bits 0 to 31) of the header of the block in `slot`.
-fn print_count(h: &mut Heap, slot: u32) {
+pub(super) fn print_count(h: &mut Heap, slot: u32) {
     let load = Load {
         to: A,
         base: A,
@@ -52,7 +52,7 @@ fn retain_of_nothing_and_of_a_constant_does_nothing() {
 }
 
 /// `release(slot, desc)` for the descriptor `desc`.
-fn release(slot: u32, desc: u32) -> Vec<crate::ir::Inst> {
+pub(super) fn release(slot: u32, desc: u32) -> Vec<crate::ir::Inst> {
     let args = [
         LoadSlot(A, slot),
         Push(A),

@@ -246,6 +246,144 @@ fn release() -> Function {
     s.finish("release", 3, 12)
 }
 
+/// Retains the word in slot 8 unless the descriptor in slot 6 says it is a number or truth,
+/// which hold no block. `retain` itself skips 0 and `IMMORTAL`.
+fn retain_child(s: &mut Asm, skip: Label) {
+    s.i(LoadSlot(A, 6));
+    load(s, A, A, 0);
+    jump_if_const(s, Eq, i64::from(DESC_NUMBER), skip);
+    jump_if_const(s, Eq, i64::from(DESC_TRUTH), skip);
+    s.push_slot(8);
+    s.call("retain");
+    s.i(Mark(skip));
+}
+
+/// `unique_block(block, desc, line)`: `block`, a record or list (`desc` is a record's, a list's,
+/// or a `Maybe` of one), made safe to change in place (P10). A block that is 0 or whose count is
+/// 1 is returned as it is. Any other is shared, so it gets a one-level copy, with each field or
+/// item retained and nothing deeper copied; the old block loses the reference the caller held
+/// (its count was above 1, so it only counts down) and the copy is returned, for the caller to
+/// store where the block was. A list's copy keeps the length and has room for at least 4 items,
+/// so an append to it needs no growth at once. Not a work-list routine: it calls `retain`,
+/// `release`, `alloc` and `list_new`, which never call it. `unique` is this for a block in
+/// memory, and lowering calls this for a variable, whose frame slot has no address.
+/// Slots: 1 the block, 2 the descriptor, 3 the copy, 4 the field or item count, 5 the index,
+/// 6 the element descriptor, 7 the old items (or block), 8 the word being copied, 9 the new items.
+fn unique_block() -> Function {
+    let mut s = Asm::default();
+    let [same, list, copy, next, copied, record_desc] = [(); 6].map(|()| s.label());
+    let [top, end, have, fixed] = [(); 4].map(|()| s.label());
+    s.i(LoadArg(A, 1));
+    s.i(StoreSlot(1, A));
+    jump_if_const(&mut s, Eq, 0, same);
+    load(&mut s, A, A, -(HEADER as i32));
+    count_of(&mut s);
+    jump_if_const(&mut s, Le, 1, same);
+    s.i(LoadArg(A, 2));
+    load(&mut s, A, A, 0);
+    jump_if_const(&mut s, Ne, i64::from(DESC_MAYBE), record_desc);
+    s.i(LoadArg(A, 2));
+    load(&mut s, A, A, 8);
+    s.i(Jump(copied));
+    s.i(Mark(record_desc));
+    s.i(LoadArg(A, 2));
+    s.i(Mark(copied));
+    s.i(StoreSlot(2, A));
+    load(&mut s, A, A, 0);
+    jump_if_const(&mut s, Eq, i64::from(DESC_LIST), list);
+    // A record: a block of the same size; each field has its own descriptor.
+    s.i(LoadSlot(A, 2));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(4, A));
+    s.i(Shift(Shift::Left, 3));
+    s.i(Push(A));
+    s.push_arg(3);
+    s.call("alloc");
+    s.i(StoreSlot(3, A));
+    s.i(StoreSlot(9, A));
+    s.i(LoadSlot(A, 1));
+    s.i(StoreSlot(7, A));
+    s.i(Jump(copy));
+    s.i(Mark(list));
+    // A list: a header and items block; the element descriptor is the same for every item.
+    s.i(LoadSlot(A, 1));
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(4, A));
+    s.i(Const(B, 4));
+    s.jump_if(Ge, next);
+    s.i(Const(A, 4));
+    s.i(Mark(next));
+    s.i(Push(A));
+    s.push_arg(3);
+    s.call("list_new");
+    s.i(StoreSlot(3, A));
+    s.i(LoadSlot(B, 4));
+    store(&mut s, A, 0, B);
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(9, A));
+    s.i(LoadSlot(A, 1));
+    load(&mut s, A, A, 16);
+    s.i(StoreSlot(7, A));
+    s.i(LoadSlot(A, 2));
+    load(&mut s, A, A, 8);
+    s.i(StoreSlot(6, A));
+    s.i(Mark(copy));
+    s.i(Const(A, 0));
+    s.i(StoreSlot(5, A));
+    s.i(Mark(top));
+    s.i(LoadSlot(A, 5));
+    s.i(LoadSlot(B, 4));
+    s.jump_if(Ge, end);
+    // A record's field has its own descriptor, at `desc + 32 + 16 * i`; a list's is in slot 6.
+    s.i(LoadSlot(A, 2));
+    load(&mut s, A, A, 0);
+    jump_if_const(&mut s, Eq, i64::from(DESC_LIST), have);
+    word_at(&mut s, 5, 4, 2);
+    load(&mut s, A, A, 32);
+    s.i(StoreSlot(6, A));
+    s.i(Mark(have));
+    word_at(&mut s, 5, 3, 7);
+    load(&mut s, A, A, 0);
+    s.i(StoreSlot(8, A));
+    word_at(&mut s, 5, 3, 9);
+    s.i(LoadSlot(B, 8));
+    store(&mut s, A, 0, B);
+    retain_child(&mut s, fixed);
+    s.i(LoadSlot(A, 5));
+    s.i(AddImm(A, 1));
+    s.i(StoreSlot(5, A));
+    s.i(Jump(top));
+    s.i(Mark(end));
+    s.push_slot(1);
+    s.push_arg(2);
+    s.push_arg(3);
+    s.call("release");
+    s.i(LoadSlot(A, 3));
+    s.i(Return);
+    s.i(Mark(same));
+    s.i(LoadSlot(A, 1));
+    s.i(Return);
+    s.finish("unique_block", 3, 9)
+}
+
+/// `unique(slot_address, desc, line)`: the record or list in the word at `slot_address`, made
+/// safe to change in place by `unique_block`; the copy, if there is one, takes the slot.
+/// Slot 1: the block.
+fn unique() -> Function {
+    let mut s = Asm::default();
+    s.i(LoadArg(A, 1));
+    load(&mut s, A, A, 0);
+    s.i(Push(A));
+    s.push_arg(2);
+    s.push_arg(3);
+    s.call("unique_block");
+    s.i(StoreSlot(1, A));
+    s.i(LoadArg(B, 1));
+    store(&mut s, B, 0, A);
+    s.i(Return);
+    s.finish("unique", 3, 1)
+}
+
 pub(super) fn routines() -> Vec<Function> {
-    vec![retain(), release()]
+    vec![retain(), release(), unique_block(), unique()]
 }

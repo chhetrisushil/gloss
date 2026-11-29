@@ -14,6 +14,8 @@ mod core;
 mod count;
 #[cfg(test)]
 mod count_tests;
+#[cfg(test)]
+mod unique_tests;
 pub use self::core::{HEADER, IMMORTAL};
 mod csv_cells;
 mod csv_header;

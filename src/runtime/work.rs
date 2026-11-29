@@ -167,7 +167,7 @@ mod tests {
             for routine in ["copy_value", "equal_values", "show_value", "json_value"] {
                 assert!(g.contains_key(routine), "{backend:?} has no {routine}");
             }
-            for routine in ["retain", "release"] {
+            for routine in ["retain", "release", "unique", "unique_block"] {
                 assert!(g.contains_key(routine), "{backend:?} has no {routine}");
             }
             assert_eq!(
