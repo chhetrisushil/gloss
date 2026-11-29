@@ -92,6 +92,12 @@ fn file_write() -> Function {
     s.finish("file_write", 3, 2)
 }
 
+/// `flush()`: writes the pending bytes to descriptor 1, then empties the buffer. `OutLen` is
+/// reset only after `write_all` on purpose. In a test build `write_all` is `shown_add`, and
+/// if growing the shown bytes runs out of memory, `fail_begin` flushes again from inside it:
+/// that nested flush must still see the pending bytes, so they reach the shown bytes once, and
+/// it resets `OutLen`. The outer flush never resumes (the failure ends the test), so the
+/// bytes are not added twice. Resetting first would lose them.
 fn flush() -> Function {
     let mut s = Asm::default();
     s.push_const(1);
