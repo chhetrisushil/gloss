@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use super::{Ctx, similar};
+use crate::ast::{ItemType, Type};
 use crate::diag::Diagnostic;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -265,9 +266,9 @@ fn held<'a>(ctx: &Ctx<'a>, name: &str) -> Vec<&'a str> {
     r.fields().filter_map(|f| plain_record(&f.ty)).collect()
 }
 
-fn plain_record(ty: &crate::ast::Type) -> Option<&str> {
+fn plain_record(ty: &Type) -> Option<&str> {
     match &ty.item {
-        crate::ast::ItemType::Record(s) if !ty.or_nothing => Some(s),
+        ItemType::Record(s) if !ty.or_nothing => Some(s),
         _ => None,
     }
 }
@@ -304,12 +305,12 @@ fn self_holding(ctx: &mut Ctx) {
                 .map(|o| o.name.as_str())
                 .filter(|n| in_cycle(n)),
         );
-        let Some((f, s)) = r
+        // `r` reaches itself, so one of its plain record fields leads into the cycle: that
+        // field's record `s` is held by `r` and reaches `r` again, so `in_cycle(s)` holds.
+        let (f, s) = r
             .fields()
             .find_map(|f| plain_record(&f.ty).filter(|s| in_cycle(s)).map(|s| (f, s)))
-        else {
-            continue;
-        };
+            .expect("a record that reaches itself holds a record of its cycle");
         let (n, l) = (&f.name, &r.name);
         let msg = format!(
             "{n} as {s} would make every {l} hold another {l} forever. Write {n} as {s} or nothing, or children as list of {s}"
@@ -330,9 +331,9 @@ fn flat_tables(ctx: &mut Ctx) {
                 "something that may be nothing"
             } else {
                 match f.ty.item {
-                    crate::ast::ItemType::Plain(_) => return None,
-                    crate::ast::ItemType::Record(_) => "a record",
-                    crate::ast::ItemType::List(_) => "a list",
+                    ItemType::Plain(_) => return None,
+                    ItemType::Record(_) => "a record",
+                    ItemType::List(_) => "a list",
                 }
             };
             Some((f, what))
@@ -638,7 +639,12 @@ mod tests {
         );
         // A record outside the cycle that leads into it is not part of it.
         let p = format!("{START}record C\n  a as A\nrecord A\n  b as B\nrecord B\n  a as A\n");
-        assert_eq!(diags(&p).len(), 1);
+        assert_eq!(
+            diags(&p),
+            [
+                "line 6: b as B. b as B would make every A hold another A forever. Write b as B or nothing, or children as list of B."
+            ]
+        );
     }
 
     #[test]
@@ -675,7 +681,37 @@ mod tests {
     #[test]
     fn a_self_holding_record_and_its_table_are_both_reported() {
         let p = format!("{START}record Cell\n  next as Cell\ntable cells of Cell in \"c.csv\"\n");
-        assert_eq!(diags(&p).len(), 2);
+        assert_eq!(
+            diags(&p),
+            [
+                "line 4: next as Cell. next as Cell would make every Cell hold another Cell forever. Write next as Cell or nothing, or children as list of Cell.",
+                "line 5: table cells of Cell in \"c.csv\". cells cannot be a table: next of Cell is a record, and a table file holds only numbers, text and truth. Keep cells in a list instead."
+            ]
+        );
+    }
+
+    #[test]
+    fn two_cycles_through_one_record_are_reported_once() {
+        let p = format!(
+            "{START}record A\n  b as B\n  c as C\nrecord B\n  a as A\nrecord C\n  a as A\n"
+        );
+        assert_eq!(
+            diags(&p),
+            [
+                "line 4: b as B. b as B would make every A hold another A forever. Write b as B or nothing, or children as list of B."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_self_loop_and_a_longer_cycle_are_reported_once() {
+        let p = format!("{START}record A\n  me as A\n  b as B\nrecord B\n  a as A\n");
+        assert_eq!(
+            diags(&p),
+            [
+                "line 4: me as A. me as A would make every A hold another A forever. Write me as A or nothing, or children as list of A."
+            ]
+        );
     }
 
     #[test]
