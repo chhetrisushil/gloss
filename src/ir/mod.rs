@@ -158,7 +158,20 @@ pub enum Global {
     /// The address of the work list every `json_value` shares (0 until the first trace value
     /// is written). See `JSON_WORK_BYTES`.
     JsonWork,
+    /// The head of each size class's free list, nine words in class order (the classes are 16,
+    /// 32, ... 4096 bytes); 0 is an empty list. See `FREE_LISTS_BYTES`.
+    FreeLists,
+    /// The head of the list of freed blocks too large for a class (0 when empty). See
+    /// `FREE_LARGE_BYTES`.
+    FreeLarge,
 }
+
+/// The count that means "never counted and never freed" (text constants in read-only data).
+pub const IMMORTAL: i64 = 0xFFFF_FFFF;
+
+/// The bytes of a block's header word: the count in bits 0 to 31, and the whole block's size
+/// (header included) in 8-byte units in bits 32 to 63.
+pub const HEADER: i64 = 8;
 
 /// The size in bytes of `Global::OutBuf` and of `Global::InBuf`.
 pub const IO_BUF_BYTES: usize = 4096;
@@ -180,6 +193,12 @@ pub const SHOW_WORK_BYTES: usize = 8;
 
 /// The size in bytes of `Global::JsonWork`.
 pub const JSON_WORK_BYTES: usize = 8;
+
+/// The size in bytes of `Global::FreeLists`.
+pub const FREE_LISTS_BYTES: usize = 72;
+
+/// The size in bytes of `Global::FreeLarge`.
+pub const FREE_LARGE_BYTES: usize = 8;
 
 /// The size in bytes of `Global::TraceState`.
 pub const TRACE_STATE_BYTES: usize = 32;
@@ -205,6 +224,8 @@ impl Global {
             Global::EqualWork => "equal_work",
             Global::ShowWork => "show_work",
             Global::JsonWork => "json_work",
+            Global::FreeLists => "free_lists",
+            Global::FreeLarge => "free_large",
         }
     }
 }

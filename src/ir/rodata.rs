@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
-use crate::runtime::IMMORTAL;
-
-use super::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH, Desc, Module};
+use super::{
+    DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH, Desc, IMMORTAL, Module,
+};
 
 /// The read-only bytes and where each text and descriptor starts in them.
 pub struct Rodata {
@@ -175,10 +175,13 @@ mod tests {
             name: "E".into(),
             fields: vec![("name".into(), number)],
         });
+        let maybe = m.desc(Desc::Maybe(number));
         let r = rodata(&m, 0x1000);
         let mut names: Vec<usize> = r.texts.clone();
         let d = r.descs[record as usize];
-        names.extend([word(&r, d + 8), word(&r, d + 24)].map(|a| a as usize - 0x1000));
+        let maybe_name = word(&r, r.descs[maybe as usize] + 16);
+        let named = [word(&r, d + 8), word(&r, d + 24), maybe_name];
+        names.extend(named.map(|a| a as usize - 0x1000));
         for at in names {
             // `[count IMMORTAL, size 0][len][bytes]`, and the address points at `len`.
             assert_eq!(word(&r, at - 8), 0xFFFF_FFFF);
@@ -226,8 +229,8 @@ mod tests {
         let base = 0x4000;
         let r = rodata(&m, base);
         let at = |i: usize| base + r.descs[i] as u64;
-        // The names `R`, `a` and `b` come first, 24 bytes each with their headers; then the descriptors
-        // in order.
+        // The names `R`, `a` and `b` come first, 24 bytes each with their headers; then the
+        // descriptors in order.
         assert_eq!(r.descs, vec![72, 88, 88 + 56, 88 + 64]);
         let (list, rec) = (r.descs[0], r.descs[1]);
         assert_eq!((word(&r, list), word(&r, list + 8)), (4, at(1)));
