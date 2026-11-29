@@ -244,9 +244,8 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.call("list_push");
         if self.mode == Mode::Trace {
-            // A bare name is the list itself; a longer path (or a loop variable) is named too.
-            let named = matches!(target, Target::Var(name) if !self.by_address.contains(name));
-            let path = (!named).then(|| target_text(target));
+            // A bare name (a loop variable too, R41) is the list itself; only a longer path is named.
+            let path = (!matches!(target, Target::Var(_))).then(|| target_text(target));
             let at = (target.root(), path.as_deref());
             self.append_event(at, (slot, item), &self.expr_ty(value));
         }

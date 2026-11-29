@@ -115,3 +115,21 @@ fn a_maybe_number_is_written_through_its_box() {
                 \"from\":{\"number\":\"5\"},\"to\":{\"number\":\"6\"}}";
     assert_eq!(add, want, "{out}");
 }
+
+#[test]
+fn a_maybe_truth_holding_no_is_written_as_no() {
+    let text = "record P\n  ok as truth or nothing\n\nfeature start\n  set r to P with ok no\n";
+    let out = traced(text);
+    assert!(out.contains("\"ok\":{\"truth\":\"no\"}"), "{out}");
+}
+
+#[test]
+fn appending_to_a_loop_variable_names_no_target() {
+    let text = "feature start\n  set grid to list of (list of 1), (list of 2)\n  \
+                for each row in grid\n    append 0 to row\n";
+    let out = traced(text);
+    let ev = out.lines().nth(2).unwrap();
+    let want =
+        "{\"line\":4,\"event\":\"set\",\"name\":\"row\",\"item\":2,\"to\":{\"number\":\"0\"}}";
+    assert_eq!(ev, want, "{out}");
+}
