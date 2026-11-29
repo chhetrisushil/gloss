@@ -116,3 +116,21 @@ fn each_test_child_is_checked() {
     let one = "heap check: 1 blocks leaked, 0 freed while still held";
     assert_eq!((report(&first), report(&second)), (one.into(), one.into()));
 }
+
+const ROWS: &str = "record Row\n  n as number\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  load rows\n  show count of rows\n";
+
+/// What a program that only loads a table and shows a count still leaks today: the empty list
+/// `tables_init` made (a header and its items), which `load` replaces without releasing. Lowering
+/// frees it from Task 6 on, and this becomes `None`. The rows, their texts and every block the
+/// reader used are not leaks: the rows are reached from the table's list by its descriptor, and
+/// without that walk each row and text would be counted too.
+#[test]
+fn table_rows_are_roots() {
+    let mut files = Files::default();
+    let csv = b"n,name\n1,a\n2,b\n3,c\n".to_vec();
+    files.files.insert("rows.csv".to_string(), csv);
+    let o = lowered(ROWS, false, &mut files);
+    assert_eq!((o.status, o.stdout), (0, b"3\n".to_vec()));
+    let want = "heap check: 2 blocks leaked, 0 freed while still held";
+    assert_eq!(o.heap, Some(want.to_string()));
+}
