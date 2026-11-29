@@ -120,3 +120,86 @@ fn a_loop_whose_body_changes_walks_a_unique_path_and_one_that_does_not_does_not(
     let (m, _) = run(table, &[("rows.csv", b"n\n1\n")]);
     assert_eq!((calls(&m, "unique_block"), calls(&m, "unique")), (0, 2));
 }
+
+#[test]
+fn set_b_to_a_shares_until_a_change() {
+    let text = "feature start\n  set a to list of 1, 2, 3\n  set b to a\n  \
+                set item 1 of b to 0\n  show a\n  show b\n";
+    let (m, o) = run(text, &[]);
+    assert_eq!(o.stdout, b"list of 1, 2, 3\nlist of 0, 2, 3\n");
+    assert_eq!(calls(&m, "copy_value"), 0);
+    assert_eq!(calls(&m, "list_new"), 1, "only the build of a makes a list");
+    let base = "feature start\n  set a to list of 1, 2, 3\n  set b to a\n  show a\n  show b\n";
+    // The change made one new header and one new items block.
+    assert_eq!(o.allocs, shown(base).1 + 2);
+}
+
+#[test]
+fn append_to_a_shared_list_copies_it_once() {
+    let base = "feature start\n  set a to list of 1, 2\n  set b to a\n  show a\n  show b\n";
+    let more = "feature start\n  set a to list of 1, 2\n  set b to a\n  append 3 to b\n  \
+                append 4 to b\n  show a\n  show b\n";
+    let (base, more) = (shown(base), shown(more));
+    assert_eq!(more.0, "list of 1, 2\nlist of 1, 2, 3, 4\n");
+    assert_eq!(more.1, base.1 + 2, "a header and an items block, once");
+}
+
+#[test]
+fn a_change_through_a_table_row() {
+    let text = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
+                feature start\n  load rows\n  set saved to rows\n  \
+                add 5 to n of item 1 of rows\n  for each r in rows\n    add 1 to n of r\n  \
+                show saved\n  show rows\n";
+    let (_, o) = run(text, &[("rows.csv", b"n\n1\n2\n")]);
+    let want = "list of (Row with n 1), (Row with n 2)\nlist of (Row with n 7), (Row with n 3)\n";
+    assert_eq!(String::from_utf8(o.stdout).unwrap(), want);
+}
+
+#[test]
+fn changing_items_of_a_shared_list_in_a_loop() {
+    let text = format!(
+        "{ORDER}feature start\n  set a to list of (Line with qty 1), (Line with qty 2)\n  \
+         set b to a\n  for each r in b\n    add 1 to qty of r\n  show a\n  show b\n"
+    );
+    let want = "list of (Line with qty 1), (Line with qty 2)\n\
+                list of (Line with qty 2), (Line with qty 3)\n";
+    assert_eq!(shown(&text).0, want);
+}
+
+#[test]
+fn a_row_changed_through_a_loop_variable_is_not_the_original() {
+    let text = "feature start\n  set a to list of (list of 1), (list of 2)\n  set b to a\n  \
+                for each row in b\n    append 0 to row\n  show a\n  show b\n";
+    let want = "list of (list of 1), (list of 2)\nlist of (list of 1, 0), (list of 2, 0)\n";
+    assert_eq!(shown(text).0, want);
+}
+
+#[test]
+fn walking_a_shared_list_without_changing_it_copies_nothing() {
+    let base =
+        "feature start\n  set a to list of (list of 1), (list of 2)\n  set b to a\n  show b\n";
+    let walk = "feature start\n  set a to list of (list of 1), (list of 2)\n  set b to a\n  \
+                for each row in b\n    set r to row\n  show b\n";
+    assert_eq!(shown(walk).1, shown(base).1);
+}
+
+#[test]
+fn set_c_to_next_of_c_walks_without_copying() {
+    // A chain of n cells is built and walked; each cell more is one more block, and the walk
+    // itself allocates nothing.
+    let chain = |n: i32| {
+        let mut text = String::from(
+            "record Cell\n  value as number\n  next as Cell or nothing\n\nfeature start\n  \
+             set head to nothing as Cell\n",
+        );
+        for i in 0..n {
+            text += &format!("  set head to Cell with value {i}, next head\n");
+        }
+        text += "  set c to head\n  repeat while c is not nothing\n    show value of c\n    \
+                 set c to next of c\n";
+        shown(&text)
+    };
+    let (one, four) = (chain(1), chain(4));
+    assert_eq!(four.0, "3\n2\n1\n0\n");
+    assert_eq!(four.1, one.1 + 3);
+}
