@@ -79,3 +79,40 @@ fn a_block_freed_twice_is_reported() {
 fn a_failing_run_is_not_checked() {
     assert_eq!(heap_of(1, alloc(1), 2), (2, None));
 }
+
+/// Lowers `text` for a real build (`tests` false) or a test build, and runs it with the check.
+fn lowered(text: &str, tests: bool, files: &mut Files) -> Outcome {
+    let src = crate::source::Source::new(text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = crate::check::check(&program, &src).types.expect("checks");
+    let lower = if tests {
+        crate::lower::lower_tests
+    } else {
+        crate::lower::lower
+    };
+    let module = lower(&program, &types, &src).expect("lowers");
+    run_checked(&module, "_start", b"", &[], Faults::default(), files)
+}
+
+/// The test runner's parent leaks the two count texts it prints ("0" passed and "0" failed)
+/// until lowering releases them, so it always reports 2. A child is checked first and its report
+/// is kept: a test that leaks one text (`show 5 as text`) is reported as 1, whether it runs first
+/// or second.
+#[test]
+fn each_test_child_is_checked() {
+    let tests = |one: &str, two: &str| {
+        let head = "feature start\n  show 1\n\n";
+        format!("{head}test \"a\"\n  {one}\n\ntest \"b\"\n  {two}\n")
+    };
+    let leak = "show 5 as text";
+    let clean = tests("show 1", "show 2");
+    let first = tests(leak, "show 2");
+    let second = tests("show 1", leak);
+    let report = |text: &str| lowered(text, true, &mut Files::default()).heap.unwrap();
+    assert_eq!(
+        report(&clean),
+        "heap check: 2 blocks leaked, 0 freed while still held"
+    );
+    let one = "heap check: 1 blocks leaked, 0 freed while still held";
+    assert_eq!((report(&first), report(&second)), (one.into(), one.into()));
+}

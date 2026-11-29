@@ -66,6 +66,8 @@ mod work;
 pub use json::json_escape_host;
 pub use pretend::ENTRY_BYTES;
 pub use test_state::CURRENT_LINE;
+#[cfg(test)]
+pub(crate) use test_state::{ANSWERS, SHOWN};
 
 use crate::ir::{Data, Function, Inst, Module};
 
