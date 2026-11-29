@@ -9,22 +9,34 @@ const TEXT_CHARS: usize = 60;
 
 /// The value as `show` writes it, except that a text is always in quotes, a list of more than
 /// three items shows its first three and then `… (N items)`, and a text of more than sixty
-/// characters keeps sixty and ends with `…` (inside its quotes).
+/// characters keeps sixty and ends with `…` (inside its quotes). Only the top-level list is
+/// shortened: a list inside a value is said whole.
 pub fn say(v: &Value) -> String {
     match v {
-        Value::List(items) => say_list(items),
-        Value::Record { .. } => say_record(v),
-        scalar => say_scalar(scalar),
+        Value::List(items) => say_list(items, Some(LIST_ITEMS)),
+        other => say_whole(other),
     }
 }
 
-fn say_scalar(v: &Value) -> String {
+/// A value in full, as `show` writes it at the top.
+fn say_whole(v: &Value) -> String {
     match v {
+        Value::List(items) => say_list(items, None),
+        Value::Record { name, fields } => say_record(name, fields),
         Value::Number(n) => n.clone(),
         Value::Truth(b) => if *b { "yes" } else { "no" }.into(),
         Value::Text(t) => quoted(t),
-        // The decoder keeps these out of records; say them whole if one gets here anyway.
-        Value::List(_) | Value::Record { .. } => say(v),
+        Value::Nothing(_) => "nothing".into(),
+    }
+}
+
+/// A value inside a list or a record: an open form (a list that is not empty, a record with
+/// fields) is in parentheses.
+fn say_part(v: &Value) -> String {
+    match v {
+        Value::List(items) if !items.is_empty() => format!("({})", say_whole(v)),
+        Value::Record { fields, .. } if !fields.is_empty() => format!("({})", say_whole(v)),
+        other => say_whole(other),
     }
 }
 
@@ -37,38 +49,29 @@ fn quoted(t: &str) -> String {
     format!("\"{}{cut}\"", kept.replace('"', "\"\""))
 }
 
-fn say_record(v: &Value) -> String {
-    let Value::Record { name, fields } = v else {
-        return say(v);
-    };
+fn say_record(name: &str, fields: &[(String, Value)]) -> String {
     if fields.is_empty() {
-        return name.clone();
+        return name.to_string();
     }
     let fields: Vec<String> = fields
         .iter()
-        .map(|(field, value)| format!("{field} {}", say_scalar(value)))
+        .map(|(field, value)| format!("{field} {}", say_part(value)))
         .collect();
     format!("{name} with {}", fields.join(", "))
 }
 
-fn say_list(items: &[Value]) -> String {
+/// A list: all its items, or only the first `cut` of them and then `… (N items)`.
+fn say_list(items: &[Value], cut: Option<usize>) -> String {
     // The item type of an empty list is not in the trace, so it cannot be named.
     if items.is_empty() {
         return "empty list".into();
     }
-    let mut shown: Vec<String> = items.iter().take(LIST_ITEMS).map(say_item).collect();
-    if items.len() > LIST_ITEMS {
+    let kept = cut.map_or(items.len(), |c| c.min(items.len()));
+    let mut shown: Vec<String> = items.iter().take(kept).map(say_part).collect();
+    if kept < items.len() {
         shown.push(format!("… ({} items)", items.len()));
     }
     format!("list of {}", shown.join(", "))
-}
-
-/// A list item: a record is in parentheses.
-fn say_item(v: &Value) -> String {
-    match v {
-        Value::Record { .. } => format!("({})", say_record(v)),
-        other => say(other),
-    }
 }
 
 #[cfg(test)]
@@ -140,6 +143,38 @@ mod tests {
         assert_eq!(say(&list), "list of 1, 2, 3, … (5 items)");
         let three = Value::List(vec![n("1"), n("2"), n("3")]);
         assert_eq!(say(&three), "list of 1, 2, 3");
+    }
+
+    #[test]
+    fn nested_values_are_said_whole_below_the_top() {
+        let row = |first: i64| Value::List((first..first + 4).map(|i| n(&i.to_string())).collect());
+        // Only the outer list is cut; each inner list keeps all four items.
+        let grid = Value::List(vec![row(1), row(5), row(9), row(13)]);
+        assert_eq!(
+            say(&grid),
+            "list of (list of 1, 2, 3, 4), (list of 5, 6, 7, 8), (list of 9, 10, 11, 12), … (4 items)"
+        );
+    }
+
+    #[test]
+    fn nothing_and_nested_records_are_said_as_show_writes_them() {
+        let cell = |value: &str, next: Value| Value::Record {
+            name: "Cell".into(),
+            fields: vec![("value".into(), n(value)), ("next".into(), next)],
+        };
+        let end = Value::Nothing("Cell".into());
+        assert_eq!(say(&end), "nothing");
+        let two = cell("1", cell("2", end));
+        assert_eq!(
+            say(&two),
+            "Cell with value 1, next (Cell with value 2, next nothing)"
+        );
+        let empty = Value::List(vec![]);
+        let holder = Value::Record {
+            name: "R".into(),
+            fields: vec![("xs".into(), empty), ("n".into(), n("3"))],
+        };
+        assert_eq!(say(&holder), "R with xs empty list, n 3");
     }
 
     #[test]

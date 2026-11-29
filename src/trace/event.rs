@@ -8,6 +8,8 @@ pub enum Value {
     Number(String),
     Text(String),
     Truth(bool),
+    /// `nothing`, with the name of the type it stands in for.
+    Nothing(String),
     List(Vec<Value>),
     Record {
         name: String,
@@ -44,8 +46,8 @@ fn as_text(json: &Json, key: &str) -> Result<String, String> {
     }
 }
 
-/// Reads a typed value: `{"number":"3"}`, `{"text":"a"}`, `{"truth":"yes"}`, `{"list":[…]}`
-/// or `{"record":"Name","fields":{…}}`.
+/// Reads a typed value: `{"number":"3"}`, `{"text":"a"}`, `{"truth":"yes"}`, `{"list":[…]}`,
+/// `{"record":"Name","fields":{…}}` or `{"nothing":"Cell"}`.
 pub fn decode_value(json: &Json) -> Result<Value, String> {
     let pairs = pairs(json, "a value")?;
     let Some((kind, body)) = pairs.first() else {
@@ -66,17 +68,9 @@ pub fn decode_value(json: &Json) -> Result<Value, String> {
         "record" => {
             let name = text(pairs, "record")?;
             let fields = decode_fields(get(pairs, "fields")?)?;
-            // Records hold only numbers, text and truths.
-            if let Some((field, _)) = fields
-                .iter()
-                .find(|(_, v)| matches!(v, Value::List(_) | Value::Record { .. }))
-            {
-                return Err(format!(
-                    "field \"{field}\" of a record must be a number, text or truth"
-                ));
-            }
             Ok(Value::Record { name, fields })
         }
+        "nothing" => text(pairs, "nothing").map(Value::Nothing),
         other => Err(format!("unknown value type \"{other}\"")),
     }
 }
@@ -105,6 +99,8 @@ pub enum Event {
         name: String,
         item: Option<i64>,
         field: Option<String>,
+        /// The whole path of a change below the top level, as Gloss writes it.
+        target: Option<String>,
         from: Option<Value>,
         to: Value,
     },
@@ -199,6 +195,7 @@ pub fn decode(line: &str) -> Result<Event, String> {
             name: text(p, "name")?,
             item: optional(p, "item", |j| as_int(j, "item"))?,
             field: optional(p, "field", |j| as_text(j, "field"))?,
+            target: optional(p, "target", |j| as_text(j, "target"))?,
             from: optional(p, "from", decode_value)?,
             to: decode_value(get(p, "to")?)?,
         },
@@ -292,12 +289,27 @@ mod tests {
     }
 
     #[test]
-    fn a_record_field_that_is_not_a_scalar_is_an_error_naming_it() {
-        for bad in [r#"{"list":[]}"#, r#"{"record":"F","fields":{}}"#] {
-            let text = format!(r#"{{"record":"E","fields":{{"a":{bad}}}}}"#);
-            let err = value(&text).unwrap_err();
-            assert!(err.contains("field \"a\""), "{err}");
-        }
+    fn nothing_and_nested_records_decode() {
+        assert_eq!(
+            value(r#"{"nothing":"Cell"}"#),
+            Ok(Value::Nothing("Cell".into()))
+        );
+        let nested =
+            r#"{"record":"C","fields":{"xs":{"list":[{"number":"1"}]},"next":{"nothing":"C"}}}"#;
+        assert_eq!(
+            value(nested),
+            Ok(Value::Record {
+                name: "C".into(),
+                fields: vec![
+                    ("xs".into(), Value::List(vec![num("1")])),
+                    ("next".into(), Value::Nothing("C".into())),
+                ],
+            })
+        );
+        assert_eq!(
+            value(r#"{"nothing":3}"#).unwrap_err(),
+            "key \"nothing\" must be text"
+        );
     }
 
     #[test]
@@ -333,6 +345,7 @@ mod tests {
                 name: n("rows"),
                 item: Some(2),
                 field: Some(n("n")),
+                target: None,
                 from: Some(num("1")),
                 to: num("2"),
             })
@@ -345,6 +358,7 @@ mod tests {
                 name: n("t"),
                 item: None,
                 field: None,
+                target: None,
                 from: None,
                 to: Value::Truth(true)
             })
