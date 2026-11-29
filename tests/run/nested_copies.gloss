@@ -1,0 +1,24 @@
+record Pair
+  nums as list of number
+  size as number
+
+feature start
+  set a to list of (list of 1, 2), (list of 3)
+  set b to a
+  append 9 to item 1 of b
+  set item 1 of item 2 of b to 7
+  show a
+  show b
+  set x to Pair with nums (list of 1, 2), size 1
+  set y to x
+  append 3 to nums of y
+  add 5 to size of y
+  show x
+  show y
+  if a is b
+    show "same"
+  otherwise
+    show "different"
+  set b to a
+  if a is b
+    show "same"
