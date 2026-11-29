@@ -177,6 +177,25 @@ fn list_push() -> Function {
     s.finish("list_push", 3, 2)
 }
 
+/// `list_drop(list)`: frees a list's header and its items block (P5), and nothing the items
+/// point to. The caller's contract: `list` is a list made by `list_new`, not yet freed.
+fn list_drop() -> Function {
+    let mut s = Asm::default();
+    for offset in [16, 0] {
+        s.i(LoadArg(A, 1));
+        if offset != 0 {
+            s.i(Load {
+                to: A,
+                base: A,
+                offset,
+            });
+        }
+        s.i(Push(A));
+        s.call("free");
+    }
+    s.finish("list_drop", 1, 0)
+}
+
 /// `box_value(value, line)`: the address of a new one-value block holding `value`, which is how
 /// a `number or nothing` or `truth or nothing` is held (D69). It calls `alloc` and nothing else.
 fn box_value() -> Function {
@@ -195,5 +214,5 @@ fn box_value() -> Function {
 }
 
 pub fn routines() -> Vec<Function> {
-    vec![list_new(), list_push(), box_value()]
+    vec![list_new(), list_push(), list_drop(), box_value()]
 }

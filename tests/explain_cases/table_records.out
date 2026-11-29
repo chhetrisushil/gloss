@@ -94,8 +94,10 @@ out_number
 number_format
 table_read
 fail_row
-list_push
 free
+csv_end
+list_drop
+list_push
 table_record
 cell_truth
 err_shown
@@ -109,6 +111,7 @@ csv_read_cell
 csv_byte
 grow_text
 drop_text
+cells_drop
 csv_header
 csv_cursor
 csv_builder
