@@ -7,7 +7,7 @@ use super::asm::Asm;
 use super::copy::{load, store};
 use super::core::IMMORTAL;
 use super::values::{kind_of, pop_work};
-use crate::ir::Cond::{self, Eq, Ge, Ne};
+use crate::ir::Cond::{self, Eq, Ge, Le, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{DESC_LIST, DESC_MAYBE, DESC_NUMBER, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
 use crate::ir::{Data, Function, Global, HEADER, Inst::*, IntOp, Label, Shift};
@@ -64,17 +64,19 @@ fn push_work(s: &mut Asm) {
 /// `T or nothing` or nothing (0). A `Maybe` is the block of its `T` (or 0), except that a
 /// number's or truth's is a one-word box with nothing in it. A block whose count reaches 0
 /// releases what it holds by its descriptor, then is freed; a list releases its items, then
-/// frees its items block (count 1, its own, P5), then its header. A value that is 0
-/// or `IMMORTAL` is skipped before anything is written. The pending work is a stack of
-/// entries `resume (value, desc, index)` on a work list, pushed in reverse so they pop in that
-/// order: the record or list `value` goes on from field or item `index`. A field or item that is a scalar or 0 is
-/// skipped at once; any other leaves one entry for the rest and is released from there, so
-/// the work list is as deep as the value is, not as wide. All releases share one work list,
-/// made by the first and emptied by each; that is safe only because `release` never calls
-/// itself. `line` is the source line an out-of-memory failure names.
+/// frees its items block (count 1, its own, P5), then its header. A value that is 0, a bare
+/// scalar or `IMMORTAL` is skipped before anything is written, and a block whose count is above
+/// 1 is only counted down: both return before the work list exists, so `ReleaseWork` is made by
+/// the first release of a block whose count is 1. The pending work is a stack of entries
+/// `resume (value, desc, index)` on a work list, pushed in reverse so they pop in that order:
+/// the record or list `value` goes on from field or item `index`. A field or item that is a
+/// scalar or 0 is skipped at once; any other leaves one entry for the rest and is released
+/// from there, so the work list is as deep as the value is, not as wide. All releases share one
+/// work list, made by the first and emptied by each; that is safe only because `release` never
+/// calls itself. `line` is the source line an out-of-memory failure names.
 /// Slots: 1 the work list, 2 the address of `Global::ReleaseWork`, 3 the descriptor, 4 the
-/// value, 5 the index, 6 the field or item count, 7 a field's or item's value, 8 its descriptor, 9 the word to
-/// push, 11 the old header word, 12 a list's items.
+/// value, 5 the index, 6 the field or item count, 7 a field's or item's value, 8 its
+/// descriptor, 9 the word to push, 11 the old header word, 12 a list's items.
 fn release() -> Function {
     let mut s = Asm::default();
     let [
@@ -82,8 +84,8 @@ fn release() -> Function {
         done,
         reuse,
         visit,
-        leaf,
-        record,
+        count_down,
+        open,
         resume,
         next,
         finish,
@@ -93,7 +95,27 @@ fn release() -> Function {
         have,
         got,
         free_value,
-    ] = [(); 15].map(|()| s.label());
+        slow,
+    ] = [(); 16].map(|()| s.label());
+    // The fast path: nothing to do, or only a count above 1 to take one off.
+    s.i(LoadArg(A, 1));
+    jump_if_const(&mut s, Eq, 0, done);
+    s.i(LoadArg(A, 2));
+    load(&mut s, A, A, 0);
+    jump_if_const(&mut s, Eq, i64::from(DESC_NUMBER), done);
+    jump_if_const(&mut s, Eq, i64::from(DESC_TRUTH), done);
+    s.i(LoadArg(A, 1));
+    load(&mut s, A, A, -(HEADER as i32));
+    s.i(StoreSlot(11, A));
+    count_of(&mut s);
+    jump_if_const(&mut s, Eq, IMMORTAL, done);
+    jump_if_const(&mut s, Le, 1, slow);
+    s.i(LoadSlot(A, 11));
+    s.i(AddImm(A, -1));
+    s.i(LoadArg(B, 1));
+    store(&mut s, B, -(HEADER as i32), A);
+    s.i(Jump(done));
+    s.i(Mark(slow));
     s.i(AddressOf(A, Data::Global(Global::ReleaseWork)));
     s.i(StoreSlot(2, A));
     load(&mut s, A, A, 0);
@@ -132,13 +154,13 @@ fn release() -> Function {
     load(&mut s, A, A, 8);
     s.i(StoreSlot(3, A));
     kind_of(&mut s, 3);
-    jump_if_const(&mut s, Eq, i64::from(DESC_NUMBER), leaf);
-    jump_if_const(&mut s, Eq, i64::from(DESC_TRUTH), leaf);
+    jump_if_const(&mut s, Eq, i64::from(DESC_NUMBER), count_down);
+    jump_if_const(&mut s, Eq, i64::from(DESC_TRUTH), count_down);
     s.i(Mark(plain));
-    jump_if_const(&mut s, Eq, i64::from(DESC_TEXT), leaf);
-    jump_if_const(&mut s, Eq, i64::from(DESC_RECORD), leaf);
+    jump_if_const(&mut s, Eq, i64::from(DESC_TEXT), count_down);
+    jump_if_const(&mut s, Eq, i64::from(DESC_RECORD), count_down);
     jump_if_const(&mut s, Ne, i64::from(DESC_LIST), again);
-    s.i(Mark(leaf));
+    s.i(Mark(count_down));
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, -(HEADER as i32));
     s.i(StoreSlot(11, A));
@@ -151,10 +173,10 @@ fn release() -> Function {
     count_of(&mut s);
     jump_if_const(&mut s, Ne, 0, again);
     kind_of(&mut s, 3);
-    jump_if_const(&mut s, Eq, i64::from(DESC_RECORD), record);
-    jump_if_const(&mut s, Eq, i64::from(DESC_LIST), record);
+    jump_if_const(&mut s, Eq, i64::from(DESC_RECORD), open);
+    jump_if_const(&mut s, Eq, i64::from(DESC_LIST), open);
     s.i(Jump(free_value));
-    s.i(Mark(record));
+    s.i(Mark(open));
     s.i(Const(A, 0));
     s.i(StoreSlot(5, A));
     // `resume`: release the fields or items from the index on.

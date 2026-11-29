@@ -164,8 +164,9 @@ pub enum Global {
     /// The head of the list of freed blocks too large for a class (0 when empty). See
     /// `FREE_LARGE_BYTES`.
     FreeLarge,
-    /// The address of the work list every `release` shares (0 until the first release of a
-    /// record or list). See `RELEASE_WORK_BYTES`.
+    /// The address of the work list every `release` shares (0 until the first `release` of a
+    /// block whose count is 1: one that is 0, immortal or shared never makes it). See
+    /// `RELEASE_WORK_BYTES`.
     ReleaseWork,
 }
 

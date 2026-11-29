@@ -84,8 +84,8 @@ fn retain_then_release_keeps_the_block() {
     h.live_blocks();
     h.run_code(release(text, desc));
     h.live_blocks();
-    // The first `release` makes the work list, two blocks that stay.
-    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "0.00030.0002");
+    // The first `release` only counts down. The second frees the text and makes the work list.
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "0.00010.0002");
 }
 
 #[test]
@@ -255,4 +255,100 @@ fn a_wide_list_releases_in_bounded_work() {
         String::from_utf8(h.finish_with(&[b"c"], d)).unwrap(),
         "0.00020.0016"
     );
+}
+
+/// A block of `size` payload bytes from `alloc`; the slot that holds it.
+fn take(h: &mut Heap, size: i64) -> u32 {
+    let slot = h.nothing();
+    h.run_code(call("alloc", &[Err(size), Err(0)], slot));
+    slot
+}
+
+/// Prints 1 when the blocks in slots `x` and `y` are the same block, else 0; `at` is a label.
+fn same(h: &mut Heap, x: u32, y: u32, at: u32) {
+    let (yes, end) = (Label(at), Label(at + 1));
+    h.run_code([LoadSlot(A, x), LoadSlot(B, y), Compare, JumpIf(Eq, yes)]);
+    h.run_code([
+        Const(A, 0),
+        Jump(end),
+        Mark(yes),
+        Const(A, 10_000),
+        Mark(end),
+    ]);
+    h.run_code([Push(A), Call("out_number".into())]);
+}
+
+#[test]
+fn a_released_text_is_the_next_block_of_its_class() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let (text, desc) = (h.block(&[W::N(0)]), d.desc(Desc::Text));
+    h.run_code(release(text, desc));
+    let again = take(&mut h, 8);
+    same(&mut h, text, again, 3000);
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "1");
+}
+
+#[test]
+fn a_released_record_and_its_texts_come_back_from_their_free_lists() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let (a, b) = (h.block(&[W::N(0)]), h.block(&[W::N(0)]));
+    let rec = h.block(&[W::S(a), W::S(b), W::N(5)]);
+    let desc = record(&mut d);
+    h.run_code(release(rec, desc));
+    // The texts were freed in field order, the record last; each class gives back the last freed.
+    let (r, y, x) = (take(&mut h, 24), take(&mut h, 8), take(&mut h, 8));
+    for (n, (old, new)) in [(rec, r), (b, y), (a, x)].into_iter().enumerate() {
+        same(&mut h, old, new, 3000 + 2 * n as u32);
+    }
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "111");
+}
+
+#[test]
+fn a_released_list_gives_back_its_header_then_its_items_block() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let text = d.desc(Desc::Text);
+    let desc = d.desc(Desc::List(text));
+    let (a, b) = (h.block(&[W::N(0)]), h.block(&[W::N(0)]));
+    let items = h.block(&[W::S(a), W::S(b), W::N(0)]);
+    let list = h.block(&[W::N(2), W::N(3), W::S(items)]);
+    h.run_code(release(list, desc));
+    // The items block is freed first and the header last, and both are 32-byte blocks.
+    let (first, second) = (take(&mut h, 24), take(&mut h, 24));
+    same(&mut h, list, first, 3000);
+    same(&mut h, items, second, 3002);
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "11");
+}
+
+#[test]
+fn a_shared_child_is_freed_exactly_once_through_two_parents() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let (text, ignored) = (h.block(&[W::N(0)]), h.nothing());
+    let (r1, r2) = (
+        h.block(&[W::S(text), W::N(0), W::N(0)]),
+        h.block(&[W::S(text), W::N(0), W::N(0)]),
+    );
+    let desc = record(&mut d);
+    h.run_code(call("retain", &[Ok(text)], ignored));
+    h.run_code(release(r1, desc));
+    h.run_code(release(r2, desc));
+    // A double free would put the text on its free list twice and hand it out twice.
+    let (first, second) = (take(&mut h, 8), take(&mut h, 8));
+    same(&mut h, text, first, 3000);
+    same(&mut h, text, second, 3002);
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "10");
+}
+
+#[test]
+fn a_list_of_lists_reads_each_lists_items_at_every_resume() {
+    let (mut h, mut d) = (Heap::default(), Module::default());
+    let text = d.desc(Desc::Text);
+    let inner = d.desc(Desc::List(text));
+    let desc = d.desc(Desc::List(inner));
+    let texts: Vec<u32> = (0..4).map(|_| h.block(&[W::N(0)])).collect();
+    let one = h.list(&[W::S(texts[0]), W::S(texts[1])]);
+    let two = h.list(&[W::S(texts[2]), W::S(texts[3])]);
+    let outer = h.list(&[W::S(one), W::S(two)]);
+    h.run_code(release(outer, desc));
+    h.live_blocks();
+    assert_eq!(String::from_utf8(h.finish(d)).unwrap(), "0.0002");
 }
