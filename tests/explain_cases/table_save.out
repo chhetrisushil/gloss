@@ -121,13 +121,13 @@ fail_begin
 err_int
 flush
 table_save
+free
 save_fail
 file_write
 csv_text
 csv_byte
 grow_text
 drop_text
-free
 csv_add
 csv_cell
 number_format

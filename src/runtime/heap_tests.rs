@@ -4,7 +4,8 @@ use super::tests::{program, run};
 use crate::ir::Cond::{Eq, Ge};
 use crate::ir::Reg;
 use crate::ir::Reg::{A, B};
-use crate::ir::{Data, Global, Inst, Inst::*, IntOp, Label, Module, Shift};
+use crate::ir::{Data, Global, Inst, Inst::*, IntOp, Label, Module, Prim, Shift};
+use crate::irsim::{self, Faults, Files};
 
 /// `to` = the word at the address in `base`.
 fn ld(to: Reg, base: Reg) -> Inst {
@@ -28,6 +29,8 @@ pub(super) struct Heap {
     body: Vec<Inst>,
     slots: u32,
     labels: u32,
+    /// The slot of the block `live_blocks` has the program make first (0: none yet).
+    probe: u32,
 }
 
 impl Heap {
@@ -213,20 +216,25 @@ impl Heap {
         self.body.extend(code);
     }
 
-    /// Prints how many live blocks the heap holds (a number: that many ten-thousandths). It walks
-    /// the piece `alloc` mapped first, which is the only one while a test stays under 64 MiB,
-    /// from its start to `HeapNext`: each header gives the block's size in units of 8 bytes (0
-    /// marks the unused tail), and a block whose count is 0 is free; any other is live.
+    /// Prints how many live blocks the heap holds (a number: that many ten-thousandths). The
+    /// program first makes and frees a block, whose header is the start of the first piece
+    /// `alloc` maps; the walk goes from there to `HeapNext`, each header giving the block's size
+    /// in units of 8 bytes (0 marks the unused tail) and a block whose count is 0 being free.
+    /// A walk that stops short of `HeapNext` means the heap has a second piece, which it cannot
+    /// follow: the program then exits with status 99 and `finish_with` panics.
     pub fn live_blocks(&mut self) {
+        if self.probe == 0 {
+            (self.slots, self.probe) = (self.slots + 1, self.slots + 1);
+        }
         let (cursor, size, live) = (self.slots + 1, self.slots + 2, self.slots + 3);
         let (top, skip, end) = (self.labels + 1, self.labels + 2, self.labels + 3);
-        (self.slots, self.labels) = (self.slots + 3, self.labels + 3);
+        let ok = Label(self.labels + 4);
+        (self.slots, self.labels) = (self.slots + 3, self.labels + 4);
         let (top, skip, end) = (Label(top), Label(skip), Label(end));
         let global = |to, g| [AddressOf(to, Data::Global(g)), ld(to, to)];
-        let [next, heap_end] = [Global::HeapNext, Global::HeapEnd];
-        self.body.extend(global(A, heap_end));
+        let next = Global::HeapNext;
         self.body
-            .extend([Const(B, 64 << 20), Int(IntOp::Sub), StoreSlot(cursor, A)]);
+            .extend([LoadSlot(A, self.probe), AddImm(A, -8), StoreSlot(cursor, A)]);
         self.body.extend([
             Const(A, 0),
             StoreSlot(live, A),
@@ -261,6 +269,11 @@ impl Heap {
         ]);
         self.body
             .extend([Int(IntOp::Add), StoreSlot(cursor, A), Jump(top), Mark(end)]);
+        self.body.extend([LoadSlot(A, cursor)]);
+        self.body.extend(global(B, next));
+        self.body
+            .extend([Compare, JumpIf(Eq, ok), Const(A, 99), Push(A)]);
+        self.body.extend([System(Prim::Exit), Mark(ok)]);
         self.body
             .extend([LoadSlot(A, live), Push(A), Call("out_number".into())]);
     }
@@ -298,13 +311,34 @@ impl Heap {
     }
 
     /// `finish`, with `texts` as the module's texts.
-    pub fn finish_with(mut self, texts: &[&[u8]], d: Module) -> Vec<u8> {
+    pub fn finish_with(self, texts: &[&[u8]], d: Module) -> Vec<u8> {
+        self.finish_in(texts, d, &mut Files::default())
+    }
+
+    /// `finish_with`, with `files` as the files the program sees.
+    pub fn finish_in(mut self, texts: &[&[u8]], d: Module, files: &mut Files) -> Vec<u8> {
         self.body.push(Call("flush".into()));
+        if self.probe != 0 {
+            let make = [
+                Const(A, 8),
+                Push(A),
+                Const(A, 0),
+                Push(A),
+                Call("alloc".into()),
+            ];
+            let free = [StoreSlot(self.probe, A), Push(A), Call("free".into())];
+            self.body.splice(0..0, make.into_iter().chain(free));
+        }
         let mut m = program(self.body, texts);
         m.functions[0].slots = self.slots;
         m.functions[0].body[0] = Enter(self.slots);
         m.descs = d.descs;
-        run(&m).stdout
+        let o = irsim::run_with(&m, "_start", b"", &[], Faults::default(), files);
+        assert_ne!(
+            o.status, 99,
+            "live_blocks: the heap has more than one piece"
+        );
+        o.stdout
     }
 
     /// Calls `routine` on the blocks in `slots` and the descriptor `desc`; the output.
