@@ -1,15 +1,11 @@
 //! Writing text into the output buffer as the inside of a JSON string.
 
+use super::QUOTE;
 use super::asm::Asm;
 use super::shown::{AT, CP, END, LEN, TMP, decode};
 use super::values::out_const;
-use super::{
-    JSON_BRACE, JSON_COLON, JSON_COMMA, JSON_FIELDS, JSON_LIST, JSON_LIST_END, JSON_NO,
-    JSON_NUMBER, JSON_NUMBER_END, JSON_RECORD, JSON_RECORD_END, JSON_TEXT, JSON_YES, QUOTE,
-};
-use crate::ir::Cond::{Eq, Ge, Gt, Lt, Ne};
-use crate::ir::Reg::{self, A, B};
-use crate::ir::{DESC_LIST, DESC_RECORD, DESC_TEXT, DESC_TRUTH};
+use crate::ir::Cond::{Ge, Gt, Lt, Ne};
+use crate::ir::Reg::{A, B};
 use crate::ir::{Function, Inst::*, IntOp, Shift};
 
 // Slots of `json_bytes` besides those `decode` uses.
@@ -174,176 +170,8 @@ fn json_text() -> Function {
     s.finish("json_text", 1, 0)
 }
 
-// Slots of `json_record_old` and `json_list_old`.
-const INDEX: u32 = 1;
-const COUNT: u32 = 2;
-// Slot of `json_list_old` holding the item descriptor.
-const ITEM_DESC: u32 = 3;
-// `json_list_old`'s slot count: INDEX, COUNT and ITEM_DESC.
-const LIST_SLOTS: u32 = 3;
-
-/// Writes `,` before every item but the first, when the index in `INDEX` is not 0.
-fn comma_between(s: &mut Asm) {
-    let first = s.label();
-    s.i(LoadSlot(A, INDEX));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, first);
-    out_const(s, JSON_COMMA);
-    s.i(Mark(first));
-}
-
-/// `to` = the word at `offset` past the address in `base`.
-fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
-    s.i(Load { to, base, offset });
-}
-
-/// `a` = the word at `offset` past the argument `base` plus `INDEX` times `1 << shift`.
-fn indexed(s: &mut Asm, base: u32, shift: u8, offset: i32) {
-    s.i(LoadSlot(A, INDEX));
-    s.i(Shift(Shift::Left, shift));
-    s.i(LoadArg(B, base));
-    s.i(Int(IntOp::Add));
-    s.i(Load {
-        to: A,
-        base: A,
-        offset,
-    });
-}
-
-/// `json_record_old(value, desc)`: `{"record":"E","fields":{"f":v,…}}`, fields in declaration
-/// order. A field's name sits at `desc + 24 + 16 * i`, its descriptor 8 bytes on, its value at
-/// `value + 8 * i`.
-fn json_record_old() -> Function {
-    let mut s = Asm::default();
-    let (again, done) = (s.label(), s.label());
-    out_const(&mut s, JSON_RECORD);
-    s.i(LoadArg(A, 2));
-    load(&mut s, A, A, 8);
-    s.i(Push(A));
-    s.call("json_text");
-    out_const(&mut s, JSON_FIELDS);
-    s.i(LoadArg(A, 2));
-    load(&mut s, A, A, 16);
-    s.i(StoreSlot(COUNT, A));
-    s.i(Const(A, 0));
-    s.i(StoreSlot(INDEX, A));
-    s.i(Mark(again));
-    s.i(LoadSlot(A, INDEX));
-    s.i(LoadSlot(B, COUNT));
-    s.jump_if(Ge, done);
-    comma_between(&mut s);
-    indexed(&mut s, 2, 4, 24);
-    s.i(Push(A));
-    s.call("json_text");
-    out_const(&mut s, JSON_COLON);
-    indexed(&mut s, 1, 3, 0);
-    s.i(Push(A));
-    indexed(&mut s, 2, 4, 32);
-    s.i(Push(A));
-    s.call("json_value_old");
-    s.i(LoadSlot(A, INDEX));
-    s.i(AddImm(A, 1));
-    s.i(StoreSlot(INDEX, A));
-    s.i(Jump(again));
-    s.i(Mark(done));
-    out_const(&mut s, JSON_RECORD_END);
-    s.finish("json_record_old", 2, 2)
-}
-
-/// `json_list_old(list, desc)`: `{"list":[v,…]}`. The list is `[count, capacity, items]`, the item
-/// at `items + 8 * i`; the item descriptor is the word after the kind. `ITEM_DESC` holds it.
-fn json_list_old() -> Function {
-    let mut s = Asm::default();
-    let (again, done) = (s.label(), s.label());
-    out_const(&mut s, JSON_LIST);
-    s.i(LoadArg(A, 2));
-    load(&mut s, A, A, 8);
-    s.i(StoreSlot(ITEM_DESC, A));
-    s.i(LoadArg(A, 1));
-    load(&mut s, A, A, 0);
-    s.i(StoreSlot(COUNT, A));
-    s.i(Const(A, 0));
-    s.i(StoreSlot(INDEX, A));
-    s.i(Mark(again));
-    s.i(LoadSlot(A, INDEX));
-    s.i(LoadSlot(B, COUNT));
-    s.jump_if(Ge, done);
-    comma_between(&mut s);
-    s.i(LoadArg(B, 1));
-    load(&mut s, B, B, 16);
-    s.i(LoadSlot(A, INDEX));
-    s.i(Shift(Shift::Left, 3));
-    s.i(Int(IntOp::Add));
-    load(&mut s, A, A, 0);
-    s.i(Push(A));
-    s.push_slot(ITEM_DESC);
-    s.call("json_value_old");
-    s.i(LoadSlot(A, INDEX));
-    s.i(AddImm(A, 1));
-    s.i(StoreSlot(INDEX, A));
-    s.i(Jump(again));
-    s.i(Mark(done));
-    out_const(&mut s, JSON_LIST_END);
-    s.finish("json_list_old", 2, LIST_SLOTS)
-}
-
-/// `json_value_old(value, desc)`: the typed JSON value by the kind of the descriptor (see
-/// `ir::Desc`), as `show_value` walks it.
-///
-/// Callers must have `ESCAPING` at 0: the fixed JSON pieces and the quotes go through
-/// `out_bytes`, which would escape them (`\"`) otherwise. Nothing here sets `ESCAPING`.
-fn json_value_old() -> Function {
-    let mut s = Asm::default();
-    let (text, truth, no, record, list) = (s.label(), s.label(), s.label(), s.label(), s.label());
-    s.i(LoadArg(A, 2));
-    load(&mut s, A, A, 0);
-    s.i(Const(B, i64::from(DESC_RECORD)));
-    s.jump_if(Eq, record);
-    s.i(Const(B, i64::from(DESC_LIST)));
-    s.jump_if(Eq, list);
-    s.i(Const(B, i64::from(DESC_TEXT)));
-    s.jump_if(Eq, text);
-    s.i(Const(B, i64::from(DESC_TRUTH)));
-    s.jump_if(Eq, truth);
-    out_const(&mut s, JSON_NUMBER);
-    s.push_arg(1);
-    s.call("out_number");
-    out_const(&mut s, JSON_NUMBER_END);
-    s.i(Return);
-    s.i(Mark(text));
-    out_const(&mut s, JSON_TEXT);
-    s.push_arg(1);
-    s.call("json_text");
-    out_const(&mut s, JSON_BRACE);
-    s.i(Return);
-    s.i(Mark(truth));
-    s.i(LoadArg(A, 1));
-    s.i(Const(B, 0));
-    s.jump_if(Eq, no);
-    out_const(&mut s, JSON_YES);
-    s.i(Return);
-    s.i(Mark(no));
-    out_const(&mut s, JSON_NO);
-    s.i(Return);
-    for (label, routine) in [(record, "json_record_old"), (list, "json_list_old")] {
-        s.i(Mark(label));
-        s.push_arg(1);
-        s.push_arg(2);
-        s.call(routine);
-        s.i(Return);
-    }
-    s.finish("json_value_old", 2, 0)
-}
-
 pub fn routines() -> Vec<Function> {
-    let mut all = vec![
-        json_bytes(),
-        json_int(),
-        json_text(),
-        json_value_old(),
-        json_record_old(),
-        json_list_old(),
-    ];
+    let mut all = vec![json_bytes(), json_int(), json_text()];
     all.extend(super::json_work::routines());
     all
 }
