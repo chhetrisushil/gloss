@@ -3,7 +3,7 @@ use crate::ir::{
     Data, Function, Global, HEADER, Inst,
     Inst::*,
     IntOp, Label, Module, Prim,
-    Reg::{A, B},
+    Reg::{self, A, B},
 };
 use crate::irsim::{self, Faults, Files, Outcome};
 
@@ -383,6 +383,109 @@ fn a_block_whose_size_does_not_fit_the_header_is_out_of_memory() {
         assert_eq!(o.status, 2, "{bytes}");
         assert_eq!(o.stderr, b"line 7: failure 10: out of memory\n", "{bytes}");
     }
+}
+
+/// Frees the block in slot `slot`.
+fn free(slot: u32) -> Vec<Inst> {
+    vec![LoadSlot(A, slot), Push(A), Call("free".into())]
+}
+
+/// Word `word` of the global `g`, in A.
+fn global_word(g: Global, word: i32) -> Vec<Inst> {
+    vec![AddressOf(A, Data::Global(g)), at(A, 8 * word)]
+}
+
+/// A load of the word `offset` from the address in `base`, into A.
+fn at(base: Reg, offset: i32) -> Inst {
+    Load {
+        to: A,
+        base,
+        offset,
+    }
+}
+
+/// `value` (instructions that leave a word in A) must equal `expected` (an instruction that
+/// loads B): or-ed into slot 10, which so stays 0 while every check holds.
+fn must_be(mut value: Vec<Inst>, expected: Inst) -> Vec<Inst> {
+    let or = [LoadSlot(B, 10), Int(IntOp::Or), StoreSlot(10, A)];
+    value.extend([expected, Int(IntOp::Sub)]);
+    value.extend(or);
+    value
+}
+
+/// Every word of `FreeLists` (0 to 8) and of `FreeLarge` (9) other than `except` is 0.
+fn no_other_list(except: i32) -> Vec<Inst> {
+    let mut body = vec![];
+    for w in (0..10).filter(|&w| w != except) {
+        let (g, word) = if w < 9 {
+            (Global::FreeLists, w)
+        } else {
+            (Global::FreeLarge, 0)
+        };
+        body.extend(must_be(global_word(g, word), Const(B, 0)));
+    }
+    body
+}
+
+/// Runs `body` in a function of 10 slots and gives slot 10, the or of every check.
+fn checked(mut body: Vec<Inst>) -> i64 {
+    body.extend([LoadSlot(A, 10), Return]);
+    irsim::call(&returning(10, body), "main", &[])
+}
+
+#[test]
+fn free_pushes_a_block_onto_the_list_of_its_class() {
+    // The payloads whose blocks are exactly a class: 16, 32, ... 4096 bytes whole.
+    for (class, payload) in [8, 24, 56, 120, 248, 504, 1016, 2040, 4088]
+        .into_iter()
+        .enumerate()
+    {
+        let mut body = alloc(payload, 1);
+        body.extend(free(1));
+        // The class's head is the block, the header keeps the size with a count of 0, and the
+        // link is 0 (the list was empty).
+        let units = (16i64 << class) / 8;
+        body.extend(must_be(
+            global_word(Global::FreeLists, class as i32),
+            LoadSlot(B, 1),
+        ));
+        body.extend(must_be(
+            vec![LoadSlot(A, 1), at(A, -8)],
+            Const(B, units << 32),
+        ));
+        body.extend(must_be(vec![LoadSlot(A, 1), at(A, 0)], Const(B, 0)));
+        body.extend(no_other_list(class as i32));
+        assert_eq!(checked(body), 0, "{payload}");
+    }
+}
+
+#[test]
+fn a_block_over_the_biggest_class_goes_onto_the_large_list() {
+    for payload in [4089, 10_000] {
+        let mut body = alloc(payload, 1);
+        body.extend(free(1));
+        let units = (payload + 15) / 8;
+        body.extend(must_be(
+            vec![LoadSlot(A, 1), at(A, -8)],
+            Const(B, units << 32),
+        ));
+        body.extend(must_be(global_word(Global::FreeLarge, 0), LoadSlot(B, 1)));
+        body.extend(no_other_list(9));
+        assert_eq!(checked(body), 0, "{payload}");
+    }
+}
+
+#[test]
+fn freed_blocks_chain_newest_first() {
+    let mut body = alloc(24, 1);
+    body.extend(alloc(24, 2));
+    body.extend(free(1));
+    body.extend(free(2));
+    // The head is block 2, whose link is block 1, whose link is 0.
+    body.extend(must_be(global_word(Global::FreeLists, 1), LoadSlot(B, 2)));
+    body.extend(must_be(vec![LoadSlot(A, 2), at(A, 0)], LoadSlot(B, 1)));
+    body.extend(must_be(vec![LoadSlot(A, 1), at(A, 0)], Const(B, 0)));
+    assert_eq!(checked(body), 0);
 }
 
 #[test]
