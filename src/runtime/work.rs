@@ -150,11 +150,13 @@ mod tests {
     }
 
     #[test]
-    fn free_never_calls_anything() {
-        // `free` is a leaf in every build: it can never join a call cycle, whatever calls it.
+    fn free_and_retain_never_call_anything() {
+        // Both are leaves in every build: they can never join a call cycle, whatever calls them.
         for backend in [Backend::Real, Backend::Test, Backend::Trace] {
             let g = graph(backend);
-            assert_eq!(g.get("free"), Some(&Vec::new()), "{backend:?}");
+            for leaf in ["free", "retain"] {
+                assert_eq!(g.get(leaf), Some(&Vec::new()), "{backend:?} {leaf}");
+            }
         }
     }
 

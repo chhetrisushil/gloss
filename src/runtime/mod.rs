@@ -11,6 +11,9 @@ mod copy;
 #[cfg(test)]
 mod copy_tests;
 mod core;
+mod count;
+#[cfg(test)]
+mod count_tests;
 pub use self::core::{HEADER, IMMORTAL};
 mod csv_cells;
 mod csv_header;
@@ -309,6 +312,7 @@ pub fn routines() -> Vec<Function> {
     let mut all = core::routines();
     all.extend(args::routines());
     all.extend(copy::routines());
+    all.extend(count::routines());
     all.extend(csv_cells::routines());
     all.extend(csv_header::routines());
     all.extend(csv_read::routines());

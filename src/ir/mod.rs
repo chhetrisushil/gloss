@@ -164,6 +164,9 @@ pub enum Global {
     /// The head of the list of freed blocks too large for a class (0 when empty). See
     /// `FREE_LARGE_BYTES`.
     FreeLarge,
+    /// The address of the work list every `release` shares (0 until the first release of a
+    /// record or list). See `RELEASE_WORK_BYTES`.
+    ReleaseWork,
 }
 
 /// The count that means "never counted and never freed" (text constants in read-only data).
@@ -200,6 +203,9 @@ pub const FREE_LISTS_BYTES: usize = 72;
 /// The size in bytes of `Global::FreeLarge`.
 pub const FREE_LARGE_BYTES: usize = 8;
 
+/// The size in bytes of `Global::ReleaseWork`.
+pub const RELEASE_WORK_BYTES: usize = 8;
+
 /// The size in bytes of `Global::TraceState`.
 pub const TRACE_STATE_BYTES: usize = 32;
 
@@ -226,6 +232,7 @@ impl Global {
             Global::JsonWork => "json_work",
             Global::FreeLists => "free_lists",
             Global::FreeLarge => "free_large",
+            Global::ReleaseWork => "release_work",
         }
     }
 }
