@@ -67,7 +67,7 @@ pub use json::json_escape_host;
 pub use pretend::ENTRY_BYTES;
 pub use test_state::CURRENT_LINE;
 #[cfg(test)]
-pub(crate) use test_state::{ANSWERS, SHOWN};
+pub(crate) use test_state::{ANSWERS, SHOWN, TITLE};
 
 use crate::ir::{Data, Function, Inst, Module};
 

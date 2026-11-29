@@ -12,11 +12,42 @@ pub struct Heap {
     ever: BTreeSet<u64>,
     /// How many times each block was given back when it was not live.
     double_frees: BTreeMap<u64, usize>,
-    pub verdict: Option<String>,
+    /// What each run that exited with status 0 got wrong, in the order the runs ended.
+    pub complaints: Vec<Complaint>,
+}
+
+/// One failed check: the test child it ran in (none for the program itself) and the counts.
+#[derive(Clone)]
+pub struct Complaint {
+    test: Option<String>,
+    leaked: usize,
+    held: usize,
 }
 
 fn message(leaked: usize, held: usize) -> String {
     format!("heap check: {leaked} blocks leaked, {held} freed while still held")
+}
+
+impl Heap {
+    /// The complaints, a line each (a test child's names its test), and when there are several a
+    /// last line with the counts summed. `None` when the check passed everywhere.
+    pub fn report(&self) -> Option<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for c in &self.complaints {
+            let line = message(c.leaked, c.held);
+            lines.push(match &c.test {
+                Some(name) => {
+                    line.replacen("heap check", &format!("heap check in test \"{name}\""), 1)
+                }
+                None => line,
+            });
+        }
+        if self.complaints.len() > 1 {
+            let sum = |f: fn(&Complaint) -> usize| self.complaints.iter().map(f).sum();
+            lines.push(message(sum(|c| c.leaked), sum(|c| c.held)));
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
 }
 
 impl Heap {
@@ -193,12 +224,30 @@ pub fn heap_check(machine: &Machine) -> Result<(), String> {
 }
 
 impl Machine<'_> {
-    /// Runs the check at an exit with status 0; the first complaint is kept.
+    /// The name of the test this process is running: the text in `TestState`'s title word.
+    fn test_title(&self) -> Option<String> {
+        let state = self.memory.address_of(Data::Global(Global::TestState));
+        let title = self
+            .memory
+            .read(state + 8 * u64::from(crate::runtime::TITLE)) as u64;
+        if title == 0 {
+            return None;
+        }
+        let len = self.memory.read(title);
+        let bytes = (0..len as u64).map(|i| self.memory.read_byte(title + 8 + i));
+        Some(String::from_utf8_lossy(&bytes.collect::<Vec<u8>>()).into_owned())
+    }
+
+    /// Runs the check at an exit with status 0 and keeps its complaint, if any.
     pub fn finish_heap(&mut self) {
-        if let Err(message) = heap_check(self) {
-            if let Some(heap) = &mut self.heap {
-                heap.verdict.get_or_insert(message);
-            }
+        let Some(heap) = &self.heap else { return };
+        let (leaked, held) = counts(self, heap);
+        if (leaked, held) == (0, 0) {
+            return;
+        }
+        let test = self.test_title();
+        if let Some(heap) = &mut self.heap {
+            heap.complaints.push(Complaint { test, leaked, held });
         }
     }
 }

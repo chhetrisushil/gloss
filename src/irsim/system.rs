@@ -144,7 +144,9 @@ impl Machine<'_> {
         self.file_reads = child.file_reads;
         self.stdin_pos = child.stdin_pos;
         if let (Some(mine), Some(theirs)) = (&mut self.heap, &child.heap) {
-            mine.verdict = mine.verdict.take().or_else(|| theirs.verdict.clone());
+            // The child began with a copy of what the parent had kept so far.
+            mine.complaints
+                .extend_from_slice(&theirs.complaints[mine.complaints.len()..]);
         }
         self.next_pid = child.next_pid;
         self.a = pid;
