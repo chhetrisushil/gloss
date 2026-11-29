@@ -180,9 +180,11 @@ impl Lowerer<'_> {
     /// The list a loop walks, in `a`. A list reached from a variable or loop variable (itself,
     /// or a field or item of it) is walked where it is, so changing the loop variable changes its
     /// row; any other list that is borrowed (a field of a feature's result) is copied first.
+    /// `changed` says the body changes something: a walked list that is not an input's (an input
+    /// cannot be changed) is then made unique along its whole path, list included (P11), so a
+    /// change through the loop variable reaches no other name's value.
     /// Gives whether the list in `a` is an owned temporary the loop must release.
-    pub fn walked_list(&mut self, e: &Expr) -> Result<bool, Diagnostic> {
-        self.expr(e)?;
+    pub fn walked_list(&mut self, e: &Expr, changed: bool) -> Result<bool, Diagnostic> {
         let mut root = e;
         while let ExprKind::Paren(of) | ExprKind::FieldOf { of, .. } | ExprKind::ItemOf { of, .. } =
             &root.kind
@@ -198,6 +200,17 @@ impl Lowerer<'_> {
             ),
             _ => false,
         };
+        let input = matches!(self.types.names.get(&root.id), Some(NameKind::Input));
+        let path = if rooted && changed && !input {
+            path_of(e)
+        } else {
+            None
+        };
+        if let Some(path) = path {
+            self.load_target(&path)?;
+            return Ok(false);
+        }
+        self.expr(e)?;
         if !rooted && self.ownership(e) == Ownership::Borrowed && !Self::is_nothing(e) {
             self.copy_value_of(e);
             return Ok(true);
@@ -272,6 +285,23 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.call("copy_value");
     }
+}
+
+/// The path `e` names, when it is one: a name, or a field or item of a path.
+fn path_of(e: &Expr) -> Option<Target> {
+    Some(match &e.kind {
+        ExprKind::Paren(inner) => return path_of(inner),
+        ExprKind::Name(name) => Target::Var(name.clone()),
+        ExprKind::FieldOf { field, of } => Target::Field {
+            field: field.clone(),
+            of: Box::new(path_of(of)?),
+        },
+        ExprKind::ItemOf { position, of } => Target::Item {
+            position: position.clone(),
+            of: Box::new(path_of(of)?),
+        },
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
