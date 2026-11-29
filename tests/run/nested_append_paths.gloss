@@ -2,6 +2,12 @@ record Order
   lines as list of text
   total as number
 
+record Inner
+  items as list of number
+
+record Mid
+  inner as Inner
+
 feature start
   set order to Order with lines (empty list of text), total 0
   append "tea" to lines of order
@@ -18,3 +24,8 @@ feature start
   show total of order
   show total of item 2 of orders
   show grid
+  set mid to Mid with inner (Inner with items (list of 1))
+  set copy to mid
+  append 3 to items of inner of mid
+  show items of inner of mid
+  show items of inner of copy
