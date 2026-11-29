@@ -117,7 +117,7 @@ fn show_in_record() -> Function {
 }
 
 /// Loads the kind word of the descriptor in slot `slot` into `a`.
-fn kind_of(s: &mut Asm, slot: u32) {
+pub(super) fn kind_of(s: &mut Asm, slot: u32) {
     s.i(LoadSlot(A, slot));
     s.i(Load {
         to: A,
@@ -127,9 +127,9 @@ fn kind_of(s: &mut Asm, slot: u32) {
 }
 
 /// The tag of a work entry that shows a value.
-const ENTRY_SHOW: i64 = 0;
+pub(super) const ENTRY_SHOW: i64 = 0;
 /// The tag of a work entry that continues a record or list at an index.
-const ENTRY_RESUME: i64 = 1;
+pub(super) const ENTRY_RESUME: i64 = 1;
 
 /// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
 fn push_work(s: &mut Asm) {
@@ -141,7 +141,7 @@ fn push_work(s: &mut Asm) {
 }
 
 /// Pops the last word of the work list into `slot`.
-fn pop_work(s: &mut Asm, slot: u32) {
+pub(super) fn pop_work(s: &mut Asm, slot: u32) {
     s.push_slot(1);
     s.call("work_pop");
     s.i(StoreSlot(slot, A));
@@ -150,7 +150,7 @@ fn pop_work(s: &mut Asm, slot: u32) {
 /// Pushes the entry "continue the container in slots 4 (value) and 3 (descriptor) with the
 /// nesting in slot 5 at the index in slot 6". The words go on in reverse, so they come out as
 /// the tag, the value, the descriptor, the nesting, the index.
-fn push_resume(s: &mut Asm) {
+pub(super) fn push_resume(s: &mut Asm) {
     for slot in [6, 5, 3, 4] {
         s.i(LoadSlot(A, slot));
         push_work(s);
@@ -162,7 +162,7 @@ fn push_resume(s: &mut Asm) {
 /// Pushes the entry "show the value in slot `value` of the type in slot `desc`" with the
 /// nesting `nested`. The words go on in reverse, so they come out as the tag, the value, the
 /// descriptor, the nesting.
-fn push_show(s: &mut Asm, nested: i64, value: u32, desc: u32) {
+pub(super) fn push_show(s: &mut Asm, nested: i64, value: u32, desc: u32) {
     s.i(Const(A, nested));
     push_work(s);
     s.i(LoadSlot(A, desc));
@@ -175,7 +175,7 @@ fn push_show(s: &mut Asm, nested: i64, value: u32, desc: u32) {
 
 /// Loads field `index` (a slot) of the record in slots 4 (value) and 3 (descriptor): its value
 /// into slot 8 and its descriptor into slot 10, which sits at `desc + 32 + 16 * i`.
-fn field(s: &mut Asm, index: u32) {
+pub(super) fn field(s: &mut Asm, index: u32) {
     s.i(LoadSlot(A, index));
     s.i(Shift(Shift::Left, 4));
     s.i(LoadSlot(B, 3));
@@ -191,7 +191,7 @@ fn field(s: &mut Asm, index: u32) {
 }
 
 /// Puts the name of field `index` (a slot) of the record in slot 3 in `A`.
-fn field_name(s: &mut Asm, index: u32) {
+pub(super) fn field_name(s: &mut Asm, index: u32) {
     s.i(LoadSlot(A, index));
     s.i(Shift(Shift::Left, 4));
     s.i(LoadSlot(B, 3));
@@ -200,7 +200,7 @@ fn field_name(s: &mut Asm, index: u32) {
 }
 
 /// Loads item `index` (a slot) of the list whose items block is in slot 12 into slot 8.
-fn item(s: &mut Asm, index: u32) {
+pub(super) fn item(s: &mut Asm, index: u32) {
     s.i(LoadSlot(A, index));
     s.i(Shift(Shift::Left, 3));
     s.i(LoadSlot(B, 12));

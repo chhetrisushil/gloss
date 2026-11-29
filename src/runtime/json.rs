@@ -336,12 +336,14 @@ fn json_value() -> Function {
 }
 
 pub fn routines() -> Vec<Function> {
-    vec![
+    let mut all = vec![
         json_bytes(),
         json_int(),
         json_text(),
         json_value(),
         json_record(),
         json_list(),
-    ]
+    ];
+    all.extend(super::json_work::routines());
+    all
 }
