@@ -1,5 +1,5 @@
 //! Every frame frees what it holds before it returns (P8, P11).
-use crate::irsim::{Faults, Files, Outcome, run_checked};
+use crate::irsim::{Faults, Files, Outcome, run_with};
 use crate::lower::{lower, lower_tests};
 use crate::source::Source;
 
@@ -13,7 +13,7 @@ fn go(text: &str, tests: bool) -> Outcome {
         .unwrap_or_else(|| panic!("{:?}", checked.diagnostics));
     let m = if tests { lower_tests } else { lower }(&program, &types, &src).expect("lowers");
     let files = &mut Files::default();
-    let o = run_checked(&m, "_start", b"", &[], Faults::default(), files);
+    let o = run_with(&m, "_start", b"", &[], Faults::default(), files);
     assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
     o
 }

@@ -1,7 +1,7 @@
 //! The leak check: what it reports at an exit with status 0.
 
 use super::heap::{Heap, heap_check};
-use super::{Faults, Files, Outcome, run_checked};
+use super::{Faults, Files, Outcome, run_with};
 use crate::ir::{
     Data, Desc, Function, Global, Inst,
     Inst::*,
@@ -49,7 +49,7 @@ fn free(slot: u32) -> Vec<Inst> {
 }
 
 fn checked(m: &Module, files: &mut Files) -> Outcome {
-    run_checked(m, "_start", b"", &[], Faults::default(), files)
+    run_with(m, "_start", b"", &[], Faults::default(), files)
 }
 
 fn heap_of(slots: u32, body: Vec<Inst>, status: i64) -> (i32, Option<String>) {
@@ -154,7 +154,7 @@ fn lowered(text: &str, tests: bool, files: &mut Files) -> Outcome {
         crate::lower::lower
     };
     let module = lower(&program, &types, &src).expect("lowers");
-    run_checked(&module, "_start", b"", &[], Faults::default(), files)
+    run_with(&module, "_start", b"", &[], Faults::default(), files)
 }
 
 /// The test build of `text`, run with the check, where each test named in `leaks` first makes a
