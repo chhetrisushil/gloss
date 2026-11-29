@@ -18,7 +18,7 @@ fn traced(text: &str) -> String {
 
 #[test]
 fn a_trace_of_a_nested_program_lowers() {
-    // Until Task 20 `gloss trace` refused a program like this one.
+    // `gloss trace` once refused a program like this one.
     let text = "feature start\n  set g to empty list of list of number\n  show 1\n";
     let src = Source::new(text);
     let program = crate::parse_source(&src).expect("parses");

@@ -32,8 +32,7 @@ pub struct Outcome {
     pub open_fds: Vec<i64>,
 }
 
-/// Parses, checks, lowers without the gate (real mode) and runs `text`, for tests of nested
-/// values before the gate lifts.
+/// Parses, checks, lowers (real mode) and runs `text`, for tests that need its output.
 #[cfg(test)]
 pub(crate) fn run_source(text: &str, stdin: &[u8]) -> Outcome {
     let src = crate::source::Source::new(text);

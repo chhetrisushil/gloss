@@ -123,6 +123,10 @@ mod tests {
             format!(
                 "{RECORD}feature start\n  set v to list of (P with name \"a\", age 1), (P with name \"b\"\"c\", age 2)\n  show v\n"
             ),
+            "feature start\n  set v to list of (list of 1, 2), (list of 3)\n  show v\n".to_string(),
+            "record Cell\n  value as number\n  next as Cell or nothing\n\nfeature start\n  \
+             set v to Cell with value 1, next (Cell with value 2, next nothing)\n  show v\n"
+                .to_string(),
         ];
         for program in programs {
             let (shown, said) = show_and_say(&program);
