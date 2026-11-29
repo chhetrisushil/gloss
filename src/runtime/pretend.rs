@@ -28,7 +28,7 @@ fn file_word(s: &mut Asm) {
 
 /// `pretend_save(index, list, desc, line)`: the table `list` of records of `desc` becomes the
 /// pretend file of table `index`, as the text `csv_text` makes of it. An earlier file is
-/// replaced. Slots: 1 the text, 2 the entry's offset.
+/// replaced. Slots: 1 the text, 2 the entry's offset, 3 the file word's address.
 fn pretend_save() -> Function {
     let mut s = Asm::default();
     for arg in [2, 3, 4] {
@@ -37,13 +37,23 @@ fn pretend_save() -> Function {
     s.call("csv_text");
     s.i(StoreSlot(1, A));
     file_word(&mut s);
+    s.i(StoreSlot(3, A));
+    // The earlier file is replaced, so its text is freed (0 when there was none).
+    s.i(Load {
+        to: A,
+        base: A,
+        offset: 0,
+    });
+    s.i(Push(A));
+    s.call("drop_text");
+    s.i(LoadSlot(A, 3));
     s.i(LoadSlot(B, 1));
     s.i(Store {
         base: A,
         offset: 0,
         from: B,
     });
-    s.finish("pretend_save", 4, 2)
+    s.finish("pretend_save", 4, 3)
 }
 
 /// `pretend_read(index, shown, desc, line)`: the rows of the pretend file of table `index`

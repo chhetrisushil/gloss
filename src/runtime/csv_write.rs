@@ -316,6 +316,11 @@ fn csv_text() -> Function {
     load(&mut s, B, A, 8);
     load(&mut s, A, A, 0);
     store(&mut s, A, 0, B);
+    // The text is the result; the builder block that held it is done with. `ROWS` is free now.
+    s.i(StoreSlot(ROWS, A));
+    s.push_slot(BUILDER);
+    s.call("free");
+    s.i(LoadSlot(A, ROWS));
     s.i(Return);
     s.finish("csv_text", 3, 7)
 }

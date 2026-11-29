@@ -163,6 +163,10 @@ fn table_save() -> Function {
     s.push_slot(IN_FOLDER);
     s.call("save_fail");
     s.i(Mark(closed));
+    // The text was written and nothing reads it again (a failure never gets here: it ends the
+    // program).
+    s.push_slot(TEXT);
+    s.call("free");
     s.finish("table_save", 8, 6)
 }
 
