@@ -14,6 +14,8 @@ mod record;
 mod stmt;
 mod table;
 #[cfg(test)]
+mod teardown_tests;
+#[cfg(test)]
 mod temp_tests;
 mod test;
 #[cfg(test)]
@@ -69,6 +71,9 @@ pub(crate) struct Lowerer<'a> {
     pub temps: u32,
     /// Owned values a reader is looking at, in hidden slots, released once it is done (P6).
     pub pending: Vec<(u32, Ty)>,
+    /// The slot and declared type of each variable that holds a block, released by `teardown`.
+    /// Inputs and loop variables are not here: the caller and the loop own those.
+    pub heap_slots: Vec<(u32, Ty)>,
     /// A trace build's "made" flag slot of each variable: 0 until a `set` or `ask` makes it
     /// (frames start zeroed), 1 after. Empty outside a trace build.
     pub made: BTreeMap<String, u32>,
@@ -180,10 +185,17 @@ impl<'a> Lowerer<'a> {
             loops: Vec::new(),
             temps: 0,
             pending: Vec::new(),
+            heap_slots: Vec::new(),
             made: BTreeMap::new(),
             describing: Vec::new(),
             by_address: BTreeSet::new(),
         };
+        let heap = |ty: &Ty| matches!(ty, Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Maybe(_));
+        for (name, ty, _) in vars {
+            if heap(ty) && !loops.iter().any(|v| v.name == *name) {
+                l.heap_slots.push((l.slots[name], ty.clone()));
+            }
+        }
         if mode == Mode::Trace {
             for (name, ..) in vars {
                 let flag = l.new_temp();
