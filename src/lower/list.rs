@@ -246,10 +246,11 @@ impl Lowerer<'_> {
     }
 
     /// `for each x in xs`: the list and the position live in hidden slots; each turn puts the
-    /// item at the position in `x` (a record's address, so changing its fields changes the
-    /// list's record). The checker refuses to append to, set, clear or load the list, or replace
-    /// one of its items, while the loop walks it (M2-R34), so the count is read afresh without
-    /// risk and the variable keeps the item it was given.
+    /// address of the item's slot at the position in `x` (D71), so reading `x` loads through it
+    /// and a change through `x` (`append 0 to row`, `add 1 to qty of line`) changes the list's
+    /// own item. The checker refuses to append to, set, clear or load the list, or replace one
+    /// of its items, while the loop walks it (M2-R34), so the list never moves, the address
+    /// cannot dangle, and the count is read afresh without risk.
     pub fn for_each(
         &mut self,
         line: u32,

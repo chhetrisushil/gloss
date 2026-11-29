@@ -325,15 +325,29 @@ mod tests {
         let mode = crate::lower::Mode::Real;
         let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
         let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
-        let stores: Vec<usize> = (0..start.body.len())
-            .filter(|&i| matches!(start.body[i], Inst::StoreSlot(..)))
+        // The slot stored right after the slot address is worked out (an add) is the loop
+        // variable's own; reading it loads through that address, and nothing else stores to it.
+        let body = &start.body;
+        let own: Vec<u32> = (1..body.len())
+            .filter_map(|i| match (&body[i - 1], &body[i]) {
+                (Inst::Int(crate::ir::IntOp::Add), Inst::StoreSlot(slot, _)) => Some(*slot),
+                _ => None,
+            })
             .collect();
-        // The loop variable's store follows the slot address (an add), not a load of the item.
-        let walks = stores.iter().any(|&i| {
-            matches!(start.body[i - 1], Inst::Int(crate::ir::IntOp::Add))
-                && matches!(start.body[i], Inst::StoreSlot(..))
+        assert_eq!(own.len(), 1, "one slot address is stored: {own:?}");
+        let slot = own[0];
+        let stores = body
+            .iter()
+            .filter(|i| matches!(i, Inst::StoreSlot(s, _) if *s == slot));
+        assert_eq!(stores.count(), 1, "only the loop head stores the address");
+        let through = body.windows(2).any(|w| {
+            matches!(w[0], Inst::LoadSlot(_, s) if s == slot)
+                && matches!(w[1], Inst::Load { offset: 0, .. })
         });
-        assert!(walks, "the loop variable stores the item's address");
+        assert!(
+            through,
+            "reading the loop variable loads through the address"
+        );
     }
 
     #[test]
@@ -349,5 +363,25 @@ mod tests {
             let all = crate::check_source(&text);
             assert_eq!(all.len(), 1, "{change}: {all:?}");
         }
+    }
+
+    #[test]
+    fn an_append_works_out_its_value_before_the_address() {
+        use crate::ir::Inst;
+        let text = "feature nine\n  give 9\n\nfeature start\n  set grid to list of (list of 1)\n  \
+                    append nine to item 1 of grid\n";
+        let src = crate::source::Source::new(text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = crate::check::check(&program, &src).types.expect("checks");
+        let mode = crate::lower::Mode::Real;
+        let m = crate::lower::lower_ungated(&program, &types, &src, mode).expect("lowers");
+        let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+        let at = |want: &dyn Fn(&Inst) -> bool| start.body.iter().position(want).unwrap();
+        let call = at(&|i| matches!(i, Inst::Call(n) if n == "f_nine"));
+        let whole = at(&|i| matches!(i, Inst::NumWhole));
+        assert!(
+            call < whole,
+            "the call to nine runs before the position is checked"
+        );
     }
 }
