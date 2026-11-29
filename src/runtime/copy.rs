@@ -14,7 +14,7 @@ pub(super) fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
 }
 
 /// Stores `from` at `base + offset`.
-fn store(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
+pub(super) fn store(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
     s.i(Store { base, offset, from });
 }
 
