@@ -8,7 +8,7 @@ use crate::irsim::Files;
 
 /// Calls `routine` with the pushed `args`, each a slot to load or a constant, and leaves the
 /// result in `to`.
-fn call(routine: &str, args: &[Result<u32, i64>], to: u32) -> Vec<crate::ir::Inst> {
+pub(super) fn call(routine: &str, args: &[Result<u32, i64>], to: u32) -> Vec<crate::ir::Inst> {
     let mut code = vec![];
     for arg in args {
         code.push(match arg {

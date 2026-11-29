@@ -8,14 +8,14 @@ use super::inst::{Sym, X};
 use super::lower::lower_function;
 use crate::ir::{
     self, COPY_WORK_BYTES, EQUAL_WORK_BYTES, FREE_LARGE_BYTES, FREE_LISTS_BYTES, Global,
-    IO_BUF_BYTES, JSON_WORK_BYTES, Module, NUMBER_BUF_BYTES, SHOW_WORK_BYTES, TEST_STATE_BYTES,
-    TRACE_STATE_BYTES,
+    IO_BUF_BYTES, JSON_WORK_BYTES, Module, NUMBER_BUF_BYTES, RELEASE_WORK_BYTES, SHOW_WORK_BYTES,
+    TEST_STATE_BYTES, TRACE_STATE_BYTES,
 };
 use crate::target::elf::{Image, RODATA_BASE, write};
 
 /// The globals in the order the executable lays them out; `irsim` lays them out the same
 /// way (a test in `irsim/memory.rs` checks the order and the sizes).
-pub(crate) const GLOBALS: [Global; 19] = [
+pub(crate) const GLOBALS: [Global; 20] = [
     Global::HeapNext,
     Global::HeapEnd,
     Global::StackLimit,
@@ -35,6 +35,7 @@ pub(crate) const GLOBALS: [Global; 19] = [
     Global::JsonWork,
     Global::FreeLists,
     Global::FreeLarge,
+    Global::ReleaseWork,
 ];
 
 pub(crate) fn global_size(g: Global) -> usize {
@@ -48,6 +49,7 @@ pub(crate) fn global_size(g: Global) -> usize {
         Global::JsonWork => JSON_WORK_BYTES,
         Global::FreeLists => FREE_LISTS_BYTES,
         Global::FreeLarge => FREE_LARGE_BYTES,
+        Global::ReleaseWork => RELEASE_WORK_BYTES,
         Global::OutBuf | Global::InBuf => IO_BUF_BYTES,
         Global::HeapNext
         | Global::HeapEnd
@@ -150,7 +152,7 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
         .ok_or("the module has no _start function")?;
     let (rodata, symbols) = rodata(m);
     // `TestState`, `TraceState`, `CopyWork`, `EqualWork`, `ShowWork`, `JsonWork`, `FreeLists` and
-    // `FreeLarge` are the last globals, so leaving one out moves no other one. Only an
+    // `FreeLarge` and `ReleaseWork` are the last globals, so leaving one out moves no other one. Only an
     // executable that uses one lays it out; a program that never copies, compares or shows a
     // record or list stays as M3 laid it out.
     let uses = |global| {
@@ -163,6 +165,7 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
     let (uses_copy_work, uses_equal_work) = (uses(Global::CopyWork), uses(Global::EqualWork));
     let (uses_show_work, uses_json_work) = (uses(Global::ShowWork), uses(Global::JsonWork));
     let (uses_free_lists, uses_free_large) = (uses(Global::FreeLists), uses(Global::FreeLarge));
+    let uses_release_work = uses(Global::ReleaseWork);
     let mut globals = HashMap::new();
     let mut data_size = 0;
     for g in GLOBALS {
@@ -175,6 +178,7 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
             Global::JsonWork => !uses_json_work,
             Global::FreeLists => !uses_free_lists,
             Global::FreeLarge => !uses_free_large,
+            Global::ReleaseWork => !uses_release_work,
             _ => false,
         };
         if unused {
