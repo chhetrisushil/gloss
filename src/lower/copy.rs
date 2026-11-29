@@ -264,7 +264,7 @@ impl Lowerer<'_> {
 #[cfg(test)]
 mod tests {
     use crate::ir::{Inst, Module};
-    use crate::irsim::{Faults, Files, Outcome, run_checked};
+    use crate::irsim::{Faults, Files, Outcome, run_with};
 
     /// Whether the leak check, if it spoke, found no block freed while still held.
     fn nothing_freed_held(o: &Outcome) -> bool {
@@ -281,7 +281,7 @@ mod tests {
         let types = crate::check::check(&program, &src).types.expect("checks");
         let m = crate::lower::lower_tests(&program, &types, &src).expect("lowers");
         let files = &mut Files::default();
-        run_checked(&m, "_start", b"", &[], Faults::default(), files)
+        run_with(&m, "_start", b"", &[], Faults::default(), files)
     }
 
     /// Runs `text` with the leak check.
@@ -291,7 +291,7 @@ mod tests {
         let types = crate::check::check(&program, &src).types.expect("checks");
         let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let files = &mut Files::default();
-        let o = run_checked(&m, "_start", b"", &[], Faults::default(), files);
+        let o = run_with(&m, "_start", b"", &[], Faults::default(), files);
         assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
         (m, o)
     }
@@ -436,7 +436,7 @@ mod tests {
         let files = &mut Files::default();
         let csv = b"n,name\n1,a\n2,b\n3,c\n".to_vec();
         files.files.insert("rows.csv".to_string(), csv);
-        let o = run_checked(&m, "_start", b"", &[], Faults::default(), files);
+        let o = run_with(&m, "_start", b"", &[], Faults::default(), files);
         assert_eq!(o.stdout, b"0\n");
         assert_eq!(o.heap, None, "{:?}", o.heap);
     }
@@ -507,7 +507,7 @@ mod tests {
         let types = crate::check::check(&program, &src).types.expect("checks");
         let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let files = &mut Files::default();
-        let o = run_checked(&m, "_start", b"x\ny\n", &[], Faults::default(), files);
+        let o = run_with(&m, "_start", b"x\ny\n", &[], Faults::default(), files);
         assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(o.heap, None);
     }

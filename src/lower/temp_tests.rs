@@ -1,6 +1,6 @@
 //! Owned values that are not stored are released after their last use (P6, P8).
 use crate::ir::Inst;
-use crate::irsim::{Faults, Files, Outcome, run_checked};
+use crate::irsim::{Faults, Files, Outcome, run_with};
 use crate::lower::{lower, lower_trace};
 use crate::source::Source;
 
@@ -13,7 +13,7 @@ fn go(text: &str, trace: bool) -> Outcome {
         .types
         .unwrap_or_else(|| panic!("{:?}", checked.diagnostics));
     let m = if trace { lower_trace } else { lower }(&program, &types, &src).expect("lowers");
-    let o = run_checked(
+    let o = run_with(
         &m,
         "_start",
         b"",

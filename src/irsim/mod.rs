@@ -33,7 +33,7 @@ pub struct Outcome {
     pub files: Files,
     /// The descriptors from `Open` still open when it ended.
     pub open_fds: Vec<i64>,
-    /// The leak check's complaint, when it was on and a run that exited with status 0 failed it.
+    /// The leak check's complaint, when a run that exited with status 0 failed it.
     pub heap: Option<String>,
 }
 
@@ -87,7 +87,7 @@ pub fn run(m: &Module, entry: &str, stdin: &[u8]) -> Outcome {
     run_with(m, entry, stdin, &[], faults, &mut files)
 }
 
-/// Like `run`, with the program arguments (after `argv[0]`), faults and the starting
+/// Like `run`, with the leak check (P12) on like in every run, the program arguments (after `argv[0]`), faults and the starting
 /// `files`, which hold the final state afterwards, too.
 pub fn run_with(
     m: &Module,
@@ -97,20 +97,7 @@ pub fn run_with(
     faults: Faults,
     files: &mut Files,
 ) -> Outcome {
-    run_inner(m, entry, stdin, args, faults, files, false)
-}
-
-/// Like `run_with`, with the leak check on: `Outcome::heap` says what it found at an exit
-/// with status 0.
-pub fn run_checked(
-    m: &Module,
-    entry: &str,
-    stdin: &[u8],
-    args: &[&str],
-    faults: Faults,
-    files: &mut Files,
-) -> Outcome {
-    run_inner(m, entry, stdin, args, faults, files, true)
+    run_inner(m, entry, stdin, args, faults, files)
 }
 
 fn run_inner(
@@ -120,10 +107,9 @@ fn run_inner(
     args: &[&str],
     faults: Faults,
     files: &mut Files,
-    checked: bool,
 ) -> Outcome {
     let mut machine = Machine::new(m);
-    machine.heap = checked.then(heap::Heap::default);
+    machine.heap = Some(heap::Heap::default());
     machine.files = files.clone();
     machine.faults = faults;
     machine.stdin = stdin.to_vec();
