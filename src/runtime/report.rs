@@ -151,8 +151,13 @@ fn report_number(s: &mut Asm, arg: u32) {
     s.i(Push(A));
     s.push_const(0);
     s.call("number_text");
+    // The text is written, then freed: nothing else holds it.
+    s.i(Push(A));
     s.i(Push(A));
     s.call("report_text");
+    s.i(Pop(A));
+    s.i(Push(A));
+    s.call("free");
 }
 
 /// `test_pass()`: `pass  <title>`, then exit 0.

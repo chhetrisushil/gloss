@@ -119,6 +119,45 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lowers `e` for a reader that only looks at it: an owned value is kept in a hidden slot
+    /// until `release_pending`, which runs once the reader is done with what it read (P6, P8).
+    pub fn read(&mut self, e: &Expr) -> Result<(), Diagnostic> {
+        self.expr(e)?;
+        self.hold(e);
+        Ok(())
+    }
+
+    /// Keeps the value of `e`, in `a`, to release later when it is owned and a block.
+    pub fn hold(&mut self, e: &Expr) {
+        if self.ownership(e) != Ownership::Owned {
+            return;
+        }
+        let ty = match self.types.expr_types.get(e.id.0 as usize) {
+            Some(Some(ty @ (Ty::Number | Ty::Truth))) => Ty::Maybe(Box::new(ty.clone())),
+            Some(Some(ty @ (Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Maybe(_)))) => ty.clone(),
+            _ => return,
+        };
+        let slot = self.new_temp();
+        self.emit(Inst::StoreSlot(slot, Reg::A));
+        self.pending.push((slot, ty));
+    }
+
+    /// Releases every value kept since `mark`, by the descriptor of its type, and clears its
+    /// slot, so a path that skipped the read (a short-circuit) releases nothing. `a` is kept.
+    pub fn release_pending(&mut self, mark: usize) {
+        if self.pending.len() == mark {
+            return;
+        }
+        self.emit(Inst::Push(Reg::A));
+        for (slot, ty) in self.pending.split_off(mark).into_iter().rev() {
+            self.emit(Inst::LoadSlot(Reg::A, slot));
+            self.release_old_ty(&ty);
+            self.emit(Inst::Const(Reg::A, 0));
+            self.emit(Inst::StoreSlot(slot, Reg::A));
+        }
+        self.emit(Inst::Pop(Reg::A));
+    }
+
     /// The list a loop walks, in `a`. A list reached from a variable or loop variable (itself,
     /// or a field or item of it) is walked where it is, so changing the loop variable changes its
     /// row; any other list that is borrowed (a field of a feature's result) is copied first.
@@ -164,7 +203,12 @@ impl Lowerer<'_> {
     /// Releases the old value of `target`, in `a`, by the descriptor of its declared type.
     pub fn release_old(&mut self, target: &Target) {
         let ty = self.declared_ty(target);
-        let desc = self.type_desc(&ty);
+        self.release_old_ty(&ty);
+    }
+
+    /// Releases the value in `a` by the descriptor of `ty`.
+    fn release_old_ty(&mut self, ty: &Ty) {
+        let desc = self.type_desc(ty);
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));

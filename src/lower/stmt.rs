@@ -24,7 +24,15 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// Lowers `s`, then releases the owned values it read and did not store.
     fn stmt(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
+        let mark = self.pending.len();
+        self.stmt_kind(s)?;
+        self.release_pending(mark);
+        Ok(())
+    }
+
+    fn stmt_kind(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
         match &s.kind {
             StmtKind::Note(_) => Ok(()),
             StmtKind::Show(items) => {
@@ -303,7 +311,7 @@ impl Lowerer<'_> {
             self.call("out_text");
             return Ok(());
         }
-        self.expr(item)?;
+        self.read(item)?;
         self.show_loaded(item)
     }
 
@@ -352,6 +360,8 @@ impl Lowerer<'_> {
                 self.expr(item)?;
                 let slot = self.new_temp();
                 self.emit(Inst::StoreSlot(slot, Reg::A));
+                // Released after the event closes (S§8 item 15), at the end of the statement.
+                self.hold(item);
                 Some(slot)
             };
             slots.push(slot);

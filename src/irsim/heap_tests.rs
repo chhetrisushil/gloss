@@ -100,33 +100,30 @@ fn lowered(text: &str, tests: bool, files: &mut Files) -> Outcome {
     run_checked(&module, "_start", b"", &[], Faults::default(), files)
 }
 
-/// The test runner's parent leaks the two count texts it prints ("0" passed and "0" failed)
-/// until lowering releases them. Every complaint is kept: a child's names its test and comes
-/// first, the parent's follows, and the counts are summed in a last line.
+/// The test runner's parent frees the two count texts it prints, so it leaks nothing. Every
+/// complaint is kept: a child's names its test, and a sum line follows when more than one run leaked. A stored text still leaks until teardown (Task 9).
 #[test]
 fn each_test_child_is_checked() {
     let tests = |one: &str, two: &str| {
         let head = "feature start\n  show 1\n\n";
         format!("{head}test \"a\"\n  {one}\n\ntest \"b\"\n  {two}\n")
     };
-    let leak = "show 5 as text";
-    let report = |text: &str| lowered(text, true, &mut Files::default()).heap.unwrap();
+    let leak = "set s to 5 as text";
+    let report = |text: &str| lowered(text, true, &mut Files::default()).heap;
     let line =
         |n: u32, who: &str| format!("heap check{who}: {n} blocks leaked, 0 freed while still held");
-    let parent = line(2, "");
-    assert_eq!(report(&tests("show 1", "show 2")), parent);
-    let first = [line(1, " in test \"a\""), parent.clone(), line(3, "")];
-    assert_eq!(report(&tests(leak, "show 2")), first.join("\n"));
-    let second = [line(1, " in test \"b\""), parent.clone(), line(3, "")];
-    assert_eq!(report(&tests("show 1", leak)), second.join("\n"));
+    assert_eq!(report(&tests("show 1", "show 2")), None);
+    let first = [line(1, " in test \"a\"")];
+    assert_eq!(report(&tests(leak, "show 2")).unwrap(), first.join("\n"));
+    let second = [line(1, " in test \"b\"")];
+    assert_eq!(report(&tests("show 1", leak)).unwrap(), second.join("\n"));
     // Both children leak: neither is lost, and the sum counts both.
     let both = [
         line(1, " in test \"a\""),
         line(1, " in test \"b\""),
-        parent,
-        line(4, ""),
+        line(2, ""),
     ];
-    assert_eq!(report(&tests(leak, leak)), both.join("\n"));
+    assert_eq!(report(&tests(leak, leak)).unwrap(), both.join("\n"));
 }
 
 /// A block freed twice that a root still reaches is one block held, plus the one extra free.
