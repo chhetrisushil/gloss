@@ -40,7 +40,16 @@ line 2: set xs to list of 4, 9, 2
     movabs rcx, 3
     mov rax, [rbp-16]
     mov [rax+0], rcx
-    mov [rbp-8], rax                ; xs
+    mov rcx, rax
+    mov rax, [rbp-8]                ; xs
+    mov [rbp-8], rcx                ; xs
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 2
+    push rax
+    call release
+    add rsp, 24
 line 3: show item 7 of xs
     mov rax, [rbp-8]                ; xs
     mov [rbp-24], rax
@@ -181,9 +190,13 @@ out_text
 out_bytes
 buf_bytes
 out_number
-list_new
+release
+free
+list_push
 alloc
 fail_memory
+work_pop
+list_new
 _start
 args_check
 stack_init

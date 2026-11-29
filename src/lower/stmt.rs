@@ -54,7 +54,20 @@ impl Lowerer<'_> {
                 if self.mode == Mode::Trace {
                     self.set_event(s.line, name, false);
                 }
-                self.emit(Inst::StoreSlot(self.slots[name], Reg::A));
+                // P7: the new value is stored first, then the old one is released.
+                let slot = self.slots[name];
+                let target = Target::Var(name.clone());
+                if matches!(self.declared_ty(&target), Ty::Number | Ty::Truth) {
+                    self.emit(Inst::StoreSlot(slot, Reg::A));
+                    return Ok(());
+                }
+                self.emit(Inst::Move {
+                    to: Reg::B,
+                    from: Reg::A,
+                });
+                self.emit(Inst::LoadSlot(Reg::A, slot));
+                self.emit(Inst::StoreSlot(slot, Reg::B));
+                self.release_old(&target);
                 Ok(())
             }
             StmtKind::Append { value, target } => {

@@ -55,6 +55,15 @@ fn element_copy(s: &mut Asm, from_slot: u32, to_slot: u32) {
     element(s, from_slot, 3);
     load(s, A, A, 0);
     s.i(StoreSlot(9, A));
+    // A text is shared by the copy, so it takes a reference.
+    let share = s.label();
+    s.i(LoadSlot(A, 12));
+    load(s, A, A, 0);
+    s.i(Const(B, 1));
+    s.jump_if(Ne, share);
+    s.push_slot(9);
+    s.call("retain");
+    s.i(Mark(share));
     element(s, to_slot, 3);
     s.i(LoadSlot(B, 9));
     store(s, A, 0, B);
@@ -82,7 +91,23 @@ fn element_copy(s: &mut Asm, from_slot: u32, to_slot: u32) {
 /// element's descriptor.
 fn copy_value() -> Function {
     let mut s = Asm::default();
-    let (again, done, record, list, fields, room, items, dispatch, plain, inner, bad, reuse, made) = (
+    let (
+        again,
+        done,
+        record,
+        list,
+        fields,
+        room,
+        items,
+        dispatch,
+        plain,
+        inner,
+        bad,
+        reuse,
+        made,
+        plain_store,
+    ) = (
+        s.label(),
         s.label(),
         s.label(),
         s.label(),
@@ -148,7 +173,15 @@ fn copy_value() -> Function {
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 8);
     s.i(StoreSlot(4, A));
-    s.i(Jump(dispatch));
+    // A number's or truth's box is shared by the copy, so it takes a reference.
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 1));
+    s.jump_if(Eq, dispatch);
+    s.i(Const(B, 2));
+    s.jump_if(Gt, dispatch);
+    s.push_slot(5);
+    s.call("retain");
+    s.i(Jump(plain_store));
     s.i(Mark(plain));
     s.i(LoadSlot(A, 4));
     load(&mut s, A, A, 0);
@@ -162,6 +195,14 @@ fn copy_value() -> Function {
     load(&mut s, A, A, 0);
     s.i(Const(B, 2));
     s.jump_if(Gt, bad);
+    // A text is shared too, and takes a reference.
+    s.i(LoadSlot(A, 4));
+    load(&mut s, A, A, 0);
+    s.i(Const(B, 1));
+    s.jump_if(Ne, plain_store);
+    s.push_slot(5);
+    s.call("retain");
+    s.i(Mark(plain_store));
     s.i(LoadSlot(A, 5));
     s.i(LoadSlot(B, 3));
     store(&mut s, B, 0, A);

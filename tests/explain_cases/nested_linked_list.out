@@ -17,7 +17,16 @@ line 5: feature start
     mov [rbp-40], rdx
 line 6: set head to nothing as Cell
     movabs rax, 0
-    mov [rbp-8], rax                ; head
+    mov rcx, rax
+    mov rax, [rbp-8]                ; head
+    mov [rbp-8], rcx                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 6
+    push rax
+    call release
+    add rsp, 24
 line 7: set head to Cell with value 3, next head
     movabs rax, 16
     push rax
@@ -42,7 +51,16 @@ line 7: set head to Cell with value 3, next head
     mov rax, [rbp-24]
     mov [rax+8], rcx
     mov rax, [rbp-24]
-    mov [rbp-8], rax                ; head
+    mov rcx, rax
+    mov rax, [rbp-8]                ; head
+    mov [rbp-8], rcx                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 7
+    push rax
+    call release
+    add rsp, 24
 line 8: set head to Cell with value 2, next head
     movabs rax, 16
     push rax
@@ -67,7 +85,16 @@ line 8: set head to Cell with value 2, next head
     mov rax, [rbp-32]
     mov [rax+8], rcx
     mov rax, [rbp-32]
-    mov [rbp-8], rax                ; head
+    mov rcx, rax
+    mov rax, [rbp-8]                ; head
+    mov [rbp-8], rcx                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 8
+    push rax
+    call release
+    add rsp, 24
 line 9: set head to Cell with value 1, next head
     movabs rax, 16
     push rax
@@ -92,7 +119,16 @@ line 9: set head to Cell with value 1, next head
     mov rax, [rbp-40]
     mov [rax+8], rcx
     mov rax, [rbp-40]
-    mov [rbp-8], rax                ; head
+    mov rcx, rax
+    mov rax, [rbp-8]                ; head
+    mov [rbp-8], rcx                ; head
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 9
+    push rax
+    call release
+    add rsp, 24
 line 11: set c to head
     mov rax, [rbp-8]                ; head
     push rax
@@ -102,7 +138,16 @@ line 11: set c to head
     push rax
     call copy_value
     add rsp, 24
-    mov [rbp-16], rax               ; c
+    mov rcx, rax
+    mov rax, [rbp-16]               ; c
+    mov [rbp-16], rcx               ; c
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 11
+    push rax
+    call release
+    add rsp, 24
 line 12: repeat while c is not nothing
   .L0:
     mov rax, [rbp-16]               ; c
@@ -133,7 +178,16 @@ line 14: set c to next of c
     push rax
     call copy_value
     add rsp, 24
-    mov [rbp-16], rax               ; c
+    mov rcx, rax
+    mov rax, [rbp-16]               ; c
+    mov [rbp-16], rcx               ; c
+    push rax
+    lea rax, [rip+desc_2]
+    push rax
+    movabs rax, 14
+    push rax
+    call release
+    add rsp, 24
 line 12: repeat while c is not nothing (continued)
     jmp .L0
 line 5: feature start (continued)
@@ -164,8 +218,10 @@ fail_end
 err_text
 fail_begin
 err_int
+retain
 list_new
 work_pop
+release
 _start
 args_check
 stack_init
