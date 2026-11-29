@@ -1,0 +1,20 @@
+record Order
+  lines as list of text
+  total as number
+
+feature start
+  set order to Order with lines (empty list of text), total 0
+  append "tea" to lines of order
+  append "jam" to lines of order
+  add 5 to total of order
+  set orders to list of order, order
+  append "bun" to lines of item 2 of orders
+  add 1 to total of item 2 of orders
+  set grid to list of (empty list of number)
+  append 4 to item 1 of grid
+  show lines of order
+  show lines of item 1 of orders
+  show lines of item 2 of orders
+  show total of order
+  show total of item 2 of orders
+  show grid

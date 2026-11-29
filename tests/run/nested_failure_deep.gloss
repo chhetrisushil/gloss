@@ -1,0 +1,4 @@
+feature start
+  set grid to list of (list of 1, 2), (list of 3, 4)
+  show item 2 of item 1 of grid
+  show item 3 of item 2 of grid
