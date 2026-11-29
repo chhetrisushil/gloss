@@ -1,7 +1,12 @@
 //! The leak check: what it reports at an exit with status 0.
 
 use super::{Faults, Files, Outcome, run_checked};
-use crate::ir::{Function, Inst, Inst::*, Module, Prim, Reg::A};
+use crate::ir::{
+    Data, Function, Global, Inst,
+    Inst::*,
+    Module, Prim,
+    Reg::{A, B},
+};
 
 /// `_start` with `slots` slots, running `body`, then exiting with `status`.
 fn program(slots: u32, body: Vec<Inst>, status: i64) -> Module {
@@ -117,6 +122,25 @@ fn each_test_child_is_checked() {
     assert_eq!((report(&first), report(&second)), (one.into(), one.into()));
 }
 
+/// A block freed twice that a root still reaches is one block held, plus the one extra free.
+#[test]
+fn a_reached_block_freed_twice_counts_once() {
+    // TestState's answers word is a root, so the freed block `x` is reached through it.
+    let reach = |slot| {
+        let state = Data::Global(Global::TestState);
+        let at = 8 * i32::try_from(crate::runtime::ANSWERS).unwrap();
+        let store = Store {
+            base: B,
+            offset: at,
+            from: A,
+        };
+        [LoadSlot(A, slot), AddressOf(B, state), store].to_vec()
+    };
+    let body = [alloc(1), free(1), free(1), reach(1)].concat();
+    let want = "heap check: 0 blocks leaked, 1 freed while still held";
+    assert_eq!(heap_of(1, body, 0), (0, Some(want.to_string())));
+}
+
 const ROWS: &str = "record Row\n  n as number\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  load rows\n  show count of rows\n";
 
 /// What a program that only loads a table and shows a count still leaks today: the empty list
@@ -132,5 +156,25 @@ fn table_rows_are_roots() {
     let o = lowered(ROWS, false, &mut files);
     assert_eq!((o.status, o.stdout), (0, b"3\n".to_vec()));
     let want = "heap check: 2 blocks leaked, 0 freed while still held";
+    assert_eq!(o.heap, Some(want.to_string()));
+}
+
+/// Two tables whose records have the same size but different field types: the second table is
+/// loaded first, and the first table's first row has `n` 0, which reads as a null text. A guess
+/// from the rows would take `Row2` for the first table and miss its names.
+#[test]
+fn each_table_walks_its_own_record_descriptor() {
+    let text = "record Row\n  n as number\n  name as text\n\nrecord Row2\n  name as text\n  n as number\n\ntable a of Row in \"a.csv\"\ntable b of Row2 in \"b.csv\"\n\nfeature start\n  load b\n  load a\n  show count of a\n";
+    let mut files = Files::default();
+    files
+        .files
+        .insert("a.csv".into(), b"n,name\n0,x\n1,y\n".to_vec());
+    files
+        .files
+        .insert("b.csv".into(), b"name,n\nz,5\n".to_vec());
+    let o = lowered(text, false, &mut files);
+    assert_eq!((o.status, o.stdout), (0, b"2\n".to_vec()));
+    // The two lists `tables_init` made are replaced by `load` without release (see above).
+    let want = "heap check: 4 blocks leaked, 0 freed while still held";
     assert_eq!(o.heap, Some(want.to_string()));
 }
