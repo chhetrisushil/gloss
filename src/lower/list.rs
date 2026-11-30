@@ -338,10 +338,28 @@ impl Lowerer<'_> {
     }
 
     /// The slot of item `at` of the list in `a`, which is the walk's current item: stored in the
-    /// loop variable `var`'s slot (D71) and left in `a`.
+    /// loop variable `var`'s slot (D71) and left in `a`. The checker keeps the list from
+    /// changing, but a position past the list's count fails as item failure 2 does, so no read
+    /// goes past the list.
     pub fn walk_slot(&mut self, var: &str, walk: &Walk) {
         let list = self.new_temp();
         self.emit(Inst::StoreSlot(list, Reg::A));
+        let pos = self.new_temp();
+        self.emit(Inst::LoadSlot(Reg::A, walk.at));
+        self.emit(Inst::AddImm(Reg::A, 1));
+        self.emit(Inst::Const(Reg::B, SCALE));
+        self.emit(Inst::Int(IntOp::Mul));
+        self.emit(Inst::StoreSlot(pos, Reg::A));
+        let missing = self.no_item(&print::expr(&walk.list), pos, list);
+        self.emit(Inst::LoadSlot(Reg::A, walk.at));
+        self.emit(Inst::LoadSlot(Reg::B, list));
+        self.emit(Inst::Load {
+            to: Reg::B,
+            base: Reg::B,
+            offset: COUNT,
+        });
+        self.emit(Inst::Compare);
+        self.emit(Inst::JumpIf(Cond::Ge, missing));
         self.emit(Inst::LoadSlot(Reg::A, walk.at));
         self.slot_address(list);
         self.emit(Inst::StoreSlot(self.slots[var], Reg::A));

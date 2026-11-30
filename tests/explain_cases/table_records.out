@@ -6,8 +6,8 @@ feature start (line 7)
 line 7: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 56
-    mov [rbp-56], rcx
+    sub rsp, 64
+    mov [rbp-64], rcx
     xor rdx, rdx
     mov [rbp-8], rdx                ; product
     mov [rbp-16], rdx
@@ -15,6 +15,7 @@ line 7: feature start
     mov [rbp-32], rdx
     mov [rbp-40], rdx
     mov [rbp-48], rdx
+    mov [rbp-56], rdx
 line 8: load products
     lea rax, [rip+text_0]           ; "products.csv\u{0000}"
     push rax
@@ -67,6 +68,16 @@ line 10: show price of product
     mov rax, [rax+0]
     mov [rbp-48], rax
     mov rax, [rbp-32]
+    add rax, 1
+    movabs rcx, 10000
+    imul rax, rcx
+    mov [rbp-56], rax
+    mov rax, [rbp-32]
+    mov rcx, [rbp-48]
+    mov rcx, [rcx+0]
+    cmp rax, rcx
+    jge .L3                         ; failure 2: there is no item … in products; it has …
+    mov rax, [rbp-32]
     shl rax, 3
     mov rcx, [rbp-48]
     mov rcx, [rcx+16]
@@ -89,10 +100,60 @@ line 9: for each product in products (continued)
     jmp .L0
 line 7: feature start (continued)
   .L2:
-    mov rcx, [rbp-56]
+    mov rcx, [rbp-64]
     mov rsp, rbp
     pop rbp
     ret
+failure 2, line 10
+  .L3:
+    movabs rax, 10
+    push rax
+    movabs rax, 2
+    push rax
+    call fail_begin
+    add rsp, 16
+    lea rax, [rip+text_3]           ; "there is no item "
+    push rax
+    call err_text
+    add rsp, 8
+    mov rax, [rbp-56]
+    push rax
+    call err_number
+    add rsp, 8
+    lea rax, [rip+text_4]           ; " in "
+    push rax
+    call err_text
+    add rsp, 8
+    lea rax, [rip+text_5]           ; "products"
+    push rax
+    call err_text
+    add rsp, 8
+    lea rax, [rip+text_6]           ; "; it has "
+    push rax
+    call err_text
+    add rsp, 8
+    mov rax, [rbp-48]
+    mov rax, [rax+0]
+    push rax
+    call err_int
+    add rsp, 8
+    mov rax, [rbp-48]
+    mov rax, [rax+0]
+    movabs rcx, 1
+    cmp rax, rcx
+    jne .L4
+    lea rax, [rip+text_7]           ; " item"
+    push rax
+    call err_text
+    add rsp, 8
+    jmp .L5
+  .L4:
+    lea rax, [rip+text_8]           ; " items"
+    push rax
+    call err_text
+    add rsp, 8
+  .L5:
+    call fail_end
 
 runtime
 
@@ -108,11 +169,12 @@ write_loop
 fail_begin
 err_int
 flush
+err_number
+number_format
 out_text
 out_bytes
 buf_bytes
 out_number
-number_format
 release
 free
 list_push

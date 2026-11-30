@@ -58,14 +58,34 @@ mod tests {
         );
         assert_eq!(f.inputs, ["prices"]);
         let fails: Vec<_> = f.fails.values().map(|n| (n.code, n.line)).collect();
-        assert_eq!(fails, [(4, 5)]);
+        // The walk's own position check (failure 2) comes first, then the sum's range check.
+        assert_eq!(fails, [(2, 5), (4, 5)]);
         assert_eq!(
-            f.fails.values().next().unwrap().message,
+            f.fails.values().nth(1).unwrap().message,
             "a number went out of range (add price to total)"
         );
         let s = &notes.functions["f_start"];
         assert_eq!((s.line, s.feature.as_str()), (8, "start"));
         assert!(s.inputs.is_empty());
+    }
+
+    #[test]
+    fn a_walk_checks_its_position_against_the_list_it_derives() {
+        let (_, notes) =
+            explained("feature start\n  set xs to list of 1, 2\n  for each x in xs\n    show x\n");
+        let f = &notes.functions["f_start"];
+        let item: Vec<_> = f.fails.values().filter(|n| n.code == 2).collect();
+        assert_eq!(item.len(), 1);
+        assert!(
+            item[0].message.starts_with("there is no item "),
+            "{}",
+            item[0].message
+        );
+        assert!(
+            item[0].message.contains(" in xs; it has "),
+            "{}",
+            item[0].message
+        );
     }
 
     #[test]
