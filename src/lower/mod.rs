@@ -88,8 +88,16 @@ pub(crate) struct Lowerer<'a> {
     pub line: u32,
     /// The `skip` and `stop` targets of the loops being lowered, innermost last.
     pub loops: Vec<(Label, Label)>,
-    /// Hidden slots handed out so far, numbered after the named ones.
+    /// Hidden slots made so far, numbered after the named ones: the frame's high-water mark.
     pub temps: u32,
+    /// The hidden slots handed out by the statements being lowered, and whether each is a hold
+    /// slot (`new_hold`). A statement gives its own back when it ends.
+    pub scope_temps: Vec<(u32, bool)>,
+    /// Slots given back, by kind: a plain slot may hold anything, so only a statement that
+    /// writes a slot before it reads it takes one. A hold slot is always zero outside the
+    /// statement that holds a value in it (`release_pending` clears it), as a fresh one is.
+    pub free_plain: Vec<u32>,
+    pub free_hold: Vec<u32>,
     /// Owned values a reader is looking at, in hidden slots, released once it is done (P6).
     pub pending: Vec<(u32, Ty)>,
     /// The slot and declared type of each variable that holds a block, released by `teardown`.
@@ -117,10 +125,41 @@ pub(crate) struct Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
-    /// A hidden slot, for a value a statement keeps while it runs.
+    /// A hidden slot, for a value a statement keeps while it runs. It is the statement's until
+    /// the statement ends, and then another may take it, so it must be written before it is read.
     pub fn new_temp(&mut self) -> u32 {
+        let slot = self.free_plain.pop().unwrap_or_else(|| self.fresh_slot());
+        self.scope_temps.push((slot, false));
+        slot
+    }
+
+    /// A hidden slot for an owned value that `release_pending` lets go of. It reads 0 until the
+    /// value is stored, so a path that skips the store releases nothing; only slots that held
+    /// such values are given back for it.
+    pub fn new_hold(&mut self) -> u32 {
+        let slot = self.free_hold.pop().unwrap_or_else(|| self.fresh_slot());
+        self.scope_temps.push((slot, true));
+        slot
+    }
+
+    fn fresh_slot(&mut self) -> u32 {
         self.temps += 1;
         self.slots.len() as u32 + self.temps
+    }
+
+    /// Gives back the hidden slots handed out since `base` (a length of `scope_temps`), and
+    /// forgets what pointed at them.
+    pub fn free_temps(&mut self, base: usize) {
+        for (slot, hold) in self.scope_temps.split_off(base) {
+            if hold {
+                self.free_hold.push(slot);
+            } else {
+                self.free_plain.push(slot);
+            }
+            self.fixed.retain(|_, s| *s != slot);
+            self.positions.retain(|_, s| *s != slot);
+            self.temp_roots.retain(|_, (s, _)| *s != slot);
+        }
     }
 
     /// Starts the code of the statement on `line`. A test build also stores the line in the
@@ -216,6 +255,9 @@ impl<'a> Lowerer<'a> {
             line: 0,
             loops: Vec::new(),
             temps: 0,
+            scope_temps: Vec::new(),
+            free_plain: Vec::new(),
+            free_hold: Vec::new(),
             pending: Vec::new(),
             heap_slots: Vec::new(),
             made: BTreeMap::new(),
