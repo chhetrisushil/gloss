@@ -318,7 +318,9 @@ impl Lowerer<'_> {
         self.emit(Inst::StoreSlot(item, Reg::A));
         // The list is made unique first (P10), whatever names it: a variable, a table, a loop
         // variable or a path.
+        self.path_items.clear();
         self.load_target(target)?;
+        let steps = std::mem::take(&mut self.path_items);
         let slot = self.new_temp();
         self.emit(Inst::StoreSlot(slot, Reg::A));
         self.emit(Inst::LoadSlot(Reg::A, slot));
@@ -332,7 +334,7 @@ impl Lowerer<'_> {
             // A bare name (a loop variable too, R41) is the list itself; only a longer path is named.
             let path = (!matches!(target, Target::Var(_))).then(|| target_text(target));
             let at = (target.root(), path.as_deref());
-            self.append_event(at, (slot, item), &self.expr_ty(value));
+            self.append_event(at, &steps, (slot, item), &self.expr_ty(value));
         }
         Ok(())
     }

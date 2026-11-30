@@ -122,6 +122,10 @@ pub(crate) struct Lowerer<'a> {
     /// it is loaded, so a call in one cannot leave a freed block loaded. `item_address` takes
     /// its entry.
     pub positions: BTreeMap<u32, u32>,
+    /// The hidden slots that hold the whole item number of each item step `place` followed,
+    /// outermost first, for a trace build's `positions`. A caller clears it before `place` and
+    /// takes it after; the slots are its statement's temps, freed with them.
+    pub path_items: Vec<u32>,
 }
 
 impl Lowerer<'_> {
@@ -266,6 +270,7 @@ impl<'a> Lowerer<'a> {
             fixed: BTreeMap::new(),
             temp_roots: BTreeMap::new(),
             positions: BTreeMap::new(),
+            path_items: Vec::new(),
         };
         let heap = |ty: &Ty| matches!(ty, Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Maybe(_));
         for (name, ty, _) in vars {

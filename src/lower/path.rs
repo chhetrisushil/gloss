@@ -42,7 +42,10 @@ impl Lowerer<'_> {
             // unique, to the current item's slot (P11).
             Target::Var(name) if self.walks.contains_key(name) => {
                 let walk = self.walks[name].clone();
+                // The walk's own item steps are not on the target's text.
+                let items = self.path_items.len();
                 self.load_target(&walk.path)?;
+                self.path_items.truncate(items);
                 self.walk_slot(name, &walk);
                 Ok((Place::Memory, None))
             }
@@ -64,6 +67,7 @@ impl Lowerer<'_> {
                 let list = self.new_temp();
                 self.emit(Inst::StoreSlot(list, Reg::A));
                 let index = self.item_address(list, &target_text(of), position)?;
+                self.path_items.push(index);
                 Ok((Place::Memory, Some(index)))
             }
         }
@@ -135,14 +139,16 @@ impl Lowerer<'_> {
         let held = self.new_temp();
         self.own(value)?;
         self.emit(Inst::StoreSlot(held, Reg::A));
+        self.path_items.clear();
         let (_, index) = self.place(target)?;
+        let steps = std::mem::take(&mut self.path_items);
         if self.mode == Mode::Trace {
             let at = self.new_temp();
             self.emit(Inst::StoreSlot(at, Reg::A));
             self.emit(Inst::LoadSlot(Reg::A, held));
             // The declared type, so a `T or nothing` slot's box or 0 is written as such.
             let ty = self.declared_ty(target);
-            self.cell_set_event(&Cell::of(target, index, at), &ty);
+            self.cell_set_event(&Cell::of(target, (index, steps), at), &ty);
             self.emit(Inst::LoadSlot(Reg::B, at));
         } else {
             self.emit(Inst::Move {

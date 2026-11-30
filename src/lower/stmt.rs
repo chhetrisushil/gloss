@@ -205,7 +205,9 @@ impl Lowerer<'_> {
         } else {
             let (held, at) = (self.new_temp(), self.new_temp());
             self.emit(Inst::StoreSlot(held, Reg::A));
+            self.path_items.clear();
             let (_, index) = self.place(target)?;
+            let steps = std::mem::take(&mut self.path_items);
             self.emit(Inst::StoreSlot(at, Reg::A));
             self.emit(Inst::Load {
                 to: Reg::A,
@@ -213,7 +215,7 @@ impl Lowerer<'_> {
                 offset: 0,
             });
             self.emit(Inst::LoadSlot(Reg::B, held));
-            cell = Some((at, index));
+            cell = Some((at, index, steps));
         }
         if boxed {
             self.unbox_a();
@@ -239,15 +241,16 @@ impl Lowerer<'_> {
         }
         if self.mode == Mode::Trace {
             let ty = self.declared_ty(target);
-            match (target, cell) {
+            match (target, &cell) {
                 (Target::Var(name), _) => self.set_event(s.line, name, true),
-                (_, Some((at, index))) => {
-                    self.cell_set_event(&Cell::of(target, index, at), &ty);
+                (_, Some((at, index, steps))) => {
+                    let of = Cell::of(target, (*index, steps.clone()), *at);
+                    self.cell_set_event(&of, &ty);
                 }
                 _ => {}
             }
         }
-        let Some((at, _)) = cell else {
+        let Some((at, ..)) = cell else {
             // The old box is released after the new one is stored (P7, R15).
             self.replace_slot(self.slots[target.root()], target);
             return Ok(());
