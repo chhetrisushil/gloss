@@ -122,3 +122,135 @@ pub struct Model {
     pub output: Vec<OutLine>,
     pub fail: Option<Failure>,
 }
+
+fn step<'a>(v: &'a Value, seg: &Seg) -> Option<&'a Value> {
+    match (v, seg) {
+        (Value::List(l), Seg::Item(n)) => n.checked_sub(1).and_then(|i| l.get(i)),
+        (Value::Record { fields, .. }, Seg::Field(f)) => {
+            fields.iter().find(|(k, _)| k == f).map(|(_, v)| v)
+        }
+        _ => None,
+    }
+}
+
+impl Model {
+    /// The model before the first event: one `start` frame, empty lists.
+    pub fn new(start_line: u32, tables: &[String]) -> Model {
+        Model {
+            cursor: Cursor {
+                line: start_line,
+                feature: "start".to_string(),
+                end: false,
+            },
+            frames: vec![Frame {
+                feature: "start".to_string(),
+                call_line: None,
+                vars: vec![],
+            }],
+            tables: tables
+                .iter()
+                .map(|t| (t.clone(), Value::List(vec![])))
+                .collect(),
+            marks: vec![],
+            condition: None,
+            output: vec![],
+            fail: None,
+        }
+    }
+
+    /// The value `at` names. A variable name is found by its first match; names are unique in
+    /// a frame because `put` only creates a variable that is absent.
+    pub fn value(&self, at: &Loc) -> Option<&Value> {
+        let mut v = match at.root {
+            Root::Frame(i) => {
+                &self
+                    .frames
+                    .get(i)?
+                    .vars
+                    .iter()
+                    .find(|(k, _)| *k == at.name)?
+                    .1
+            }
+            Root::Table(i) => {
+                let (name, v) = self.tables.get(i)?;
+                if *name != at.name {
+                    return None;
+                }
+                v
+            }
+        };
+        for seg in &at.path {
+            v = step(v, seg)?;
+        }
+        Some(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn num(n: &str) -> Value {
+        Value::Number(n.to_string())
+    }
+
+    fn var(name: &str) -> Loc {
+        Loc {
+            root: Root::Frame(0),
+            name: name.to_string(),
+            path: vec![],
+        }
+    }
+
+    fn item(name: &str, n: usize) -> Loc {
+        Loc {
+            path: vec![Seg::Item(n)],
+            ..var(name)
+        }
+    }
+
+    #[test]
+    fn a_new_model_has_one_start_frame_and_empty_tables() {
+        let m = Model::new(3, &["people".to_string()]);
+        assert_eq!(
+            m.cursor,
+            Cursor {
+                line: 3,
+                feature: "start".into(),
+                end: false
+            }
+        );
+        assert_eq!(m.frames.len(), 1);
+        assert_eq!(m.frames[0].feature, "start");
+        assert_eq!(m.frames[0].call_line, None);
+        assert!(m.frames[0].vars.is_empty());
+        assert_eq!(m.tables, vec![("people".to_string(), Value::List(vec![]))]);
+        assert!(m.marks.is_empty() && m.output.is_empty());
+        assert!(m.condition.is_none() && m.fail.is_none());
+    }
+
+    #[test]
+    fn value_follows_items_and_fields() {
+        let mut m = Model::new(1, &[]);
+        let rec = Value::Record {
+            name: "Point".into(),
+            fields: vec![("x".into(), num("7"))],
+        };
+        m.frames[0]
+            .vars
+            .push(("grid".into(), Value::List(vec![rec])));
+        assert_eq!(
+            m.value(&item("grid", 1))
+                .map(|v| matches!(v, Value::Record { .. })),
+            Some(true)
+        );
+        let x = Loc {
+            path: vec![Seg::Item(1), Seg::Field("x".into())],
+            ..var("grid")
+        };
+        assert_eq!(m.value(&x), Some(&num("7")));
+        assert_eq!(m.value(&item("grid", 0)), None);
+        assert_eq!(m.value(&item("grid", 2)), None);
+        assert_eq!(m.value(&var("nope")), None);
+    }
+}
