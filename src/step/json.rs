@@ -201,6 +201,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trace::event::decode_value;
     use crate::trace::json::{Json, parse};
 
     fn s(text: &str) -> String {
@@ -345,5 +346,136 @@ mod tests {
             assert_eq!(at(at(get("out"), 0), 0), want);
             assert_eq!(at(get("fail"), 1), want);
         }
+    }
+    #[test]
+    fn values_round_trip_through_the_trace_decoder() {
+        let forms = vec![
+            Value::Number("-3".into()),
+            Value::Text("</script> & \"q\" \\ \u{1} é😀".into()),
+            Value::Truth(true),
+            Value::Truth(false),
+            Value::Nothing("T<&>".into()),
+            Value::List(vec![]),
+            Value::List(vec![Value::Number("1".into()), Value::Text("a".into())]),
+            Value::Record {
+                name: "R<".into(),
+                fields: vec![
+                    ("a>".into(), Value::Text("&".into())),
+                    ("b".into(), Value::List(vec![Value::Truth(true)])),
+                ],
+            },
+        ];
+        for f in forms {
+            let json: Json = parse(&v(&f)).expect("parses");
+            assert_eq!(decode_value(&json).expect("decodes"), f);
+        }
+        assert_eq!(v(&Value::Number("3".into())), r#"{"number":"3"}"#);
+        assert_eq!(v(&Value::Truth(true)), r#"{"truth":"yes"}"#);
+        assert_eq!(v(&Value::Nothing("T".into())), r#"{"nothing":"T"}"#);
+    }
+
+    #[test]
+    fn small_writers_have_the_brief_shapes() {
+        let mut o = String::new();
+        loc(
+            &mut o,
+            &Loc {
+                root: Root::Frame(1),
+                name: "name".into(),
+                path: vec![Seg::Item(2), Seg::Field("amount".into())],
+            },
+        );
+        assert_eq!(o, r#"[["f",1],"name",[["i",2],["f","amount"]]]"#);
+        let mut o = String::new();
+        loc(
+            &mut o,
+            &Loc {
+                root: Root::Table(0),
+                name: "t".into(),
+                path: vec![],
+            },
+        );
+        assert_eq!(o, r#"[["t",0],"t",[]]"#);
+        let mut o = String::new();
+        frame(
+            &mut o,
+            &Frame {
+                feature: "gcd".into(),
+                call_line: Some(8),
+                vars: vec![("a".into(), Value::Number("1".into()))],
+            },
+        );
+        assert_eq!(o, r#"{"f":"gcd","c":8,"v":[["a",{"number":"1"}]]}"#);
+        let mut o = String::new();
+        cond(
+            &mut o,
+            &Cond {
+                line: 4,
+                text: "a > 1".into(),
+                values: vec![("a".into(), Value::Number("2".into()))],
+                result: true,
+            },
+        );
+        assert_eq!(o, r#"[4,"a \u003e 1",[["a",{"number":"2"}]],1]"#);
+        let mut o = String::new();
+        cursor(
+            &mut o,
+            &Cursor {
+                line: 3,
+                feature: "start".into(),
+                end: false,
+            },
+        );
+        out_line(
+            &mut o,
+            &OutLine {
+                text: "hi".into(),
+                answer: true,
+            },
+        );
+        failure(
+            &mut o,
+            &Failure {
+                failure: 2,
+                message: "bad".into(),
+            },
+        );
+        assert_eq!(o, r#"[3,"start",0]["hi",1][2,"bad"]"#);
+    }
+
+    #[test]
+    fn dump_of_a_new_model_is_exact() {
+        let m = Model::new(1, &["items".to_string()]);
+        assert_eq!(
+            m.dump(),
+            r#"{"cursor":[1,"start",0],"frames":[{"f":"start","c":null,"v":[]}],"tables":[["items",{"list":[]}]],"marks":[],"cond":null,"out":[],"fail":null}"#
+        );
+    }
+
+    #[test]
+    fn dump_writes_marks_in_the_models_order() {
+        let at = |path: Vec<Seg>| Loc {
+            root: Root::Frame(0),
+            name: "a".into(),
+            path,
+        };
+        let marks = [
+            (vec![], 1),
+            (vec![Seg::Item(9)], 2),
+            (vec![Seg::Item(10)], 3),
+        ];
+        let build = |order: [usize; 3]| {
+            let mut m = Model::new(1, &[]);
+            for i in order {
+                m.set_mark(0, &at(marks[i].0.clone()), Some(marks[i].1));
+            }
+            m.dump()
+        };
+        let d = build([2, 0, 1]);
+        assert_eq!(d, build([0, 1, 2]));
+        // Model order (shorter path, then 9 before 10), not the order of the written text.
+        assert!(d.contains(
+            r#""marks":[[0,[["f",0],"a",[]],1],[0,[["f",0],"a",[["i",9]]],2],[0,[["f",0],"a",[["i",10]]],3]]"#
+        ));
     }
 }
