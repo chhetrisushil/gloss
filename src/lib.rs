@@ -134,6 +134,11 @@ impl Checked {
         flowchart::charts(&self.program, &self.written, &self.types, name)
     }
 
+    /// The steps of a trace of this program.
+    pub fn timeline(&self, trace: &str) -> Result<step::Timeline, step::StepError> {
+        step::Timeline::build(&self.program, &self.written, trace)
+    }
+
     /// How many tests the program has.
     pub fn test_count(&self) -> usize {
         self.program.tests().count()
