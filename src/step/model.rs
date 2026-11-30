@@ -123,11 +123,34 @@ pub struct Model {
     pub fail: Option<Failure>,
 }
 
+/// The path as Gloss writes it: `item 2 of item 1 of grid`, using the first `n` segments.
+fn written(at: &Loc, n: usize) -> String {
+    let mut out = String::new();
+    for seg in at.path[..n].iter().rev() {
+        match seg {
+            Seg::Item(i) => out.push_str(&format!("item {i} of ")),
+            Seg::Field(f) => out.push_str(&format!("{f} of ")),
+        }
+    }
+    out.push_str(&at.name);
+    out
+}
+
 fn step<'a>(v: &'a Value, seg: &Seg) -> Option<&'a Value> {
     match (v, seg) {
         (Value::List(l), Seg::Item(n)) => n.checked_sub(1).and_then(|i| l.get(i)),
         (Value::Record { fields, .. }, Seg::Field(f)) => {
             fields.iter().find(|(k, _)| k == f).map(|(_, v)| v)
+        }
+        _ => None,
+    }
+}
+
+fn step_mut<'a>(v: &'a mut Value, seg: &Seg) -> Option<&'a mut Value> {
+    match (v, seg) {
+        (Value::List(l), Seg::Item(n)) => n.checked_sub(1).and_then(|i| l.get_mut(i)),
+        (Value::Record { fields, .. }, Seg::Field(f)) => {
+            fields.iter_mut().find(|(k, _)| k == f).map(|(_, v)| v)
         }
         _ => None,
     }
@@ -183,6 +206,101 @@ impl Model {
             v = step(v, seg)?;
         }
         Some(v)
+    }
+
+    /// Replaces, creates or removes (`None`) the spot `at` names.
+    pub fn put(&mut self, at: &Loc, v: Option<Value>) -> Result<(), String> {
+        let missing = |n: usize| Err(format!("no {}", written(at, n)));
+        let gone = || missing(at.path.len());
+        match at.root {
+            Root::Table(i) => {
+                let Some((name, root)) = self.tables.get_mut(i) else {
+                    return gone();
+                };
+                if *name != at.name {
+                    return missing(0);
+                }
+                match at.path.split_last() {
+                    Some((last, walk)) => put_path(root, at, walk, last, v),
+                    None => match v {
+                        Some(v) => {
+                            *root = v;
+                            Ok(())
+                        }
+                        None => Err(format!("cannot remove {}", at.name)),
+                    },
+                }
+            }
+            Root::Frame(i) => {
+                let Some(frame) = self.frames.get_mut(i) else {
+                    return gone();
+                };
+                let vars = &mut frame.vars;
+                debug_assert!(
+                    vars.iter().filter(|(k, _)| *k == at.name).count() <= 1,
+                    "a frame has two variables named {}",
+                    at.name
+                );
+                let index = vars.iter().position(|(k, _)| *k == at.name);
+                let Some((last, walk)) = at.path.split_last() else {
+                    return match (index, v) {
+                        (Some(i), Some(v)) => {
+                            vars[i].1 = v;
+                            Ok(())
+                        }
+                        (Some(i), None) => {
+                            vars.remove(i);
+                            Ok(())
+                        }
+                        (None, Some(v)) => {
+                            vars.push((at.name.clone(), v));
+                            Ok(())
+                        }
+                        (None, None) => missing(0),
+                    };
+                };
+                match index {
+                    Some(i) => put_path(&mut vars[i].1, at, walk, last, v),
+                    None => missing(0),
+                }
+            }
+        }
+    }
+}
+
+/// Walks `walk` from `root`, then changes what `last` names there.
+fn put_path(
+    root: &mut Value,
+    at: &Loc,
+    walk: &[Seg],
+    last: &Seg,
+    v: Option<Value>,
+) -> Result<(), String> {
+    let mut cur = root;
+    for (n, seg) in walk.iter().enumerate() {
+        cur = step_mut(cur, seg).ok_or_else(|| format!("no {}", written(at, n + 1)))?;
+    }
+    let exists = step(cur, last).is_some();
+    let removing = v.is_none();
+    match (cur, last, v) {
+        (Value::List(l), Seg::Item(n), Some(v)) if (1..=l.len()).contains(n) => {
+            l[*n - 1] = v;
+            Ok(())
+        }
+        (Value::List(l), Seg::Item(n), Some(v)) if *n == l.len() + 1 => {
+            l.push(v);
+            Ok(())
+        }
+        (Value::List(l), Seg::Item(n), None) if *n >= 1 && *n == l.len() => {
+            l.pop();
+            Ok(())
+        }
+        (cur @ Value::Record { .. }, Seg::Field(_), Some(v)) if step(cur, last).is_some() => {
+            *step_mut(cur, last).unwrap() = v;
+            Ok(())
+        }
+        _ if removing && exists => Err(format!("cannot remove {}", written(at, at.path.len()))),
+        _ => Err(format!("no {}", written(at, at.path.len()))),
     }
 }
 
@@ -252,5 +370,83 @@ mod tests {
         assert_eq!(m.value(&item("grid", 0)), None);
         assert_eq!(m.value(&item("grid", 2)), None);
         assert_eq!(m.value(&var("nope")), None);
+    }
+
+    #[test]
+    fn put_replaces_creates_and_appends() {
+        let mut m = Model::new(1, &[]);
+        let big = Value::List((0..10_000).map(|i| num(&i.to_string())).collect());
+        m.frames[0].vars.push(("big".into(), big));
+        m.frames[0]
+            .vars
+            .push(("one".into(), Value::List(vec![num("5")])));
+        // `as_ptr` is the heap buffer of the 10 000-item list. It is the same after changing
+        // other variables, so no put cloned the frame or the whole `vars`. It does not show
+        // that the changed spot itself is written in place.
+        let before = match &m.frames[0].vars[0].1 {
+            Value::List(l) => l.as_ptr(),
+            _ => unreachable!(),
+        };
+        m.put(&var("n"), Some(num("1"))).unwrap();
+        assert_eq!(m.frames[0].vars.last().unwrap().0, "n");
+        m.put(&var("n"), Some(num("2"))).unwrap();
+        assert_eq!(m.value(&var("n")), Some(&num("2")));
+        // item 1 of a one-item list: 1-based
+        m.put(&item("one", 1), Some(num("6"))).unwrap();
+        assert_eq!(m.value(&item("one", 1)), Some(&num("6")));
+        m.put(&item("one", 2), Some(num("7"))).unwrap();
+        assert_eq!(m.value(&item("one", 2)), Some(&num("7")));
+        let after = match &m.frames[0].vars[0].1 {
+            Value::List(l) => l.as_ptr(),
+            _ => unreachable!(),
+        };
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn put_none_removes_a_variable_and_the_last_item() {
+        let mut m = Model::new(1, &[]);
+        m.frames[0]
+            .vars
+            .push(("a".into(), Value::List(vec![num("1"), num("2")])));
+        m.frames[0].vars.push(("b".into(), num("3")));
+        m.put(&item("a", 2), None).unwrap();
+        assert_eq!(m.frames[0].vars[0].1, Value::List(vec![num("1")]));
+        assert_eq!(
+            m.put(&item("a", 3), None),
+            Err("no item 3 of a".to_string())
+        );
+        m.put(&var("b"), None).unwrap();
+        assert_eq!(m.frames[0].vars.len(), 1);
+        assert!(m.put(&var("b"), None).is_err());
+    }
+
+    #[test]
+    fn put_through_a_missing_item_names_the_path() {
+        let mut m = Model::new(1, &[]);
+        m.frames[0]
+            .vars
+            .push(("grid".into(), Value::List(vec![num("1")])));
+        assert_eq!(
+            m.put(&item("grid", 5), Some(num("9"))),
+            Err("no item 5 of grid".to_string())
+        );
+        let deep = Loc {
+            path: vec![Seg::Item(1), Seg::Item(2)],
+            ..var("grid")
+        };
+        assert_eq!(
+            m.put(&deep, Some(num("9"))),
+            Err("no item 2 of item 1 of grid".to_string())
+        );
+        let gone = Loc {
+            path: vec![Seg::Item(4), Seg::Item(2)],
+            ..var("grid")
+        };
+        assert_eq!(
+            m.put(&gone, Some(num("9"))),
+            Err("no item 4 of grid".to_string())
+        );
+        assert_eq!(m.put(&var("zip"), None), Err("no zip".to_string()));
     }
 }
