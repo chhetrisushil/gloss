@@ -1,0 +1,95 @@
+# Builds the `gloss` compiler for download and publishes it as a GitHub release.
+#
+# Cost: this runs only when a version tag (v*) is pushed, or by hand (workflow_dispatch, which
+# builds and uploads the archives as run artifacts but publishes nothing). It never runs on pull
+# requests or on pushes to main; `ci.yml` is the per-PR gate. The two macOS targets are built in
+# ONE macOS job (x86-64 is cross-compiled on the arm64 runner), because macOS minutes cost about
+# ten times Linux ones.
+#
+# A release fails loud: the tag must equal `version` in Cargo.toml, and each archive's compiler
+# must build and run `examples/fizzbuzz.gloss` (natively on Linux; on macOS it builds the program,
+# whose x86-64 Linux output cannot run there).
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: x86_64-unknown-linux-musl
+          - os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          want="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $want"
+            exit 1
+          fi
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.targets }}
+      - name: Build, smoke-test and pack each target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked --target "$target"
+            bin="target/$target/release/gloss"
+            work="$(mktemp -d)"
+            cp examples/fizzbuzz.gloss "$work/"
+            if [ "$(uname -s)" = Linux ]; then
+              "$bin" build "$work/fizzbuzz.gloss"
+              "$work/fizzbuzz" > "$work/got.out"
+              diff examples/fizzbuzz.out "$work/got.out"
+            elif [ "$target" = aarch64-apple-darwin ] || [ "$(uname -m)" = x86_64 ]; then
+              "$bin" build "$work/fizzbuzz.gloss"
+              test -s "$work/fizzbuzz"
+            fi
+            name="gloss-${GITHUB_REF_NAME}-${target}"
+            mkdir "dist/$name"
+            cp "$bin" README.md LICENSE "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+            rm -r "dist/$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gloss-${{ matrix.os }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS
+          --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          --title "gloss $GITHUB_REF_NAME"
