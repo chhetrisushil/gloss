@@ -34,6 +34,7 @@ pub(super) fn build(
     let mut builder = Builder {
         model: Model::new(start.line, &tables),
         narrator: Narrator::new(program),
+        features: &features,
         last_line,
         at: 0,
     };
@@ -57,6 +58,7 @@ pub(super) fn build(
 struct Builder<'p> {
     model: Model,
     narrator: Narrator<'p>,
+    features: &'p [FeatureInfo],
     last_line: u32,
     /// The 1-based number of the trace line being read.
     at: usize,
@@ -130,8 +132,13 @@ impl Builder<'_> {
         seen.expect("a Vec takes every write")
             .map_err(|why| self.error(ErrorKind::Unreadable, why))?;
         let caption = String::from_utf8_lossy(&out).trim().to_string();
+        let entering = matches!(event, Event::Enter { .. });
         let mut changes = vec![];
         match event {
+            Event::Enter {
+                feature, inputs, ..
+            } => self.enter(&mut changes, line, feature, inputs)?,
+            Event::Leave { feature, .. } => self.leave(&mut changes, line, &feature)?,
             Event::Show { text, .. } => {
                 self.at_top(&mut changes, line)?;
                 let out = OutLine {
@@ -142,12 +149,64 @@ impl Builder<'_> {
             }
             _ => return Err(self.unhandled()),
         }
+        // An enter and its leave belong to the caller; what is between them is one deeper.
+        let depth = self.open() - usize::from(entering);
         Ok(Step {
             caption,
             line,
-            depth: self.open(),
+            depth,
             changes,
         })
+    }
+
+    fn enter(
+        &mut self,
+        changes: &mut Vec<Change>,
+        line: u32,
+        feature: String,
+        inputs: Vec<(String, Value)>,
+    ) -> Result<(), StepError> {
+        let Some(info) = self.features.iter().find(|f| f.name == feature) else {
+            return Err(self.error(ErrorKind::NoFit, format!("no feature {feature}")));
+        };
+        self.go(changes, info.line, feature.clone(), false)?;
+        let frame = Frame {
+            feature,
+            call_line: Some(line),
+            vars: inputs,
+        };
+        self.emit(changes, Change::Push(frame))
+    }
+
+    fn leave(
+        &mut self,
+        changes: &mut Vec<Change>,
+        line: u32,
+        feature: &str,
+    ) -> Result<(), StepError> {
+        let top = self.open();
+        let frame = self.model.frames[top].clone();
+        if top == 0 || frame.feature != feature {
+            let why = format!("leave of {feature} but {} is running", frame.feature);
+            return Err(self.error(ErrorKind::NoFit, why));
+        }
+        self.go(changes, line, frame.feature.clone(), true)?;
+        // `Pop` keeps the popped frame's marks, so clear them first (R10). Marks are sorted
+        // by frame, and the popped frame is the top one, so its marks end the list.
+        let from = self.model.marks.partition_point(|m| m.frame < top);
+        let clears: Vec<Change> = self.model.marks[from..]
+            .iter()
+            .map(|m| Change::Marker {
+                frame: top,
+                at: m.at.clone(),
+                old: Some(m.item),
+                new: None,
+            })
+            .collect();
+        for clear in clears {
+            self.emit(changes, clear)?;
+        }
+        self.emit(changes, Change::Pop(frame))
     }
 }
 
@@ -157,6 +216,11 @@ mod tests {
 
     const PROGRAM: &str = "feature double\n  needs n as number\n  give n * 2\n\nfeature start\n  set r to double with 21\n  show r\n  ask \"Name?\" into who\n";
     const SHOW: &str = r#"{"line":7,"event":"show","text":"42"}"#;
+    const ENTER: &str =
+        r#"{"line":6,"event":"enter","feature":"double","inputs":{"n":{"number":"21"}}}"#;
+    const LEAVE: &str = r#"{"line":6,"event":"leave","feature":"double","result":{"number":"42"}}"#;
+    const NESTED: &str =
+        "feature inner\n  give 1\n\nfeature outer\n  give inner\n\nfeature start\n  show outer\n";
 
     fn replay_to(t: &Timeline, p: usize) -> Model {
         let mut m = t.initial();
@@ -178,11 +242,15 @@ mod tests {
         assert_eq!(m, t.initial());
     }
 
-    fn timeline_str(trace: &str) -> Result<Timeline, StepError> {
-        let (_, checked) = crate::check_program(PROGRAM);
+    fn timeline_in(program: &str, trace: &str) -> Result<Timeline, StepError> {
+        let (_, checked) = crate::check_program(program);
         let t = checked.expect("the program checks").timeline(trace)?;
         assert_reversible(&t);
         Ok(t)
+    }
+
+    fn timeline_str(trace: &str) -> Result<Timeline, StepError> {
+        timeline_in(PROGRAM, trace)
     }
 
     fn timeline(lines: &[&str]) -> Result<Timeline, StepError> {
@@ -242,5 +310,109 @@ mod tests {
         fails(&at(0), 1, ErrorKind::NoFit);
         assert!(timeline_str(&at(8)).is_ok());
         fails(&format!("{SHOW}\n{}", at(9)), 2, ErrorKind::NoFit);
+    }
+
+    fn cursor(line: u32, feature: &str, end: bool) -> Cursor {
+        let feature = feature.to_string();
+        Cursor { line, feature, end }
+    }
+
+    #[test]
+    fn a_call_pushes_and_pops_a_frame() {
+        let t = timeline(&[ENTER, LEAVE]).unwrap();
+        let n = ("n".to_string(), Value::Number("21".to_string()));
+        let frame = Frame {
+            feature: "double".to_string(),
+            call_line: Some(6),
+            vars: vec![n],
+        };
+        let line = Change::Line {
+            old: cursor(5, "start", false),
+            new: cursor(1, "double", false),
+        };
+        assert_eq!(t.steps[0].changes, vec![line, Change::Push(frame.clone())]);
+        assert_eq!(t.steps[1].changes[1], Change::Pop(frame));
+        assert_eq!(replay_to(&t, 1).frames.len(), 2);
+        assert_eq!(replay_to(&t, 2).frames.len(), 1);
+    }
+
+    #[test]
+    fn a_leave_shows_the_callee_chart_with_its_end_box() {
+        let t = timeline(&[ENTER, LEAVE]).unwrap();
+        assert_eq!(replay_to(&t, 2).cursor, cursor(6, "double", true));
+        let said: Vec<&str> = t.steps.iter().map(|s| s.caption.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "line 6: calling double with n = 21",
+                "line 6: double gives 42"
+            ]
+        );
+    }
+
+    #[test]
+    fn depth_is_the_open_calls_with_enter_and_leave_at_the_caller() {
+        let at = |event: &str, feature: &str, line: u32| {
+            let rest = if event == "enter" {
+                r#","inputs":{}"#
+            } else {
+                ""
+            };
+            format!(r#"{{"line":{line},"event":"{event}","feature":"{feature}"{rest}}}"#)
+        };
+        let show = r#"{"line":8,"event":"show","text":"x"}"#;
+        let trace = [
+            at("enter", "outer", 8),
+            at("enter", "inner", 5),
+            show.to_string(),
+            at("leave", "inner", 5),
+            at("leave", "outer", 8),
+        ];
+        let t = timeline_in(NESTED, &trace.join("\n")).unwrap();
+        let depths: Vec<usize> = t.steps.iter().map(|s| s.depth).collect();
+        assert_eq!(depths, [0, 1, 2, 1, 0]);
+    }
+
+    #[test]
+    fn a_leave_must_match_the_running_feature() {
+        let ghost = r#"{"line":6,"event":"enter","feature":"ghost","inputs":{}}"#;
+        fails(&format!("{SHOW}\n{ghost}"), 2, ErrorKind::NoFit);
+        let start = r#"{"line":6,"event":"leave","feature":"start"}"#;
+        fails(&format!("{ENTER}\n{start}"), 2, ErrorKind::NoFit);
+        fails(LEAVE, 1, ErrorKind::NoFit);
+        // Nothing is open, so this would pop `start` itself.
+        let e = timeline_str(start).unwrap_err();
+        assert_eq!((e.line, e.kind), (1, ErrorKind::NoFit));
+        assert!(e.why.contains("start"), "{}", e.why);
+    }
+
+    #[test]
+    fn a_leave_clears_the_marks_of_the_frame_it_pops() {
+        // No event makes marks before task 8, which adds the end-to-end test of this.
+        let (_, checked) = crate::check_program(PROGRAM);
+        let program = checked.as_ref().unwrap().program();
+        let features = [FeatureInfo {
+            name: "double".to_string(),
+            line: 1,
+        }];
+        let mut b = Builder {
+            model: Model::new(5, &[]),
+            narrator: Narrator::new(program),
+            features: &features,
+            last_line: 8,
+            at: 1,
+        };
+        b.step(ENTER).unwrap();
+        let at = Loc {
+            root: Root::Frame(1),
+            name: "n".to_string(),
+            path: vec![],
+        };
+        b.model.set_mark(1, &at, Some(1));
+        b.at = 2;
+        let step = b.step(LEAVE).unwrap();
+        assert!(matches!(step.changes[1], Change::Marker { new: None, .. }));
+        assert!(matches!(step.changes[2], Change::Pop(_)));
+        assert!(b.model.marks.is_empty());
     }
 }
