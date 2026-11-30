@@ -1573,6 +1573,42 @@ fn a_freed_block_over_twice_the_request_is_split() {
 }
 
 #[test]
+fn a_split_block_last_on_free_large_is_unlinked_and_its_tail_pushed() {
+    // FreeLarge is 6000 bytes (too small), then the megabyte. The megabyte, last on the list,
+    // is split: its tail heads the list and links to the small block, which now ends it.
+    let mut body = alloc(1 << 20, 1);
+    body.extend(alloc(6_000, 2));
+    body.extend(free(1));
+    body.extend(free(2));
+    body.extend(alloc(8_200, 3));
+    body.extend(must_be(vec![LoadSlot(A, 3)], LoadSlot(B, 1)));
+    body.extend(header_is(3, 1026));
+    body.extend(tail_is(3, 4, 8_208, 130_047));
+    body.extend(must_be(vec![LoadSlot(A, 4), at(A, 0)], LoadSlot(B, 2)));
+    body.extend(must_be(vec![LoadSlot(A, 2), at(A, 0)], Const(B, 0)));
+    assert_eq!(checked(body), 0);
+}
+
+#[test]
+fn a_split_block_in_the_middle_of_free_large_keeps_the_rest_linked() {
+    // FreeLarge is 6000 bytes, then megabyte A, then megabyte C. A is split: the list becomes
+    // A's tail, the small block, then C.
+    let mut body = alloc(1 << 20, 1);
+    body.extend(alloc(1 << 20, 5));
+    body.extend(alloc(6_000, 2));
+    body.extend(free(5));
+    body.extend(free(1));
+    body.extend(free(2));
+    body.extend(alloc(8_200, 3));
+    body.extend(must_be(vec![LoadSlot(A, 3)], LoadSlot(B, 1)));
+    body.extend(tail_is(3, 4, 8_208, 130_047));
+    body.extend(must_be(vec![LoadSlot(A, 4), at(A, 0)], LoadSlot(B, 2)));
+    body.extend(must_be(vec![LoadSlot(A, 2), at(A, 0)], LoadSlot(B, 5)));
+    body.extend(must_be(vec![LoadSlot(A, 5), at(A, 0)], Const(B, 0)));
+    assert_eq!(checked(body), 0);
+}
+
+#[test]
 fn a_split_blocks_front_and_tail_are_freed_and_reused() {
     // Free both halves of a split: the front, then the tail. A request for the front's size
     // takes the tail (the head) and splits it again.
