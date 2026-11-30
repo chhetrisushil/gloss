@@ -48,12 +48,19 @@ pub enum Mode {
     Trace,
 }
 
-/// What a `for each ... in` loop walks, kept while its body is lowered. An argument that is the
-/// loop variable is borrowed from a table when its list is (R30).
+/// What a `for each ... in` loop walks, kept while its body is lowered. The loop variable's slot
+/// holds the address of its item's slot (D71), re-derived from this at every use (P11): the walk
+/// holds no list or item address across statements, because a `unique` in the body may have
+/// replaced the block it pointed into.
 #[derive(Clone)]
 pub struct Walk {
     /// The walked list as written.
     pub list: crate::ast::Expr,
+    /// The same path as a target, for a change through the loop variable, which makes each
+    /// step unique like any other change.
+    pub path: crate::ast::stmt::Target,
+    /// The hidden slot that holds the zero-based position of the current item.
+    pub at: u32,
 }
 
 /// What lowering one feature needs: the module for its texts, the routines it calls, and
@@ -89,11 +96,11 @@ pub(crate) struct Lowerer<'a> {
     pub made: BTreeMap<String, u32>,
     /// Records whose descriptors are being built, with the index a self-reference reserved.
     pub describing: Vec<(String, Option<u32>)>,
-    /// The walks of the `for each ... in` loops being lowered, by loop variable: each variable's
-    /// slot holds the address of the item's slot (D71), so reading it loads through the address.
+    /// The walks of the `for each ... in` loops being lowered, by loop variable.
     pub walks: BTreeMap<String, Walk>,
-    /// The hidden slot that holds the value of an expression worked out once, by its id: the
-    /// root of a walked list that no name holds. Lowering such an expression loads the slot.
+    /// The hidden slot that holds the value of an expression a walk worked out once, by its id:
+    /// an index of its path, or the root of a list that no name holds. Lowering such an
+    /// expression loads the slot.
     pub fixed: BTreeMap<u32, u32>,
     /// Owned hidden slots that stand for a variable in a path: the root of a walked list that
     /// no name holds, under a made-up name no program can write.

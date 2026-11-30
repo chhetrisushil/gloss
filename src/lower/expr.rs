@@ -217,13 +217,16 @@ impl Lowerer<'_> {
     fn name(&mut self, e: &Expr, name: &str) -> Result<(), Diagnostic> {
         match self.types.names.get(&e.id) {
             Some(NameKind::Variable | NameKind::LoopVariable) => {
-                self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
-                if self.walks.contains_key(name) {
+                if let Some(walk) = self.walks.get(name).cloned() {
+                    // The item's address is derived again from the walked list (P11).
+                    self.item_address_of_walk(name, &walk)?;
                     self.emit(Inst::Load {
                         to: Reg::A,
                         base: Reg::A,
                         offset: 0,
                     });
+                } else {
+                    self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
                 }
                 Ok(())
             }

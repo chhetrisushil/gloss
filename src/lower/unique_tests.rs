@@ -89,7 +89,7 @@ fn a_change_to_an_unshared_value_copies_nothing() {
 }
 
 #[test]
-fn a_loop_whose_body_changes_walks_a_unique_path_and_one_that_does_not_does_not() {
+fn a_change_through_the_loop_variable_makes_its_path_unique_and_a_read_does_not() {
     let rows = "record Line\n  qty as number\n\nrecord Order\n  lines as list of Line\n\n";
     let head =
         format!("{rows}feature start\n  set o to Order with lines (list of (Line with qty 1))\n");
@@ -102,8 +102,8 @@ fn a_loop_whose_body_changes_walks_a_unique_path_and_one_that_does_not_does_not(
         counts("  for each l in lines of o\n    show qty of l\n"),
         (0, 0)
     );
-    // A change through the loop variable: `o` and `lines of o` before the walk, and the item
-    // when `l` is gone through.
+    // A change through the loop variable: `o` and `lines of o` where `l` is derived, and the
+    // item when `l` is gone through.
     assert_eq!(
         counts("  for each l in lines of o\n    add 1 to qty of l\n"),
         (1, 2)
@@ -370,6 +370,30 @@ fn shown_with_rows(text: &str) -> String {
 }
 
 #[test]
+fn a_name_stored_in_the_body_keeps_its_values_while_the_loop_changes_the_walked_list() {
+    // I1: the body stores the walked list (or a block above it), then changes through `r`.
+    let r = "record R\n  n as number\n\n";
+    let list = format!(
+        "{r}feature start\n  set xs to list of (R with n 1), (R with n 2)\n  set y to xs\n  \
+         for each r in xs\n    set y to xs\n    add 10 to n of r\n  show y\n  show xs\n"
+    );
+    let want = "list of (R with n 11), (R with n 2)\nlist of (R with n 11), (R with n 12)\n";
+    assert_eq!(shown(&list).0, want);
+    let order = format!(
+        "{ORDER}feature start\n  set o to Order with lines (list of (Line with qty 1))\n  \
+         set keep to o\n  for each l in lines of o\n    set keep to o\n    add 1 to qty of l\n  \
+         show keep\n  show o\n"
+    );
+    let want = "Order with lines (list of (Line with qty 1))\n\
+                Order with lines (list of (Line with qty 2))\n";
+    assert_eq!(shown(&order).0, want);
+    let table = "feature start\n  load rows\n  set saved to rows\n  for each r in rows\n    \
+                 set saved to rows\n    add 5 to n of r\n  show saved\n  show rows\n";
+    let want = "list of (Row with n 6), (Row with n 2)\nlist of (Row with n 6), (Row with n 7)\n";
+    assert_eq!(shown_with_rows(table), want);
+}
+
+#[test]
 fn a_call_that_changes_the_walked_table_is_seen_whether_or_not_it_was_shared() {
     // I2: the walk sees the table as it is now, so a callee's change to row 2 shows on turn 2.
     let bump = "feature bump\n  add 10 to n of item 2 of rows\n\n";
@@ -381,4 +405,18 @@ fn a_call_that_changes_the_walked_table_is_seen_whether_or_not_it_was_shared() {
         format!("{bump}feature start\n  load rows\n  set saved to rows\n{walk}  show saved\n");
     let want = "1\n12\nlist of (Row with n 1), (Row with n 2)\n";
     assert_eq!(shown_with_rows(&shared), want);
+}
+
+#[test]
+fn sharing_inside_the_loop_then_changing_by_another_route_and_through_the_loop_variable() {
+    // R27: `y` takes the list, then another route changes it, then `r` changes an item. Each
+    // change copies what it touches, so `y` keeps the values it was given.
+    let r = "record R\n  n as number\n\n";
+    let text = format!(
+        "{r}feature start\n  set xs to list of (R with n 1), (R with n 2)\n  \
+         set y to xs\n  for each r in xs\n    set y to xs\n    add 100 to n of item 1 of xs\n    \
+         add 10 to n of r\n  show y\n  show xs\n"
+    );
+    let want = "list of (R with n 111), (R with n 2)\nlist of (R with n 211), (R with n 12)\n";
+    assert_eq!(shown(&text).0, want);
 }
