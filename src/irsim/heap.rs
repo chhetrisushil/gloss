@@ -1,6 +1,6 @@
 //! The leak check (P12): every block `alloc` hands out and `free` takes is recorded, and at an
 //! exit with status 0 the blocks reached from the roots, walked by descriptor, must be exactly
-//! the live ones.
+//! the live ones, and each one's count must be the number of references the walk found to it.
 
 use super::machine::Machine;
 use crate::ir::{Data, Desc, Global, Inst, Module};
@@ -24,10 +24,15 @@ pub struct Complaint {
     test: Option<String>,
     leaked: usize,
     held: usize,
+    miscounted: usize,
 }
 
-fn message(leaked: usize, held: usize) -> String {
-    format!("heap check: {leaked} blocks leaked, {held} freed while still held")
+fn message(leaked: usize, held: usize, miscounted: usize) -> String {
+    let base = format!("heap check: {leaked} blocks leaked, {held} freed while still held");
+    match miscounted {
+        0 => base,
+        n => format!("{base}, {n} with a count that is not the number of references"),
+    }
 }
 
 impl Heap {
@@ -36,7 +41,7 @@ impl Heap {
     pub fn report(&self) -> Option<String> {
         let mut lines: Vec<String> = Vec::new();
         for c in &self.complaints {
-            let line = message(c.leaked, c.held);
+            let line = message(c.leaked, c.held, c.miscounted);
             lines.push(match &c.test {
                 Some(name) => {
                     line.replacen("heap check", &format!("heap check in test \"{name}\""), 1)
@@ -46,7 +51,11 @@ impl Heap {
         }
         if self.complaints.len() > 1 {
             let sum = |f: fn(&Complaint) -> usize| self.complaints.iter().map(f).sum();
-            lines.push(message(sum(|c| c.leaked), sum(|c| c.held)));
+            lines.push(message(
+                sum(|c| c.leaked),
+                sum(|c| c.held),
+                sum(|c| c.miscounted),
+            ));
         }
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
@@ -117,6 +126,8 @@ struct Walk<'a> {
     machine: &'a Machine<'a>,
     heap: &'a Heap,
     reached: BTreeSet<u64>,
+    /// How many references to each block the walk found, before it dropped repeats.
+    refs: BTreeMap<u64, u64>,
 }
 
 impl Walk<'_> {
@@ -134,6 +145,7 @@ impl Walk<'_> {
             if matches!(kind, Kind::Scalar) || addr == 0 || !self.known(addr) {
                 continue;
             }
+            *self.refs.entry(addr).or_default() += 1;
             // A freed block holds garbage, so it is reached but never followed.
             if !self.reached.insert(addr) || !self.heap.live.contains(&addr) {
                 continue;
@@ -185,11 +197,12 @@ impl Walk<'_> {
 /// Compares the blocks reached from the roots with the live ones: how many live blocks nothing
 /// reaches, and how many blocks are held after being freed (each counted once, however it was
 /// found, with a double free counted for each time).
-fn counts(machine: &Machine, heap: &Heap) -> (usize, usize) {
+fn counts(machine: &Machine, heap: &Heap) -> (usize, usize, usize) {
     let mut walk = Walk {
         machine,
         heap,
         reached: BTreeSet::new(),
+        refs: BTreeMap::new(),
     };
     let global = |g| walk.word(machine.memory.address_of(Data::Global(g)));
     let work: Vec<u64> = [
@@ -218,7 +231,15 @@ fn counts(machine: &Machine, heap: &Heap) -> (usize, usize) {
         .filter(|(a, _)| !(walk.reached.contains(a) && freed_reached(a)))
         .map(|(_, n)| n)
         .sum();
-    (leaked, held + twice)
+    // A live block's count is its references, except an immortal one, which is never counted.
+    let miscounted = (walk.refs.iter())
+        .filter(|(a, _)| heap.live.contains(a))
+        .filter(|(a, n)| {
+            let count = walk.word(**a - 8) & 0xFFFF_FFFF;
+            count != crate::runtime::IMMORTAL as u64 && count != **n
+        })
+        .count();
+    (leaked, held + twice, miscounted)
 }
 
 /// Fails with the P12 message when the live blocks are not the reached ones.
@@ -227,8 +248,8 @@ pub fn heap_check(machine: &Machine) -> Result<(), String> {
         return Ok(());
     };
     match counts(machine, heap) {
-        (0, 0) => Ok(()),
-        (leaked, held) => Err(message(leaked, held)),
+        (0, 0, 0) => Ok(()),
+        (leaked, held, miscounted) => Err(message(leaked, held, miscounted)),
     }
 }
 
@@ -250,13 +271,18 @@ impl Machine<'_> {
     /// Runs the check at an exit with status 0 and keeps its complaint, if any.
     pub fn finish_heap(&mut self) {
         let Some(heap) = &self.heap else { return };
-        let (leaked, held) = counts(self, heap);
-        if (leaked, held) == (0, 0) {
+        let (leaked, held, miscounted) = counts(self, heap);
+        if (leaked, held, miscounted) == (0, 0, 0) {
             return;
         }
         let test = self.test_title();
         if let Some(heap) = &mut self.heap {
-            heap.complaints.push(Complaint { test, leaked, held });
+            heap.complaints.push(Complaint {
+                test,
+                leaked,
+                held,
+                miscounted,
+            });
         }
     }
 }
