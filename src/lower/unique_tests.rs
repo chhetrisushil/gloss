@@ -360,3 +360,25 @@ fn walking_a_field_of_a_call_result_changes_a_copy_and_frees_it() {
     // The one change copied the order, the list's header and items, and the line.
     assert_eq!(allocs, base + 4);
 }
+
+const ROW: &str = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n";
+const ROWS: &[(&str, &[u8])] = &[("rows.csv", b"n\n1\n2\n")];
+
+/// What `text` shows when the table `rows` holds 1 and 2.
+fn shown_with_rows(text: &str) -> String {
+    String::from_utf8(run(&format!("{ROW}{text}"), ROWS).1.stdout).unwrap()
+}
+
+#[test]
+fn a_call_that_changes_the_walked_table_is_seen_whether_or_not_it_was_shared() {
+    // I2: the walk sees the table as it is now, so a callee's change to row 2 shows on turn 2.
+    let bump = "feature bump\n  add 10 to n of item 2 of rows\n\n";
+    let walk = "  for each r in rows\n    show n of r\n    run bump\n";
+    let alone = format!("{bump}feature start\n  load rows\n{walk}  show rows\n");
+    let want = "1\n12\nlist of (Row with n 1), (Row with n 22)\n";
+    assert_eq!(shown_with_rows(&alone), want);
+    let shared =
+        format!("{bump}feature start\n  load rows\n  set saved to rows\n{walk}  show saved\n");
+    let want = "1\n12\nlist of (Row with n 1), (Row with n 2)\n";
+    assert_eq!(shown_with_rows(&shared), want);
+}

@@ -273,11 +273,9 @@ mod tests {
         let out = explain(PROGRAM);
         let label = out.lines().position(|l| l == "  .L0:").expect("label");
         let lines: Vec<&str> = out.lines().skip(label - 1).take(3).collect();
-        assert_eq!(
-            lines,
-            ["    mov [rbp-32], rax", "  .L0:", "    mov rax, [rbp-32]"],
-            "{out}"
-        );
+        // The loop head derives the walked list again, so it starts with the list's load.
+        assert_eq!(lines[..2], ["    mov [rbp-24], rax", "  .L0:"], "{out}");
+        assert!(lines[2].starts_with("    mov rax, [rbp+16]"), "{out}");
     }
 
     #[test]

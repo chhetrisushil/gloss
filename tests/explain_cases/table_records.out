@@ -43,20 +43,20 @@ line 8: load products
     call release
     add rsp, 24
 line 9: for each product in products
+    movabs rax, 0
+    mov [rbp-32], rax
+  .L0:
     lea rax, [rip+tables]
     mov rax, [rax+0]
     mov rax, [rax+0]
-    mov [rbp-32], rax
-    movabs rax, 0
     mov [rbp-40], rax
-  .L0:
-    mov rax, [rbp-40]
-    mov rcx, [rbp-32]
+    mov rax, [rbp-32]
+    mov rcx, [rbp-40]
     mov rcx, [rcx+0]
     cmp rax, rcx
     jge .L2
     shl rax, 3
-    mov rcx, [rbp-32]
+    mov rcx, [rbp-40]
     mov rcx, [rcx+16]
     add rax, rcx
     mov [rbp-8], rax                ; product
@@ -73,9 +73,9 @@ line 10: show price of product
     add rsp, 8
 line 9: for each product in products (continued)
   .L1:
-    mov rax, [rbp-40]
+    mov rax, [rbp-32]
     add rax, 1
-    mov [rbp-40], rax
+    mov [rbp-32], rax
     jmp .L0
 line 7: feature start (continued)
   .L2:

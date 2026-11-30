@@ -257,26 +257,6 @@ impl Lowerer<'_> {
         Ok((root.id.0, name))
     }
 
-    /// The list a loop walks, in `a`: read where it is, whatever holds it, so changing the loop
-    /// variable changes its row. A root that no name holds is held by the loop (no copy is made).
-    /// `changed` says the body changes something: a walked list that is not an input's (an input
-    /// cannot be changed) is then made unique along its whole path, list included (P11), so a
-    /// change through the loop variable reaches no other name's value.
-    pub fn walked_list(&mut self, e: &Expr, changed: bool) -> Result<(), Diagnostic> {
-        let (root, named) = self.walk_root(e);
-        let input = matches!(self.types.names.get(&root.id), Some(NameKind::Input));
-        let stand_in = if named {
-            None
-        } else {
-            Some(self.hold_walk_root(root)?)
-        };
-        let stand_in = stand_in.as_ref().map(|(id, name)| (*id, name.as_str()));
-        match path_of(e, stand_in) {
-            Some(path) if changed && !input => self.load_target(&path).map(|_| ()),
-            _ => self.expr(e),
-        }
-    }
-
     /// Stores the owned value in `a` into frame `slot`, then releases what the slot held, by
     /// `target`'s declared type (P7). A number or truth slot holds no block, so it is just stored.
     pub fn replace_slot(&mut self, slot: u32, target: &Target) {
