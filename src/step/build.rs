@@ -742,6 +742,207 @@ mod tests {
         assert_eq!(t.steps[0].caption, "no");
     }
 
+    fn set(name: &str, extra: &str, to: &str) -> String {
+        format!(r#"{{"line":7,"event":"set","name":"{name}"{extra},"to":{{{to}}}}}"#)
+    }
+
+    fn n(v: &str) -> String {
+        format!(r#""number":"{v}""#)
+    }
+
+    fn num_list(items: &[&str]) -> String {
+        let items: Vec<String> = items.iter().map(|i| format!("{{{}}}", n(i))).collect();
+        format!(r#""list":[{}]"#, items.join(","))
+    }
+
+    fn vars(t: &Timeline, p: usize) -> Vec<(String, Value)> {
+        replay_to(t, p).frames[0].vars.clone()
+    }
+
+    fn numbers(items: &[&str]) -> Value {
+        Value::List(items.iter().map(|i| Value::Number(i.to_string())).collect())
+    }
+
+    #[test]
+    fn a_first_set_creates_the_variable_in_order() {
+        let (a, b) = (set("a", "", &n("1")), set("b", "", &n("2")));
+        let t = timeline(&[&a, &b, &set("a", "", &n("3"))]).unwrap();
+        let names = |p| -> Vec<String> { vars(&t, p).into_iter().map(|v| v.0).collect() };
+        assert_eq!(
+            (names(2), names(3)),
+            (["a", "b"].map(String::from).to_vec(), names(2))
+        );
+        assert_eq!(vars(&t, 3)[0].1, Value::Number("3".into()));
+        assert_eq!(t.steps[0].caption, "line 7: a is 1");
+    }
+
+    #[test]
+    fn a_field_set_changes_only_the_field() {
+        let rec = |x: &str, y: &str| {
+            format!(
+                r#""record":"P","fields":{{"x":{{{}}},"y":{{{}}}}}"#,
+                n(x),
+                n(y)
+            )
+        };
+        let from = format!(r#","field":"x","from":{{{}}}"#, n("1"));
+        let t = timeline(&[&set("p", "", &rec("1", "2")), &set("p", &from, &n("5"))]).unwrap();
+        assert_eq!(vars(&t, 2)[0].1.clone(), {
+            let Value::Record { name, .. } = &vars(&t, 1)[0].1 else {
+                panic!("not a record")
+            };
+            let f = |k: &str, v: &str| (k.to_string(), Value::Number(v.to_string()));
+            Value::Record {
+                name: name.clone(),
+                fields: vec![f("x", "5"), f("y", "2")],
+            }
+        });
+    }
+
+    #[test]
+    fn an_item_set_with_a_field_is_field_of_item() {
+        let rec = |x: &str| format!(r#"{{"record":"P","fields":{{"x":{{{}}}}}}}"#, n(x));
+        let list = format!(r#""list":[{},{}]"#, rec("1"), rec("2"));
+        let extra = format!(r#","item":2,"field":"x","from":{{{}}}"#, n("2"));
+        let t = timeline(&[&set("l", "", &list), &set("l", &extra, &n("7"))]).unwrap();
+        let Change::Set { at, .. } = &t.steps[1].changes[1] else {
+            panic!("not a set")
+        };
+        assert_eq!(at.path, vec![Seg::Item(2), Seg::Field("x".to_string())]);
+    }
+
+    #[test]
+    fn a_target_path_is_read_outermost_first() {
+        let program = include_str!("../../tests/trace_cases/nested_grid.gloss");
+        let trace = include_str!("../../tests/trace_cases/nested_grid.trace");
+        let t = timeline_in(program, trace).unwrap();
+        let Change::Set { at, old, .. } = &t.steps[1].changes[1] else {
+            panic!("not a set")
+        };
+        assert_eq!(at.path, vec![Seg::Item(1), Seg::Item(2)]);
+        assert_eq!(old, &Some(Value::Number("2".into())));
+        let Value::List(grid) = &vars(&t, 3)[0].1 else {
+            panic!("not a list")
+        };
+        assert_eq!(grid[0], numbers(&["1", "9", "3"]));
+        assert_eq!(grid[1], numbers(&["4", "5", "6", "7"]));
+        assert_eq!(
+            parse_target("item 2 of item 1 of grid", "grid")
+                .unwrap()
+                .len(),
+            2
+        );
+        let why = parse_target("item 1 of rows", "grid").unwrap_err();
+        assert_eq!(why, "the target does not end in its name");
+        assert_eq!(
+            parse_target("x of item 3 of g", "g"),
+            Ok(vec![Seg::Item(3), Seg::Field("x".to_string())])
+        );
+    }
+
+    #[test]
+    fn an_append_pushes_and_its_undo_pops() {
+        let item = |n: u32| format!(r#","item":{n}"#);
+        let t = timeline(&[
+            &set("l", "", &num_list(&["1"])),
+            &set("l", &item(2), &n("2")),
+        ])
+        .unwrap();
+        assert_eq!(vars(&t, 2)[0].1, numbers(&["1", "2"]));
+        assert_eq!(vars(&t, 1)[0].1, numbers(&["1"]));
+        assert!(matches!(
+            &t.steps[1].changes[1],
+            Change::Set { old: None, .. }
+        ));
+        let nested = [
+            set("g", "", &format!(r#""list":[{{{}}}]"#, num_list(&["1"]))),
+            set("g", r#","target":"item 1 of g","item":2"#, &n("2")),
+        ];
+        let t = timeline(&[&nested[0], &nested[1]]).unwrap();
+        let Value::List(g) = &vars(&t, 2)[0].1 else {
+            panic!("not a list")
+        };
+        assert_eq!(g[0], numbers(&["1", "2"]));
+        let row = set(
+            "rows",
+            &item(1),
+            r#""record":"Expense","fields":{"name":{"text":"Tea"}}"#,
+        );
+        let t = tables(&[&row]).unwrap();
+        assert_eq!(
+            replay_to(&t, 1).tables[0].1,
+            Value::List(vec![Value::Record {
+                name: "Expense".into(),
+                fields: vec![("name".into(), text("Tea"))],
+            }])
+        );
+    }
+
+    #[test]
+    fn an_item_set_with_a_from_is_a_replace_not_an_append() {
+        let from = |n2: &str| format!(r#","item":1,"from":{{{}}}"#, n(n2));
+        let t = timeline(&[
+            &set("l", "", &num_list(&["1"])),
+            &set("l", &from("1"), &n("8")),
+        ])
+        .unwrap();
+        assert_eq!(vars(&t, 2)[0].1, numbers(&["8"]));
+        assert!(matches!(&t.steps[1].changes[1],
+            Change::Set { old: Some(old), .. } if *old == Value::Number("1".into())));
+        let both = r#","target":"item 1 of g","item":1,"from":{"number":"1"}"#;
+        let g = set("g", "", &format!(r#""list":[{{{}}}]"#, num_list(&["1"])));
+        let t = timeline(&[&g, &set("g", both, &n("4"))]).unwrap();
+        let Change::Set { at, .. } = &t.steps[1].changes[1] else {
+            panic!("not a set")
+        };
+        assert_eq!(at.path, vec![Seg::Item(1)]);
+    }
+
+    #[test]
+    fn a_set_through_a_missing_item_is_nofit() {
+        let trace = format!(
+            "{}\n{}",
+            set("grid", "", &num_list(&["1", "2"])),
+            set("grid", r#","item":5,"from":{"number":"1"}"#, &n("3"))
+        );
+        let why = fails_in(PROGRAM, &trace, 2, ErrorKind::NoFit);
+        assert_eq!(why, "no item 5 of grid");
+        let target = r#","target":"item 5 of grid","from":{"number":"1"}"#;
+        let trace = format!(
+            "{}\n{}",
+            set("grid", "", &num_list(&["1"])),
+            set("grid", target, &n("3"))
+        );
+        fails_in(PROGRAM, &trace, 2, ErrorKind::NoFit);
+        let bad = set("grid", r#","target":"item 1 of other""#, &n("3"));
+        fails_in(PROGRAM, &bad, 1, ErrorKind::NoFit);
+    }
+
+    #[test]
+    fn a_set_of_an_unknown_name_with_a_path_is_nofit() {
+        let why = fails_in(
+            PROGRAM,
+            &set("ghost", r#","item":1"#, &n("1")),
+            1,
+            ErrorKind::NoFit,
+        );
+        assert_eq!(why, "no ghost");
+        fails_in(
+            PROGRAM,
+            &set("ghost", r#","field":"x","from":{"number":"1"}"#, &n("1")),
+            1,
+            ErrorKind::NoFit,
+        );
+    }
+
+    #[test]
+    fn the_old_value_is_the_models_not_the_events() {
+        let stale = format!(r#","from":{{{}}}"#, n("99"));
+        let t = timeline(&[&set("a", "", &n("1")), &set("a", &stale, &n("2"))]).unwrap();
+        assert!(matches!(&t.steps[1].changes[1],
+            Change::Set { old: Some(old), .. } if *old == Value::Number("1".into())));
+    }
+
     #[test]
     fn set_and_loop_events_wait_for_their_tasks() {
         let looped = r#"{"line":8,"event":"loop","name":"x","turn":1,"value":{"number":"1"}}"#;
