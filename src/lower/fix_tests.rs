@@ -2,14 +2,15 @@
 //! walk's index worked out once, and the walk routes the first round left untested. Every run is
 //! leak-checked, and each test asserts what the program shows.
 
-use crate::ir::Module;
+use crate::ir::{Inst, Module};
 use crate::irsim::{Faults, Files, Outcome, run_with};
-use crate::lower::{lower, lower_trace};
+use crate::lower::{lower, lower_tests, lower_trace};
 use crate::source::Source;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Build {
     Real,
+    Test,
     Trace,
 }
 
@@ -23,6 +24,7 @@ fn go(text: &str, build: Build) -> (Module, Outcome) {
         .unwrap_or_else(|| panic!("{:?}", checked.diagnostics));
     let m = match build {
         Build::Real => lower(&program, &types, &src),
+        Build::Test => lower_tests(&program, &types, &src),
         Build::Trace => lower_trace(&program, &types, &src),
     }
     .expect("lowers");
@@ -39,6 +41,15 @@ fn go(text: &str, build: Build) -> (Module, Outcome) {
 /// What a real build of `text` shows.
 fn shown(text: &str) -> String {
     String::from_utf8(go(text, Build::Real).1.stdout).unwrap()
+}
+
+/// How many times `f_start` calls `routine`.
+fn calls(m: &Module, routine: &str) -> usize {
+    let f = m.functions.iter().find(|f| f.name == "f_start").unwrap();
+    f.body
+        .iter()
+        .filter(|i| matches!(i, Inst::Call(c) if c == routine))
+        .count()
 }
 
 const HEAD: &str = "record Row\n  name as text\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
@@ -88,4 +99,99 @@ fn other_holders_of_a_borrowed_operand_keep_it_while_a_sibling_runs_code() {
     let (_, o) = go(&multi, Build::Trace);
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(out.contains("\"text\":\"aa5\""), "{out}");
+}
+
+const GRID: &str = "feature one\n  show \"one\"\n  give 1\n\nfeature start\n  set g to list of (list of 1, 2), (list of 10, 20)\n  set i to 1\n";
+
+#[test]
+fn a_walks_index_is_worked_out_once() {
+    // `i` changes inside the body, but the walk keeps item 1.
+    let fixed = format!("{GRID}  for each x in item i of g\n    show x\n    set i to 2\n");
+    assert_eq!(shown(&fixed), "1\n2\n");
+    // A call index runs once, not at each turn or each use of the loop variable.
+    let call = format!("{GRID}  for each x in item (one) of g\n    show x\n    show x\n");
+    assert_eq!(shown(&call), "one\n1\n1\n2\n2\n");
+}
+
+const MAKE: &str = "feature make\n  give list of 1, 2, 3\n\n";
+
+#[test]
+fn a_walk_over_shown_in_test_mode_and_skip_over_a_call_result() {
+    let text = "feature start\n  show 1\n\ntest \"t\"\n  show \"a\"\n  show \"b\"\n  set n to 0\n  \
+                set latest to \"\"\n  for each line in shown\n    add 1 to n\n    set latest to line\n  \
+                expect n is 2\n  expect latest is \"b\"\n";
+    let (_, o) = go(text, Build::Test);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("1 passed, 0 failed"), "{out}");
+    let skip = format!(
+        "{MAKE}feature start\n  for each n in make\n    if n is 2\n      skip\n    show n\n"
+    );
+    assert_eq!(shown(&skip), "1\n3\n");
+}
+
+const LINES: &str = "record Line\n  qty as number\n\nrecord Order\n  lines as list of Line\n\n\
+                     feature same\n  needs o as Order\n  give o\n\n";
+
+#[test]
+fn a_trace_of_a_walk_over_a_call_result_changes_through_the_loop_variable() {
+    let text = format!(
+        "{LINES}feature start\n  set o to Order with lines (list of (Line with qty 1), (Line with qty 2))\n  \
+         for each l in lines of (same with o)\n    add 1 to qty of l\n  show o\n"
+    );
+    let (_, o) = go(&text, Build::Trace);
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.contains("\"field\":\"qty\",\"from\":{\"number\":\"1\"},\"to\":{\"number\":\"2\"}"),
+        "{out}"
+    );
+    // The order shown last is the original: the change went to a copy.
+    assert!(out.contains("qty 1), (Line with qty 2)"), "{out}");
+    assert!(!out.contains("qty 3"), "{out}");
+}
+
+#[test]
+fn nested_walks_over_call_results_stop_skip_and_give() {
+    let order = "feature start\n  set o to Order with lines (list of (Line with qty 1), (Line with qty 2), (Line with qty 3), (Line with qty 4))\n";
+    let scan = |inner: &str| {
+        format!(
+            "{LINES}feature scan\n  needs o as Order\n  for each a in lines of (same with o)\n    \
+             for each b in lines of (same with o)\n{inner}      show qty of b\n  give 0\n\n\
+             {order}  show (scan with o)\n  show o\n"
+        )
+    };
+    let whole = "Order with lines (list of (Line with qty 1), (Line with qty 2), (Line with qty 3), (Line with qty 4))";
+    let skip = scan("      if qty of b is 2\n        skip\n");
+    let want = ["1\n3\n4\n"; 4].concat();
+    assert_eq!(shown(&skip), format!("{want}0\n{whole}\n"));
+    let stop = scan("      if qty of b is 3\n        stop\n");
+    assert_eq!(
+        shown(&stop),
+        format!("{}0\n{whole}\n", ["1\n2\n"; 4].concat())
+    );
+    let give = scan("      if qty of b is 3\n        give qty of a * 10 + qty of b\n");
+    assert_eq!(shown(&give), format!("1\n2\n13\n{whole}\n"));
+}
+
+const ROW: &str = "record Row\n  name as text\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\n\
+                   feature wipe\n  clear rows\n  append (Row with name \"w\", n 7) to rows\n  give 1\n\n\
+                   feature g\n  needs row as Row\n  set k to wipe\n  show n of row\n\n";
+
+#[test]
+fn a_first_row_argument_outlives_a_call_that_replaces_the_table() {
+    let text = format!(
+        "{ROW}feature start\n  load rows\n  run g with first of rows\n  show n of item 1 of rows\n"
+    );
+    assert_eq!(shown(&text), "1\n7\n");
+}
+
+#[test]
+fn an_argument_borrowed_from_a_local_is_not_retained() {
+    let local = format!(
+        "{ROW}feature start\n  set o to Row with name \"a\", n 1\n  run g with o\n  show n of o\n"
+    );
+    let (m, o) = go(&local, Build::Real);
+    assert_eq!(o.stdout, b"1\n1\n");
+    assert_eq!(calls(&m, "retain"), 0);
+    let table = format!("{ROW}feature start\n  load rows\n  run g with first of rows\n");
+    assert_eq!(calls(&go(&table, Build::Real).0, "retain"), 1);
 }
