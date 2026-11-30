@@ -4,7 +4,7 @@
 //! list (`work.rs`), like `show_value`.
 
 use super::asm::Asm;
-use super::copy::{load, store};
+use super::asm::{load, store};
 use super::core::IMMORTAL;
 use super::values::{kind_of, pop_work};
 use crate::ir::Cond::{self, Eq, Ge, Le, Ne};

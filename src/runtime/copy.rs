@@ -3,20 +3,10 @@
 //! A text is never copied (it is immutable) and a number or truth is its own copy. Nothing here
 //! recurses: `copy_value` keeps its pending work on a work list (`work.rs`).
 
-use super::asm::Asm;
+use super::asm::{Asm, element, load, store};
 use crate::ir::Cond::{Eq, Ge, Gt, Ne};
-use crate::ir::Reg::{self, A, B};
-use crate::ir::{Data, Function, Global, Inst::*, IntOp, Shift};
-
-/// Loads the word at `base + offset` into `to`.
-pub(super) fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
-    s.i(Load { to, base, offset });
-}
-
-/// Stores `from` at `base + offset`.
-pub(super) fn store(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
-    s.i(Store { base, offset, from });
-}
+use crate::ir::Reg::{A, B};
+use crate::ir::{Data, Function, Global, Inst::*, Shift};
 
 /// Pushes the word in `A` on the work list (slot 1), using slot 9 to hold it.
 fn push_work(s: &mut Asm) {
@@ -32,15 +22,6 @@ fn pop_work(s: &mut Asm, slot: u32) {
     s.push_slot(1);
     s.call("work_pop");
     s.i(StoreSlot(slot, A));
-}
-
-/// Puts the address of element `index` (slot 8) of the block in `base_slot` in `A`; `shift` is
-/// the log of the element size.
-pub(super) fn element(s: &mut Asm, base_slot: u32, shift: u8) {
-    s.i(LoadSlot(A, 8));
-    s.i(Shift(Shift::Left, shift));
-    s.i(LoadSlot(B, base_slot));
-    s.i(Int(IntOp::Add));
 }
 
 /// Copies element `index` (slot 8) of the block in `from_slot` to the same element of the block
