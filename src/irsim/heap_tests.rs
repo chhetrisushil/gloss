@@ -485,3 +485,29 @@ fn a_block_handed_out_again_may_be_read_and_written() {
     let body = [alloc(1), free(1), alloc(2), touch.to_vec(), free(2)].concat();
     assert_eq!(heap_of(2, body, 0), (0, None));
 }
+
+/// R41: `release` may read the header word of the block it was passed, even a freed one, and
+/// nothing else of a freed block: a child freed while its record still holds it fails.
+#[test]
+#[should_panic(expected = "touches a heap block that was freed and not handed out again")]
+fn release_reading_a_freed_child_fails() {
+    let record = |m: &mut Module| {
+        let text = m.desc(Desc::Text);
+        let fields = vec![("t".to_string(), text)];
+        m.desc(Desc::Record {
+            name: "R".into(),
+            fields,
+        })
+    };
+    let hold = vec![
+        LoadSlot(A, 2),
+        LoadSlot(B, 1),
+        Store {
+            base: B,
+            offset: 0,
+            from: A,
+        },
+    ];
+    let body = |d| [alloc(1), alloc(2), hold.clone(), free(2), release(1, d)].concat();
+    with_desc(2, record, body);
+}
