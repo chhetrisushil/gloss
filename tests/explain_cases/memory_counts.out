@@ -1,0 +1,174 @@
+Explain memory_counts.gloss for x86-64 Linux
+
+feature keep (line 4)
+  x: Item, input 1, at [rbp+16]
+
+line 4: feature keep
+    push rbp
+    mov rbp, rsp
+    sub rsp, 8
+    mov [rbp-8], rcx
+line 6: give x
+    mov rax, [rbp+16]               ; x
+    push rax
+    push rax
+    call retain
+    add rsp, 8
+    pop rax
+    mov rcx, [rbp-8]
+    mov rsp, rbp
+    pop rbp
+    ret
+line 4: feature keep (continued)
+    call flush
+    lea rax, [rip+text_0]           ; "internal error: feature keep e…"
+    push rax
+    call err_text
+    add rsp, 8
+    call fail_end
+
+feature start (line 8)
+  a: Item, created on line 9, at [rbp-8]
+  b: Item, created on line 10, at [rbp-16]
+
+line 8: feature start
+    push rbp
+    mov rbp, rsp
+    sub rsp, 32
+    mov [rbp-32], rcx
+    xor rdx, rdx
+    mov [rbp-8], rdx                ; a
+    mov [rbp-16], rdx               ; b
+    mov [rbp-24], rdx
+line 9: set a to Item with size 1
+    movabs rax, 8
+    push rax
+    movabs rax, 9
+    push rax
+    call alloc
+    add rsp, 16
+    mov [rbp-24], rax
+    movabs rax, 10000
+    mov rcx, rax
+    mov rax, [rbp-24]
+    mov [rax+0], rcx
+    mov rax, [rbp-24]
+    mov rcx, rax
+    mov rax, [rbp-8]                ; a
+    mov [rbp-8], rcx                ; a
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 9
+    push rax
+    call release
+    add rsp, 24
+line 10: set b to a
+    mov rax, [rbp-8]                ; a
+    push rax
+    push rax
+    call retain
+    add rsp, 8
+    pop rax
+    mov rcx, rax
+    mov rax, [rbp-16]               ; b
+    mov [rbp-16], rcx               ; b
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 10
+    push rax
+    call release
+    add rsp, 24
+line 11: set a to keep with b
+    mov rax, [rbp-16]               ; b
+    push rax
+    lea rdx, [rsp-88]
+    mov rsi, [rip+stack_limit]
+    cmp rdx, rsi
+    jb .L0                          ; failure 10: calls nested too deep (keep)
+    call f_keep
+    add rsp, 8
+    mov rcx, rax
+    mov rax, [rbp-8]                ; a
+    mov [rbp-8], rcx                ; a
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 11
+    push rax
+    call release
+    add rsp, 24
+line 8: feature start (continued)
+    mov rax, [rbp-8]                ; a
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 8
+    push rax
+    call release
+    add rsp, 24
+    mov rax, [rbp-16]               ; b
+    push rax
+    lea rax, [rip+desc_1]
+    push rax
+    movabs rax, 8
+    push rax
+    call release
+    add rsp, 24
+    mov rcx, [rbp-32]
+    mov rsp, rbp
+    pop rbp
+    ret
+failure 10, line 11
+  .L0:
+    movabs rax, 11
+    push rax
+    movabs rax, 10
+    push rax
+    call fail_begin
+    add rsp, 16
+    lea rax, [rip+text_1]           ; "calls nested too deep ("
+    push rax
+    call err_text
+    add rsp, 8
+    lea rax, [rip+text_2]           ; "keep"
+    push rax
+    call err_text
+    add rsp, 8
+    lea rax, [rip+text_3]           ; ")"
+    push rax
+    call err_text
+    add rsp, 8
+    call fail_end
+
+runtime
+
+permissions_text
+tables_init
+fail_begin
+err_text
+write_all
+write_loop
+err_int
+flush
+release
+free
+list_push
+alloc
+fail_memory
+fail_end
+work_pop
+list_new
+retain
+_start
+args_check
+out_text
+out_bytes
+buf_bytes
+stack_init
+stack_limit
+heap_init
+x86_64.multiply_number
+x86_64.divide_number
+x86_64.remainder_number
