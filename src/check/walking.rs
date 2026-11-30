@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::Ctx;
 use super::narrow::{PathKey, Step, Walking, changed_path, list_path, may_equal, through_loops};
+use super::{Ctx, NameKind};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{self, blocks};
-use crate::ast::{Expr, ExprKind, Line, print};
+use crate::ast::{Expr, ExprId, ExprKind, Line, print};
 use crate::diag::Diagnostic;
 
 /// For each feature: the tables it changes itself, and the features it calls.
 /// Features have separate scopes, so only tables are shared between them.
 struct Graph<'a> {
+    names: BTreeMap<ExprId, NameKind>,
     tables: BTreeSet<&'a str>,
     changes: BTreeMap<&'a str, BTreeSet<&'a str>>,
     calls: BTreeMap<&'a str, Vec<&'a str>>,
@@ -66,12 +67,24 @@ pub(super) fn called<'a>(kind: &'a StmtKind, out: &mut Vec<&'a str>) {
     });
 }
 
+/// Like `called`, and also a name that stands for a feature taking no input, which runs it.
+fn runs<'a>(kind: &'a StmtKind, names: &BTreeMap<ExprId, NameKind>, out: &mut Vec<&'a str>) {
+    called(kind, out);
+    walk::for_each_expr_of(kind, &mut |e| {
+        if let ExprKind::Name(feature) = &e.kind {
+            if names.get(&e.id) == Some(&NameKind::FeatureCall) {
+                out.push(feature);
+            }
+        }
+    });
+}
+
 impl<'a> Graph<'a> {
     fn collect(&mut self, name: &'a str, body: &'a [Stmt]) {
         for stmt in body {
             let own = self.changes.entry(name).or_default();
             own.extend(restructures(&stmt.kind).filter(|n| self.tables.contains(n)));
-            called(&stmt.kind, self.calls.entry(name).or_default());
+            runs(&stmt.kind, &self.names, self.calls.entry(name).or_default());
             for b in blocks(&stmt.kind) {
                 self.collect(name, b);
             }
@@ -104,6 +117,7 @@ impl<'a> Graph<'a> {
 pub fn check_walking(ctx: &mut Ctx) {
     let program = ctx.program;
     let mut graph = Graph {
+        names: ctx.names.clone(),
         tables: program.tables().map(|t| t.name.as_str()).collect(),
         changes: BTreeMap::new(),
         calls: BTreeMap::new(),
@@ -192,14 +206,14 @@ fn walk(
     aliases: &mut Walking,
 ) {
     for stmt in body {
-        let mut runs = Vec::new();
-        called(&stmt.kind, &mut runs);
+        let mut calls = Vec::new();
+        runs(&stmt.kind, &graph.names, &mut calls);
         for (list, key, line) in walked.iter().rev() {
             let cause = if changes_walked(&stmt.kind, key, aliases) {
                 Some(String::new())
             } else if key.steps.is_empty() {
                 // Only a table is changed by a feature that is called; it is walked by its name.
-                runs.iter().find_map(|f| {
+                calls.iter().find_map(|f| {
                     let path = graph.path(f, &key.root, &mut BTreeSet::new())?;
                     let through = &path[1..];
                     let via = if through.is_empty() {
@@ -438,5 +452,38 @@ mod tests {
                 "line 5: set item i of grid to list of 5. item 1 of grid cannot change while the loop on line 4 walks it."
             ]
         );
+    }
+
+    #[test]
+    fn a_zero_input_feature_that_changes_the_walked_table_is_refused() {
+        let wipe = "feature wipe\n  clear es\n  give 1\n";
+        let rerow = "feature rerow\n  set item 1 of es to E with amount 1\n  give 1\n";
+        let msg = |f: &str, line: usize| {
+            format!("es cannot change while the loop on line {line} walks it: {f} changes it.")
+        };
+        for (feature, body, shown) in [
+            (
+                wipe,
+                "    set k to wipe\n    show amount of e\n",
+                "set k to wipe",
+            ),
+            (wipe, "    if (wipe) is 1\n      show 1\n", "if (wipe) is 1"),
+            (
+                rerow,
+                "    set k to rerow\n    show amount of e\n",
+                "set k to rerow",
+            ),
+        ] {
+            let name = if feature == wipe { "wipe" } else { "rerow" };
+            let p = format!("{HEAD}{feature}feature start\n  load es\n  for each e in es\n{body}");
+            let mut all = diags(&p);
+            all.retain(|d| !d.contains(": warning:"));
+            let line = 3 + feature.lines().count() + 3;
+            assert_eq!(all.len(), 1, "{all:?}");
+            assert!(
+                all[0].contains(shown) && all[0].ends_with(&msg(name, line)),
+                "{all:?}"
+            );
+        }
     }
 }
