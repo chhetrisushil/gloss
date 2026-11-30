@@ -1,0 +1,9 @@
+record Expense
+  name as text
+  amount as number
+
+table rows of Expense in "rows.csv"
+
+feature start
+  load rows
+  show count of rows
