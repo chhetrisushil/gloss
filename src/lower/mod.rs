@@ -26,7 +26,7 @@ mod trace_nested_tests;
 #[cfg(test)]
 mod unique_tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::ast::program::{FeatureDecl, Program};
 use crate::check::{LoopVar, Ty, TypeInfo};
@@ -46,6 +46,14 @@ pub enum Mode {
     Real,
     Test,
     Trace,
+}
+
+/// What a `for each ... in` loop walks, kept while its body is lowered. An argument that is the
+/// loop variable is borrowed from a table when its list is (R30).
+#[derive(Clone)]
+pub struct Walk {
+    /// The walked list as written.
+    pub list: crate::ast::Expr,
 }
 
 /// What lowering one feature needs: the module for its texts, the routines it calls, and
@@ -81,12 +89,9 @@ pub(crate) struct Lowerer<'a> {
     pub made: BTreeMap<String, u32>,
     /// Records whose descriptors are being built, with the index a self-reference reserved.
     pub describing: Vec<(String, Option<u32>)>,
-    /// The loop variables of the `for each ... in` loops being lowered: each one's slot holds the
-    /// address of the item's slot (D71), so reading it loads through the address.
-    pub by_address: BTreeSet<String>,
-    /// The list each loop variable walks, by name: an argument that is a loop variable is
-    /// borrowed from a table when its list is (R30).
-    pub walked: BTreeMap<String, crate::ast::Expr>,
+    /// The walks of the `for each ... in` loops being lowered, by loop variable: each variable's
+    /// slot holds the address of the item's slot (D71), so reading it loads through the address.
+    pub walks: BTreeMap<String, Walk>,
     /// The hidden slot that holds the value of an expression worked out once, by its id: the
     /// root of a walked list that no name holds. Lowering such an expression loads the slot.
     pub fixed: BTreeMap<u32, u32>,
@@ -204,8 +209,7 @@ impl<'a> Lowerer<'a> {
             heap_slots: Vec::new(),
             made: BTreeMap::new(),
             describing: Vec::new(),
-            by_address: BTreeSet::new(),
-            walked: BTreeMap::new(),
+            walks: BTreeMap::new(),
             fixed: BTreeMap::new(),
             temp_roots: BTreeMap::new(),
             positions: BTreeMap::new(),

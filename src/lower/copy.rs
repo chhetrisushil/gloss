@@ -160,9 +160,9 @@ impl Lowerer<'_> {
             ExprKind::Name(name) => match self.types.names.get(&e.id) {
                 Some(NameKind::Table) => true,
                 Some(NameKind::LoopVariable) => self
-                    .walked
+                    .walks
                     .get(name)
-                    .is_some_and(|list| self.table_rooted(list)),
+                    .is_some_and(|walk| self.table_rooted(&walk.list)),
                 _ => false,
             },
             _ => false,

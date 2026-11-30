@@ -39,7 +39,7 @@ impl Lowerer<'_> {
                 Ok((Place::Table(name.clone()), None))
             }
             // A loop variable holds the address of its item's slot.
-            Target::Var(name) if self.by_address.contains(name) => {
+            Target::Var(name) if self.walks.contains_key(name) => {
                 self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
                 Ok((Place::Memory, None))
             }

@@ -1,7 +1,7 @@
 //! Lowering lists. A list is the address of a header `[count, capacity, items]`; `items` is
 //! the address of `capacity` 8-byte slots (see `ir::Desc`).
 use super::copy::path_of;
-use super::{Lowerer, Mode};
+use super::{Lowerer, Mode, Walk};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{Expr, ExprKind, Fact};
@@ -455,16 +455,13 @@ impl Lowerer<'_> {
             self.emit(Inst::StoreSlot(value, Reg::A));
             self.loop_event(line, var, &item, (turn, value));
         }
-        let was = !self.by_address.insert(var.to_string());
-        let before = self.walked.insert(var.to_string(), list.clone());
+        let walk = Walk { list: list.clone() };
+        let before = self.walks.insert(var.to_string(), walk);
         let done = self.loop_body(var, item, (next, exit), body);
         match before {
-            Some(list) => self.walked.insert(var.to_string(), list),
-            None => self.walked.remove(var),
+            Some(walk) => self.walks.insert(var.to_string(), walk),
+            None => self.walks.remove(var),
         };
-        if !was {
-            self.by_address.remove(var);
-        }
         done?;
         self.emit(Inst::Line(line));
         self.emit(Inst::Mark(next));
