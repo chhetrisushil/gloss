@@ -142,6 +142,7 @@ pub enum Event {
         file: String,
         action: FileAction,
         rows: i64,
+        values: Option<Value>,
     },
     Fail {
         line: u32,
@@ -173,6 +174,14 @@ fn optional<T>(
         .find(|(k, _)| k == key)
         .map(|(_, v)| read(v))
         .transpose()
+}
+
+/// The rows a `load` event carries: a typed value that must be a list.
+fn values_list(json: &Json) -> Result<Value, String> {
+    match decode_value(json)? {
+        list @ Value::List(_) => Ok(list),
+        _ => Err("key \"values\" must be a list".to_string()),
+    }
 }
 
 /// A `yes` or `no` under `key`.
@@ -242,6 +251,7 @@ pub fn decode(line: &str) -> Result<Event, String> {
                 _ => return Err("key \"action\" must be load, save or clear".to_string()),
             },
             rows: int(p, "rows")?,
+            values: optional(p, "values", values_list)?,
         },
         "fail" => Event::Fail {
             line,
@@ -436,7 +446,8 @@ mod tests {
                 table: n("t"),
                 file: n("t.csv"),
                 action: FileAction::Clear,
-                rows: 0
+                rows: 0,
+                values: None
             })
         );
         let fail = r#"{"line":2,"event":"fail","failure":4,"message":"no"}"#;
@@ -447,6 +458,53 @@ mod tests {
                 failure: 4,
                 message: n("no")
             })
+        );
+    }
+
+    fn load_line(values: &str) -> String {
+        format!(
+            r#"{{"line":3,"event":"file","table":"t","file":"t.csv","action":"load","rows":2,"values":{values}}}"#
+        )
+    }
+
+    #[test]
+    fn a_load_event_decodes_its_values() {
+        let row = |n: &str| Value::Record {
+            name: "Row".to_string(),
+            fields: vec![("n".to_string(), Value::Number(n.to_string()))],
+        };
+        let text = load_line(
+            r#"{"list":[{"record":"Row","fields":{"n":{"number":"1"}}},{"record":"Row","fields":{"n":{"number":"2"}}}]}"#,
+        );
+        assert_eq!(
+            decode(&text),
+            Ok(Event::File {
+                line: 3,
+                table: "t".to_string(),
+                file: "t.csv".to_string(),
+                action: FileAction::Load,
+                rows: 2,
+                values: Some(Value::List(vec![row("1"), row("2")]))
+            })
+        );
+    }
+
+    #[test]
+    fn a_file_event_without_values_still_decodes() {
+        let text =
+            r#"{"line":3,"event":"file","table":"t","file":"t.csv","action":"save","rows":2}"#;
+        assert!(matches!(decode(text), Ok(Event::File { values: None, .. })));
+    }
+
+    #[test]
+    fn values_must_be_a_list() {
+        assert_eq!(
+            decode(&load_line(r#"{"number":"1"}"#)).unwrap_err(),
+            "key \"values\" must be a list"
+        );
+        assert_eq!(
+            decode(&load_line(r#"{"list":[{"number":1}]}"#)).unwrap_err(),
+            "key \"number\" must be text"
         );
     }
 
@@ -487,7 +545,7 @@ mod tests {
                 }
             }
         }
-        assert!(files >= 44 && lines > files);
+        assert!(files >= 51 && lines > files);
     }
 
     #[test]
