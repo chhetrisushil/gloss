@@ -1,7 +1,7 @@
 //! Builds a `Timeline` from a trace: each event becomes a step of reversible changes.
 
 use super::*;
-use crate::trace::event::{Event, decode};
+use crate::trace::event::{Event, FileAction, decode};
 use crate::trace::narrate::Narrator;
 
 pub(super) fn build(
@@ -106,8 +106,11 @@ impl Builder<'_> {
         self.go(changes, line, feature, false)
     }
 
-    fn unhandled(&self) -> StepError {
-        self.error(ErrorKind::NoFit, "this event is not handled yet")
+    fn unhandled(&self, kind: &str) -> StepError {
+        self.error(
+            ErrorKind::NoFit,
+            format!("{kind} events are not handled yet"),
+        )
     }
 
     fn step(&mut self, raw: &str) -> Result<Step, StepError> {
@@ -131,7 +134,7 @@ impl Builder<'_> {
         let seen = self.narrator.line(raw, &mut out, &mut err);
         seen.expect("a Vec takes every write")
             .map_err(|why| self.error(ErrorKind::Unreadable, why))?;
-        let caption = String::from_utf8_lossy(&out).trim().to_string();
+        let mut caption = String::from_utf8_lossy(&out).trim().to_string();
         let entering = matches!(event, Event::Enter { .. });
         let mut changes = vec![];
         match event {
@@ -163,7 +166,62 @@ impl Builder<'_> {
                 };
                 self.emit(&mut changes, Change::Output(out))?;
             }
-            _ => return Err(self.unhandled()),
+            Event::Check {
+                condition,
+                values,
+                result,
+                ..
+            } => {
+                self.at_top(&mut changes, line)?;
+                let old = self.model.condition.clone();
+                let new = Cond {
+                    line,
+                    text: condition,
+                    values,
+                    result,
+                };
+                self.emit(&mut changes, Change::Condition { old, new })?;
+            }
+            Event::File {
+                table,
+                action,
+                values,
+                ..
+            } => {
+                self.at_top(&mut changes, line)?;
+                let Some(i) = self.model.tables.iter().position(|(n, _)| *n == table) else {
+                    return Err(self.error(ErrorKind::NoFit, format!("no table {table}")));
+                };
+                // A save changes nothing in the model but the caption and the cursor (P5).
+                let new = match action {
+                    FileAction::Load => Some(values.ok_or_else(|| {
+                        self.error(ErrorKind::Unreadable, "the load event has no values")
+                    })?),
+                    FileAction::Clear => Some(Value::List(vec![])),
+                    FileAction::Save => None,
+                };
+                if let Some(new) = new {
+                    let root = Root::Table(i);
+                    let at = Loc {
+                        root,
+                        name: table,
+                        path: vec![],
+                    };
+                    let old = self.model.value(&at).cloned();
+                    self.emit(&mut changes, Change::Set { at, old, new })?;
+                }
+            }
+            Event::Fail {
+                failure, message, ..
+            } => {
+                self.at_top(&mut changes, line)?;
+                // The narrator writes the failure to its error stream as `line N: failure F:
+                // MESSAGE`; the caption is the message, trimmed like the others (R2).
+                caption = message.trim().to_string();
+                self.emit(&mut changes, Change::Fail(Failure { failure, message }))?;
+            }
+            Event::Set { .. } => return Err(self.unhandled("set")),
+            Event::Loop { .. } => return Err(self.unhandled("loop")),
         }
         // An enter and its leave belong to the caller; what is between them is one deeper.
         let depth = self.open() - usize::from(entering);
@@ -470,6 +528,139 @@ mod tests {
         let vars = replay_to(&t, 2).frames[1].vars.clone();
         let b = ("b".to_string(), Value::Number("2".to_string()));
         assert_eq!(vars, vec![("a".to_string(), text("Ann")), b]);
+    }
+
+    const TABLES: &str = "record Expense\n  name as text\n\ntable rows of Expense in \"rows.csv\"\n\nfeature start\n  load rows\n  if 1 is greater than 0\n    show \"yes\"\n  save rows\n  clear rows\n";
+    const ROW: &str = r#"{"record":"Expense","fields":{"name":{"text":"Tea"}}}"#;
+    const CHECK: &str = r#"{"line":8,"event":"check","condition":"1 is greater than 0","values":{},"result":"yes"}"#;
+
+    fn tables(lines: &[&str]) -> Result<Timeline, StepError> {
+        timeline_in(TABLES, &lines.join("\n"))
+    }
+
+    fn file(line: u32, table: &str, action: &str, values: &str) -> String {
+        format!(
+            r#"{{"line":{line},"event":"file","table":"{table}","file":"rows.csv","action":"{action}","rows":1{values}}}"#
+        )
+    }
+
+    fn row_list() -> String {
+        format!(r#","values":{{"list":[{ROW}]}}"#)
+    }
+
+    fn set_old(step: &Step) -> Option<Value> {
+        match &step.changes[1] {
+            Change::Set { old, .. } => old.clone(),
+            other => panic!("not a set: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_check_sets_the_condition_and_a_second_replaces_it() {
+        let t = tables(&[CHECK, &CHECK.replace("yes", "no")]).unwrap();
+        let first = replay_to(&t, 1).condition.unwrap();
+        assert_eq!(
+            (first.line, first.text.as_str(), first.result),
+            (8, "1 is greater than 0", true)
+        );
+        assert!(!replay_to(&t, 2).condition.unwrap().result);
+        let Change::Condition { old, .. } = &t.steps[1].changes[1] else {
+            panic!("not a condition")
+        };
+        assert_eq!(old.as_ref(), Some(&first));
+        assert_eq!(
+            t.steps[0].caption,
+            "line 8: 1 is greater than 0, so the block runs"
+        );
+    }
+
+    #[test]
+    fn a_check_on_an_impossible_line_is_no_fit_but_without_a_condition_unreadable() {
+        for line in [0, 99] {
+            fails_in(
+                TABLES,
+                &CHECK.replace(":8,", &format!(":{line},")),
+                1,
+                ErrorKind::NoFit,
+            );
+        }
+        fails_in(
+            TABLES,
+            &CHECK.replace(":8,", ":7,"),
+            1,
+            ErrorKind::Unreadable,
+        );
+    }
+
+    #[test]
+    fn a_load_sets_the_table_to_its_values_and_a_clear_empties_it() {
+        let (load, clear) = (
+            file(7, "rows", "load", &row_list()),
+            file(11, "rows", "clear", ""),
+        );
+        let t = tables(&[&load, &file(10, "rows", "save", ""), &clear, &load]).unwrap();
+        let json = crate::trace::json::parse(ROW).unwrap();
+        let row = crate::trace::event::decode_value(&json).unwrap();
+        let rows = |p: usize| replay_to(&t, p).tables[0].1.clone();
+        assert_eq!(rows(1), Value::List(vec![row]));
+        assert_eq!(rows(2), rows(1));
+        assert_eq!(rows(3), Value::List(vec![]));
+        assert_eq!(set_old(&t.steps[0]), Some(Value::List(vec![])));
+        assert_eq!(t.steps[1].changes.len(), 1);
+        assert_eq!(set_old(&t.steps[3]), Some(Value::List(vec![])));
+        assert_eq!(
+            t.steps[0].caption,
+            "line 7: loaded rows from rows.csv (1 row)"
+        );
+        assert_eq!(
+            t.steps[1].caption,
+            "line 10: saved rows to rows.csv (1 row)"
+        );
+    }
+
+    fn fails_in(program: &str, trace: &str, line: usize, kind: ErrorKind) -> String {
+        let e = timeline_in(program, trace).unwrap_err();
+        assert_eq!((e.line, e.kind), (line, kind), "{}", e.why);
+        e.why
+    }
+
+    #[test]
+    fn file_events_on_a_bad_table_or_without_values_are_refused() {
+        let why = fails_in(
+            TABLES,
+            &file(7, "rows", "load", ""),
+            1,
+            ErrorKind::Unreadable,
+        );
+        assert_eq!(why, "the load event has no values");
+        for action in ["load", "clear", "save"] {
+            let ghost = file(7, "ghost", action, &row_list());
+            assert_eq!(
+                fails_in(TABLES, &ghost, 1, ErrorKind::NoFit),
+                "no table ghost"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fail_sets_the_failure_and_its_caption_is_the_trimmed_message() {
+        let fail = r#"{"line":8,"event":"fail","failure":4,"message":" no "}"#;
+        let t = tables(&[fail]).unwrap();
+        let failure = Failure {
+            failure: 4,
+            message: " no ".to_string(),
+        };
+        assert_eq!(replay_to(&t, 1).fail, Some(failure));
+        assert_eq!(t.steps[0].caption, "no");
+    }
+
+    #[test]
+    fn set_and_loop_events_wait_for_their_tasks() {
+        let set = r#"{"line":8,"event":"set","name":"x","to":{"number":"1"}}"#;
+        let why = fails_in(TABLES, set, 1, ErrorKind::NoFit);
+        assert_eq!(why, "set events are not handled yet");
+        let looped = r#"{"line":8,"event":"loop","name":"x","turn":1,"value":{"number":"1"}}"#;
+        fails_in(TABLES, looped, 1, ErrorKind::NoFit);
     }
 
     #[test]
