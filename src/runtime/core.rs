@@ -60,12 +60,13 @@ fn heap_init() -> Function {
 /// Slots: 1 the whole size (header included), 2 the size of a new piece, 3 the block's address
 /// (the header's, when bumped; the payload's, when reused), 4 the address of the word that holds
 /// the block, `FreeLarge` or a class's head or the link of the block before it, 5 the class
-/// number, then the bytes of the payload still to zero.
+/// number, then (once a block is taken) the bytes of the payload still to zero: the request's,
+/// not the block's.
 fn alloc() -> Function {
     let mut s = Asm::default();
     let (nonzero, fits, big, mapped, bad) = (s.label(), s.label(), s.label(), s.label(), s.label());
     let (large, top, found, search, take) = (s.label(), s.label(), s.label(), s.label(), s.label());
-    let (zero, zeroed, bump) = (s.label(), s.label(), s.label());
+    let (zero, zeroed, bump, next) = (s.label(), s.label(), s.label(), s.label());
     // A negative size, or one whose block would not fit the header's size field, is out of
     // memory.
     s.i(LoadArg(A, 1));
@@ -108,7 +109,8 @@ fn alloc() -> Function {
     s.i(AddressOf(A, Data::Global(Global::FreeLarge)));
     s.i(StoreSlot(4, A));
     // Walk the list from the word in slot 4: no block left means bump a new one, and the first
-    // block that is big enough is taken (every block on a class's list is exactly its size).
+    // block that is big enough and at most twice the request is taken (every block on a class's
+    // list is exactly its size).
     s.i(Mark(search));
     s.i(LoadSlot(A, 4));
     s.i(Load {
@@ -126,8 +128,16 @@ fn alloc() -> Function {
     });
     s.i(Shift(crate::ir::Shift::RightLogical, 32));
     s.i(Shift(crate::ir::Shift::Left, 3));
+    // Too small is skipped, and so is a block over twice the request: a small list must not
+    // pin a huge freed block.
+    s.i(StoreSlot(5, A));
     s.i(LoadSlot(B, 1));
+    s.jump_if(Lt, next);
+    s.i(LoadSlot(A, 1));
+    s.i(Shift(crate::ir::Shift::Left, 1));
+    s.i(LoadSlot(B, 5));
     s.jump_if(Ge, take);
+    s.i(Mark(next));
     s.i(LoadSlot(A, 3));
     s.i(StoreSlot(4, A));
     s.i(Jump(search));
@@ -145,14 +155,7 @@ fn alloc() -> Function {
         offset: 0,
         from: A,
     });
-    s.i(LoadSlot(B, 3));
-    s.i(Load {
-        to: A,
-        base: B,
-        offset: -(HEADER as i32),
-    });
-    s.i(Shift(crate::ir::Shift::RightLogical, 32));
-    s.i(Shift(crate::ir::Shift::Left, 3));
+    s.i(LoadSlot(A, 1));
     s.i(AddImm(A, -(HEADER as i32)));
     s.i(StoreSlot(5, A));
     s.i(Mark(zero));

@@ -549,12 +549,12 @@ fn every_class_boundary_picks_its_class() {
 fn a_large_block_is_reused_first_fit() {
     assert_eq!(reuse(10_000, 9_000), 0);
     // Free the 20 000-byte block, then the 5 000: the list is 5 000 then 20 000, and a request
-    // of 6 000 skips the first and takes the second.
+    // of 11 000 skips the first and takes the second (it is under twice the request).
     let mut body = alloc(20_000, 1);
     body.extend(alloc(5_000, 2));
     body.extend(free(1));
     body.extend(free(2));
-    body.extend(alloc(6_000, 3));
+    body.extend(alloc(11_000, 3));
     body.extend([LoadSlot(A, 1), LoadSlot(B, 3), Int(IntOp::Sub), Return]);
     assert_eq!(irsim::call(&returning(3, body.clone()), "main", &[]), 0);
     // The 5 000 is still free, and is the first fit for 4 500.
@@ -1506,4 +1506,42 @@ fn buf_bytes_flushes_when_full() {
         "{} bytes arrived",
         o.stdout.len()
     );
+}
+
+#[test]
+fn a_reused_large_block_zeroes_only_the_request() {
+    // A freed 12000-byte block serves 8200 bytes (under twice the request). The request is
+    // zero, and the room past it is left alone: zeroing the whole block made a small list
+    // after one big free cost the big block's size on every growth.
+    let word = |index: i32| {
+        let mut body = alloc(12_000, 1);
+        body.extend([Const(B, 77), LoadSlot(A, 1)]);
+        body.extend([Store {
+            base: A,
+            offset: 8 * 1400,
+            from: B,
+        }]);
+        body.extend([
+            Const(B, 99),
+            Store {
+                base: A,
+                offset: 8 * 1000,
+                from: B,
+            },
+        ]);
+        body.extend(free(1));
+        body.extend(alloc(8_200, 2));
+        body.extend([LoadSlot(A, 2), at(A, 8 * index), Return]);
+        irsim::call(&returning(2, body), "main", &[])
+    };
+    assert_eq!(reuse(12_000, 8_200), 0);
+    assert_eq!(word(1000), 0);
+    assert_eq!(word(1400), 77);
+}
+
+#[test]
+fn a_freed_block_over_twice_the_request_is_not_reused() {
+    // A freed megabyte is not for 8 KiB, and stays free for a request near its size.
+    assert_ne!(reuse(1 << 20, 8_200), 0);
+    assert_eq!(reuse(1 << 20, 600_000), 0);
 }
