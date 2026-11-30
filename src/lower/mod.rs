@@ -6,6 +6,8 @@ mod copy;
 mod count;
 mod expr;
 mod fail;
+#[cfg(test)]
+mod fix_tests;
 mod list;
 mod notes;
 mod nothing;

@@ -364,15 +364,17 @@ impl Lowerer<'_> {
     /// therefore comes before the event, which is then not written.
     fn show_event(&mut self, line: u32, items: &[Expr]) -> Result<(), Diagnostic> {
         let mut slots = Vec::new();
-        for item in items {
+        for (at, item) in items.iter().enumerate() {
             let slot = if matches!(item.kind, ExprKind::Text(_)) {
                 None
             } else {
+                let later: Vec<&Expr> = items[at + 1..].iter().collect();
                 self.expr(item)?;
                 let slot = self.new_temp();
                 self.emit(Inst::StoreSlot(slot, Reg::A));
                 // Released after the event closes (S§8 item 15), at the end of the statement.
-                self.hold(item);
+                // A value borrowed from a table is kept while a later item can run code (R33).
+                self.hold_before(item, &later);
                 Some(slot)
             };
             slots.push(slot);

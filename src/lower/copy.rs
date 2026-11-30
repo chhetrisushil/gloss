@@ -129,6 +129,23 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// `read` for an operand that waits while `later` is worked out. A value borrowed from a
+    /// table is retained when `later` can run code, which may replace the table (R33).
+    pub fn read_before(&mut self, e: &Expr, later: &[&Expr]) -> Result<(), Diagnostic> {
+        self.expr(e)?;
+        self.hold_before(e, later);
+        Ok(())
+    }
+
+    /// `hold` for the value of `e`, in `a`, that is used after `later` is worked out.
+    pub fn hold_before(&mut self, e: &Expr, later: &[&Expr]) {
+        if self.table_rooted(e) && later.iter().any(|x| self.runs_code(x)) {
+            self.hold_reference(e);
+        } else {
+            self.hold(e);
+        }
+    }
+
     /// Keeps the value of `e`, in `a`, to release later when it is owned and a block.
     pub fn hold(&mut self, e: &Expr) {
         if self.ownership(e) != Ownership::Owned {
