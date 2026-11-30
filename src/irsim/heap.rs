@@ -75,6 +75,16 @@ impl Heap {
         }
     }
 
+    /// `allocated`, for a block whose header says it is `bytes` long with its header: when it was
+    /// carved off the front of a bigger freed block, the rest is a freed block of its own.
+    pub fn allocated_sized(&mut self, addr: u64, bytes: u64) {
+        let old = self.freed_blocks.get(&addr).copied();
+        self.allocated(addr);
+        if let Some(old) = old.filter(|&old| addr != 0 && old > bytes) {
+            self.freed_blocks.insert(addr + bytes, old - bytes);
+        }
+    }
+
     /// Notes that the block at `addr`, `bytes` long with its header, is freed.
     pub fn freed_range(&mut self, addr: u64, bytes: u64) {
         if addr != 0 && bytes > 0 {
