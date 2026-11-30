@@ -57,6 +57,18 @@ Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). Th
 
 ## Getting started
 
+### Download
+
+Each [release](https://github.com/chhetrisushil/gloss/releases) has a ready-built `gloss` for x86-64 Linux (static, any distribution), macOS on Apple Silicon and macOS on Intel, with a `SHA256SUMS` file to check them:
+
+```sh
+tar -xzf gloss-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+./gloss-v0.1.0-x86_64-unknown-linux-musl/gloss build hello.gloss
+```
+
+- The programs `gloss` writes are always **x86-64 Linux** executables, whatever machine the compiler runs on. On a Mac, `build`, `format`, `explain` and `flowchart` work, but running a built program, `gloss test` and `gloss trace` need x86-64 Linux (see [OrbStack setup](#orbstack-setup-macos)).
+- The macOS downloads are not signed, so macOS refuses to open them the first time. Clear the download mark with `xattr -d com.apple.quarantine gloss`, or build from source as below.
+
 ### Prerequisites
 
 - Rust **1.87 or later** (edition 2024), with `rustfmt` and `clippy`: `rustup component add rustfmt clippy`.
@@ -357,3 +369,7 @@ Rosetta is turned off because it does not implement `openat2`, which the file co
 - Keep pull requests small: at most 200 changed lines and 10 files. Larger work is split into sequential PRs.
 - Open pull requests as drafts. CI runs when a PR is marked ready. Merges are rebase-only.
 - No `#[rustfmt::skip]`, no new crates without a recorded decision, and no weakening of existing tests.
+
+## License
+
+Gloss is released under the [MIT License](LICENSE).
