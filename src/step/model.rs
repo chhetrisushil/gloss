@@ -1,6 +1,7 @@
 //! The model: what the program looks like at one step, and the paths that name a value in it.
 
 pub use crate::trace::event::Value;
+use std::cmp::Ordering;
 
 /// Where a path starts: a variable of a frame, or a table.
 #[derive(Clone, Debug, PartialEq)]
@@ -266,6 +267,30 @@ impl Model {
             }
         }
     }
+
+    /// Sets (`Some`) or clears (`None`) the mark at `(frame, at)`, keeping `marks` sorted.
+    pub fn set_mark(&mut self, frame: usize, at: &Loc, item: Option<usize>) {
+        debug_assert!(
+            !matches!(at.root, Root::Frame(i) if i != frame),
+            "a mark's frame and its loc's frame differ"
+        );
+        let found = self
+            .marks
+            .binary_search_by(|m| m.frame.cmp(&frame).then_with(|| cmp_loc(&m.at, at)));
+        match (found, item) {
+            (Ok(i), Some(item)) => self.marks[i].item = item,
+            (Ok(i), None) => drop(self.marks.remove(i)),
+            (Err(i), Some(item)) => self.marks.insert(
+                i,
+                Mark {
+                    frame,
+                    at: at.clone(),
+                    item,
+                },
+            ),
+            (Err(_), None) => {}
+        }
+    }
 }
 
 /// Walks `walk` from `root`, then changes what `last` names there.
@@ -302,6 +327,29 @@ fn put_path(
         _ if removing && exists => Err(format!("cannot remove {}", written(at, at.path.len()))),
         _ => Err(format!("no {}", written(at, at.path.len()))),
     }
+}
+
+/// The order of marks within a frame: root kind (`Frame` < `Table`), root index, name, then the
+/// path segment by segment (see `Model::marks`).
+fn cmp_loc(a: &Loc, b: &Loc) -> Ordering {
+    let root = |l: &Loc| match l.root {
+        Root::Frame(i) => (0, i),
+        Root::Table(i) => (1, i),
+    };
+    root(a)
+        .cmp(&root(b))
+        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| {
+            let by_seg = a.path.iter().zip(&b.path).map(|(x, y)| match (x, y) {
+                (Seg::Item(x), Seg::Item(y)) => x.cmp(y),
+                (Seg::Field(x), Seg::Field(y)) => x.cmp(y),
+                (Seg::Field(_), Seg::Item(_)) => Ordering::Less,
+                (Seg::Item(_), Seg::Field(_)) => Ordering::Greater,
+            });
+            by_seg
+                .fold(Ordering::Equal, Ordering::then)
+                .then(a.path.len().cmp(&b.path.len()))
+        })
 }
 
 #[cfg(test)]
@@ -448,5 +496,72 @@ mod tests {
             Err("no item 4 of grid".to_string())
         );
         assert_eq!(m.put(&var("zip"), None), Err("no zip".to_string()));
+    }
+
+    fn loc(root: Root, name: &str, path: &[Seg]) -> Loc {
+        Loc {
+            root,
+            name: name.to_string(),
+            path: path.to_vec(),
+        }
+    }
+
+    fn field(f: &str) -> Seg {
+        Seg::Field(f.to_string())
+    }
+
+    /// The marks in the order the model must keep them, as `(frame, loc)`.
+    fn sorted_locs() -> Vec<(usize, Loc)> {
+        let f = |name: &str, path: &[Seg]| (0, loc(Root::Frame(0), name, path));
+        let t = |i: usize, name: &str| (0, loc(Root::Table(i), name, &[]));
+        vec![
+            f("a", &[]),
+            f("a", &[field("z")]),
+            f("a", &[Seg::Item(2)]),
+            f("a", &[Seg::Item(2), field("f")]),
+            f("a", &[Seg::Item(10)]),
+            f("\u{e9}", &[]),
+            f("\u{fffd}", &[]),
+            f("\u{1f600}", &[]),
+            t(0, "zz"),
+            t(1, "a"),
+            (1, loc(Root::Frame(1), "a", &[])),
+        ]
+    }
+
+    #[test]
+    fn marks_stay_in_the_structural_order_whatever_the_insert_order() {
+        let want = sorted_locs();
+        for rotate in [0, 3, 7] {
+            let mut order = want.clone();
+            order.reverse();
+            order.rotate_left(rotate);
+            let mut m = Model::new(1, &[]);
+            for (n, (frame, at)) in order.iter().enumerate() {
+                m.set_mark(*frame, at, Some(n));
+            }
+            let got: Vec<_> = m.marks.iter().map(|k| (k.frame, k.at.clone())).collect();
+            assert_eq!(got, want, "rotated by {rotate}");
+        }
+    }
+
+    #[test]
+    fn undoing_a_mark_removal_restores_an_equal_model() {
+        let mut m = Model::new(1, &[]);
+        for (n, (frame, at)) in sorted_locs().iter().enumerate().rev() {
+            m.set_mark(*frame, at, Some(n + 1));
+        }
+        let full = m.clone();
+        let (frame, middle) = &sorted_locs()[4];
+        m.set_mark(*frame, middle, None);
+        assert_eq!(m.marks.len(), full.marks.len() - 1);
+        m.set_mark(*frame, middle, Some(5));
+        assert_eq!(m, full);
+        // setting an existing mark changes its item in place; clearing an absent one does nothing
+        m.set_mark(0, &var("a"), Some(99));
+        assert_eq!((m.marks.len(), m.marks[0].item), (full.marks.len(), 99));
+        let before = m.clone();
+        m.set_mark(0, &var("absent"), None);
+        assert_eq!(m, before);
     }
 }
