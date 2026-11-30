@@ -49,3 +49,15 @@ fn sharing_a_list_leaves_one_block() {
     );
     assert_eq!(out, b"100 1000\n");
 }
+
+#[test]
+fn rebuilding_a_tree_frees_the_old_one() {
+    let out = go("memory_tree", &[("1 to 600000", "1 to 500")]);
+    assert_eq!(out, b"1\n3\n4\n5\n7\n8\n9\n");
+}
+
+#[test]
+fn walking_a_linked_list_holds_no_extra_count() {
+    let out = go("memory_walk", &[("1 to 20000", "1 to 200")]);
+    assert_eq!(out, b"200\n");
+}
