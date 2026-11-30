@@ -54,6 +54,25 @@ pub(super) fn build(
     })
 }
 
+/// `item 2 of item 1 of grid` with `name = "grid"` is `[Item(1), Item(2)]`: outermost first.
+fn parse_target(target: &str, name: &str) -> Result<Vec<Seg>, String> {
+    let mut words: Vec<&str> = target.split(" of ").collect();
+    if words.pop() != Some(name) {
+        return Err("the target does not end in its name".to_string());
+    }
+    words.iter().rev().map(|w| seg(w)).collect()
+}
+
+fn seg(word: &str) -> Result<Seg, String> {
+    match word.strip_prefix("item ") {
+        Some(n) => n
+            .parse()
+            .map(Seg::Item)
+            .map_err(|_| format!("{word} is not a position")),
+        None => Ok(Seg::Field(word.to_string())),
+    }
+}
+
 /// The working model, and what is needed to read one trace line.
 struct Builder<'p> {
     model: Model,
@@ -220,7 +239,24 @@ impl Builder<'_> {
                 caption = message.trim().to_string();
                 self.emit(&mut changes, Change::Fail(Failure { failure, message }))?;
             }
-            Event::Set { .. } => return Err(self.unhandled("set")),
+            Event::Set {
+                name,
+                item,
+                field,
+                target,
+                from,
+                to,
+                ..
+            } => {
+                self.at_top(&mut changes, line)?;
+                self.set(
+                    &mut changes,
+                    name,
+                    (item, field, target),
+                    from.is_some(),
+                    to,
+                )?;
+            }
             Event::Loop { .. } => return Err(self.unhandled("loop")),
         }
         // An enter and its leave belong to the caller; what is between them is one deeper.
@@ -231,6 +267,58 @@ impl Builder<'_> {
             depth,
             changes,
         })
+    }
+
+    /// The top frame's variable of that name, else a table (P5).
+    fn resolve(&self, name: &str) -> Option<Root> {
+        let top = self.open();
+        if self.model.frames[top].vars.iter().any(|(k, _)| k == name) {
+            return Some(Root::Frame(top));
+        }
+        let table = self.model.tables.iter().position(|(n, _)| n == name);
+        table.map(Root::Table)
+    }
+
+    /// A set event becomes one `Set` at its path (P6); `old` is the model's (P7).
+    fn set(
+        &mut self,
+        changes: &mut Vec<Change>,
+        name: String,
+        (item, field, target): (Option<i64>, Option<String>, Option<String>),
+        had_from: bool,
+        new: Value,
+    ) -> Result<(), StepError> {
+        // An append has an item and neither a field nor a from (X14).
+        let append = item.is_some() && field.is_none() && !had_from;
+        let item = item
+            .map(|n| usize::try_from(n).map_err(|_| format!("item {n} is not a position")))
+            .transpose()
+            .map_err(|why| self.error(ErrorKind::NoFit, why))?;
+        let mut path = match &target {
+            Some(t) => parse_target(t, &name),
+            None => Ok(vec![]),
+        }
+        .map_err(|why| self.error(ErrorKind::NoFit, why))?;
+        match (&target, item, field) {
+            (Some(_), Some(n), _) if append => path.push(Seg::Item(n)),
+            (Some(_), ..) => {}
+            (None, item, field) => {
+                path.extend(item.map(Seg::Item));
+                path.extend(field.map(Seg::Field));
+            }
+        }
+        let root = match self.resolve(&name) {
+            Some(root) => root,
+            None if path.is_empty() => Root::Frame(self.open()),
+            None => return Err(self.error(ErrorKind::NoFit, format!("no {name}"))),
+        };
+        let at = Loc { root, name, path };
+        let old = if append {
+            None
+        } else {
+            self.model.value(&at).cloned()
+        };
+        self.emit(changes, Change::Set { at, old, new })
     }
 
     fn enter(
@@ -656,9 +744,6 @@ mod tests {
 
     #[test]
     fn set_and_loop_events_wait_for_their_tasks() {
-        let set = r#"{"line":8,"event":"set","name":"x","to":{"number":"1"}}"#;
-        let why = fails_in(TABLES, set, 1, ErrorKind::NoFit);
-        assert_eq!(why, "set events are not handled yet");
         let looped = r#"{"line":8,"event":"loop","name":"x","turn":1,"value":{"number":"1"}}"#;
         fails_in(TABLES, looped, 1, ErrorKind::NoFit);
     }
