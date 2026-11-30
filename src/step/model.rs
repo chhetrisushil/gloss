@@ -564,4 +564,129 @@ mod tests {
         m.set_mark(0, &var("absent"), None);
         assert_eq!(m, before);
     }
+
+    fn record(fields: &[(&str, Value)]) -> Value {
+        let fields = fields.iter().map(|(k, v)| (k.to_string(), v.clone()));
+        Value::Record {
+            name: "R".into(),
+            fields: fields.collect(),
+        }
+    }
+
+    fn with_vars(vars: &[(&str, Value)]) -> Model {
+        let mut m = Model::new(1, &["people".to_string()]);
+        m.frames[0].vars = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
+        m
+    }
+
+    #[test]
+    fn put_on_a_table_root_replaces_appends_and_refuses_the_rest() {
+        let mut m = with_vars(&[]);
+        let table = |path: &[Seg]| loc(Root::Table(0), "people", path);
+        m.put(&table(&[]), Some(Value::List(vec![num("1"), num("2")])))
+            .unwrap();
+        m.put(&table(&[Seg::Item(3)]), Some(num("3"))).unwrap();
+        m.put(&table(&[Seg::Item(1)]), Some(num("9"))).unwrap();
+        assert_eq!(
+            m.tables[0].1,
+            Value::List(vec![num("9"), num("2"), num("3")])
+        );
+        assert_eq!(m.value(&table(&[Seg::Item(3)])), Some(&num("3")));
+        m.put(&table(&[Seg::Item(3)]), None).unwrap();
+        assert_eq!(m.tables[0].1, Value::List(vec![num("9"), num("2")]));
+        let before = m.clone();
+        let wrong = loc(Root::Table(0), "other", &[]);
+        let bad = [
+            (table(&[]), None, "cannot remove people"),
+            (wrong, Some(num("1")), "no other"),
+            (
+                loc(Root::Table(9), "people", &[]),
+                Some(num("1")),
+                "no people",
+            ),
+            (
+                table(&[Seg::Item(7)]),
+                Some(num("1")),
+                "no item 7 of people",
+            ),
+        ];
+        for (at, v, why) in bad {
+            assert_eq!(m.put(&at, v), Err(why.to_string()));
+            assert_eq!(m, before);
+        }
+    }
+
+    #[test]
+    fn put_on_records_replaces_a_field_but_adds_and_removes_none() {
+        let mut m = with_vars(&[("r", record(&[("x", num("1"))]))]);
+        let x = Loc {
+            path: vec![field("x")],
+            ..var("r")
+        };
+        m.put(&x, Some(num("2"))).unwrap();
+        assert_eq!(m.value(&x), Some(&num("2")));
+        let before = m.clone();
+        let y = Loc {
+            path: vec![field("y")],
+            ..var("r")
+        };
+        assert_eq!(m.put(&y, Some(num("3"))), Err("no y of r".to_string()));
+        assert_eq!(m.put(&x, None), Err("cannot remove x of r".to_string()));
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn put_reaches_deep_and_refuses_what_is_not_a_list_or_record() {
+        let inner = record(&[("xs", Value::List(vec![num("1")]))]);
+        let mut m = with_vars(&[
+            ("g", Value::List(vec![inner])),
+            ("n", num("5")),
+            ("z", Value::Nothing("Number".into())),
+        ]);
+        let deep = |path: &[Seg]| loc(Root::Frame(0), "g", path);
+        let xs2 = deep(&[Seg::Item(1), field("xs"), Seg::Item(2)]);
+        m.put(&xs2, Some(num("7"))).unwrap();
+        assert_eq!(m.value(&xs2), Some(&num("7")));
+        let before = m.clone();
+        let bad = [
+            (loc(Root::Frame(0), "n", &[field("f")]), "no f of n"),
+            (loc(Root::Frame(0), "z", &[field("f")]), "no f of z"),
+            (loc(Root::Frame(0), "n", &[Seg::Item(1)]), "no item 1 of n"),
+            (
+                deep(&[Seg::Item(1), Seg::Item(1)]),
+                "no item 1 of item 1 of g",
+            ),
+            (loc(Root::Frame(3), "g", &[]), "no g"),
+        ];
+        for (at, why) in bad {
+            assert_eq!(m.value(&at), None);
+            assert_eq!(m.put(&at, Some(num("0"))), Err(why.to_string()));
+            assert_eq!(m, before);
+        }
+    }
+
+    #[test]
+    fn put_refuses_item_zero_removing_from_an_empty_list_and_removing_a_middle_item() {
+        let mut m = with_vars(&[
+            ("a", Value::List(vec![num("1"), num("2")])),
+            ("e", Value::List(vec![])),
+        ]);
+        let before = m.clone();
+        let bad = [
+            (item("a", 0), Some(num("9")), "no item 0 of a"),
+            (item("a", 0), None, "no item 0 of a"),
+            (item("e", 0), None, "no item 0 of e"),
+            (item("e", 1), None, "no item 1 of e"),
+            (item("a", 1), None, "cannot remove item 1 of a"),
+        ];
+        for (at, v, why) in bad {
+            assert_eq!(m.put(&at, v), Err(why.to_string()));
+            assert_eq!(m, before);
+        }
+        m.put(&item("e", 1), Some(num("4"))).unwrap();
+        assert_eq!(m.frames[0].vars[1].1, Value::List(vec![num("4")]));
+    }
 }
