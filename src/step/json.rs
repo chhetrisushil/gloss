@@ -1,5 +1,5 @@
 //! The step model as compact JSON, safe to embed in a `<script>` element: `<`, `>` and `&`
-//! are always written as `<`, `>` and `&`.
+//! are always written as `\u003c`, `\u003e` and `\u0026`.
 
 use super::model::{Cond, Cursor, Failure, Frame, Loc, Model, OutLine, Root, Seg, Value};
 use std::fmt::Write;
@@ -32,6 +32,7 @@ fn pairs(out: &mut String, items: &[(String, Value)]) {
     out.push(']');
 }
 
+/// `"…"` with every character that could end a script or a string escaped.
 pub(crate) fn string(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
@@ -194,5 +195,155 @@ impl Model {
         }
         o.push('}');
         o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trace::json::{Json, parse};
+
+    fn s(text: &str) -> String {
+        let mut o = String::new();
+        string(&mut o, text);
+        o
+    }
+
+    fn v(x: &Value) -> String {
+        let mut o = String::new();
+        value(&mut o, x);
+        o
+    }
+
+    #[test]
+    fn string_escapes_markup_and_controls() {
+        assert_eq!(
+            s("</script><!-- a&b \"q\" \\ \u{1}"),
+            r#""\u003c/script\u003e\u003c!-- a\u0026b \"q\" \\ \u0001""#
+        );
+        assert_eq!(
+            s("\n\r\t\u{8}\u{c}\u{1f}é😀"),
+            "\"\\n\\r\\t\\b\\f\\u001fé😀\""
+        );
+    }
+
+    fn hostile() -> Vec<String> {
+        let all: String = (0u8..=127).map(char::from).collect();
+        vec![
+            all,
+            "</script>".into(),
+            "<!--".into(),
+            "]]>".into(),
+            "&amp;<>".into(),
+        ]
+    }
+
+    #[test]
+    fn no_output_ever_contains_a_raw_angle_bracket() {
+        let ok = |t: &str| !t.contains(['<', '>', '&']);
+        for h in hostile() {
+            assert!(ok(&s(&h)), "string {h:?}");
+            let rec = Value::Record {
+                name: h.clone(),
+                fields: vec![
+                    (h.clone(), Value::Text(h.clone())),
+                    ("x".into(), Value::Nothing(h.clone())),
+                    ("l".into(), Value::List(vec![Value::Number(h.clone())])),
+                ],
+            };
+            assert!(ok(&v(&rec)), "value {h:?}");
+            let mut o = String::new();
+            loc(
+                &mut o,
+                &Loc {
+                    root: Root::Table(1),
+                    name: h.clone(),
+                    path: vec![Seg::Field(h.clone()), Seg::Item(2)],
+                },
+            );
+            frame(
+                &mut o,
+                &Frame {
+                    feature: h.clone(),
+                    call_line: None,
+                    vars: vec![(h.clone(), rec.clone())],
+                },
+            );
+            cursor(
+                &mut o,
+                &Cursor {
+                    line: 1,
+                    feature: h.clone(),
+                    end: true,
+                },
+            );
+            cond(
+                &mut o,
+                &Cond {
+                    line: 2,
+                    text: h.clone(),
+                    values: vec![(h.clone(), rec)],
+                    result: false,
+                },
+            );
+            out_line(
+                &mut o,
+                &OutLine {
+                    text: h.clone(),
+                    answer: true,
+                },
+            );
+            failure(
+                &mut o,
+                &Failure {
+                    failure: 1,
+                    message: h.clone(),
+                },
+            );
+            assert!(ok(&o), "writers {h:?}");
+            let mut m = Model::new(1, std::slice::from_ref(&h));
+            m.cursor.feature = h.clone();
+            m.frames[0].feature = h.clone();
+            m.frames[0]
+                .vars
+                .push((h.clone(), Value::Nothing(h.clone())));
+            m.set_mark(
+                0,
+                &Loc {
+                    root: Root::Frame(0),
+                    name: h.clone(),
+                    path: vec![Seg::Field(h.clone()), Seg::Item(1)],
+                },
+                Some(1),
+            );
+            m.condition = Some(Cond {
+                line: 1,
+                text: h.clone(),
+                values: vec![(h.clone(), Value::Text(h.clone()))],
+                result: true,
+            });
+            m.output.push(OutLine {
+                text: h.clone(),
+                answer: false,
+            });
+            m.fail = Some(Failure {
+                failure: 1,
+                message: h.clone(),
+            });
+            let d = m.dump();
+            assert!(ok(&d), "dump {h:?}");
+            let Ok(Json::Object(top)) = parse(&d) else {
+                panic!("dump parses {h:?}");
+            };
+            let get = |key: &str| top.iter().find(|(k, _)| k == key).unwrap().1.clone();
+            let at = |j: Json, i: usize| match j {
+                Json::Array(a) => a[i].clone(),
+                other => panic!("not an array: {other:?}"),
+            };
+            let want = Json::Str(h.clone());
+            assert_eq!(at(at(get("tables"), 0), 0), want);
+            assert_eq!(at(at(get("out"), 0), 0), want);
+            assert_eq!(at(get("fail"), 1), want);
+        }
     }
 }
