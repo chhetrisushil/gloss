@@ -54,19 +54,22 @@ fn heap_init() -> Function {
 /// multiple of 8), right after a header word holding count 1 and the whole block's size in
 /// 8-byte units. A request whose block (`bytes` and the header) fits a class of 16, 32, ...
 /// 4096 bytes gets a block of the smallest such class, the head of that class's free list if
-/// there is one. A bigger request gets the first block on `FreeLarge` that is big enough (it
-/// keeps its own size: no splitting), else a block of its own size rounded to 8. With nothing
+/// there is one. A bigger request gets the first block on `FreeLarge` that is big enough: one
+/// over twice the request is split, the front handed out with a header of the request's size and
+/// the tail (bigger than the request, so never small enough for a class) pushed onto `FreeLarge`
+/// with a header of its own; else a block of its own size rounded to 8. With nothing
 /// to reuse, the block is bumped from the heap. A reused block is zeroed first.
 /// Slots: 1 the whole size (header included), 2 the size of a new piece, 3 the block's address
 /// (the header's, when bumped; the payload's, when reused), 4 the address of the word that holds
 /// the block, `FreeLarge` or a class's head or the link of the block before it, 5 the class
-/// number, then (once a block is taken) the bytes of the payload still to zero: the request's,
-/// not the block's.
+/// number, then (once a block is taken) the tail's address and then the bytes of the payload
+/// still to zero: the request's, not the block's, 6 the size of the block found.
 fn alloc() -> Function {
     let mut s = Asm::default();
     let (nonzero, fits, big, mapped, bad) = (s.label(), s.label(), s.label(), s.label(), s.label());
     let (large, top, found, search, take) = (s.label(), s.label(), s.label(), s.label(), s.label());
     let (zero, zeroed, bump, next) = (s.label(), s.label(), s.label(), s.label());
+    let whole = s.label();
     // A negative size, or one whose block would not fit the header's size field, is out of
     // memory.
     s.i(LoadArg(A, 1));
@@ -109,8 +112,8 @@ fn alloc() -> Function {
     s.i(AddressOf(A, Data::Global(Global::FreeLarge)));
     s.i(StoreSlot(4, A));
     // Walk the list from the word in slot 4: no block left means bump a new one, and the first
-    // block that is big enough and at most twice the request is taken (every block on a class's
-    // list is exactly its size).
+    // block that is big enough is taken, and split when it is over twice the request (every
+    // block on a class's list is exactly its size).
     s.i(Mark(search));
     s.i(LoadSlot(A, 4));
     s.i(Load {
@@ -128,14 +131,9 @@ fn alloc() -> Function {
     });
     s.i(Shift(crate::ir::Shift::RightLogical, 32));
     s.i(Shift(crate::ir::Shift::Left, 3));
-    // Too small is skipped, and so is a block over twice the request: a small list must not
-    // pin a huge freed block.
-    s.i(StoreSlot(5, A));
+    // Too small is skipped.
+    s.i(StoreSlot(6, A));
     s.i(LoadSlot(B, 1));
-    s.jump_if(Lt, next);
-    s.i(LoadSlot(A, 1));
-    s.i(Shift(crate::ir::Shift::Left, 1));
-    s.i(LoadSlot(B, 5));
     s.jump_if(Ge, take);
     s.i(Mark(next));
     s.i(LoadSlot(A, 3));
@@ -155,6 +153,53 @@ fn alloc() -> Function {
         offset: 0,
         from: A,
     });
+    // A block over twice the request is split: a small list must not pin a huge freed block. The
+    // front keeps the address and gets the request's size; the tail, a block of its own with
+    // count 0, goes onto `FreeLarge`.
+    s.i(LoadSlot(A, 1));
+    s.i(Shift(crate::ir::Shift::Left, 1));
+    s.i(LoadSlot(B, 6));
+    s.jump_if(Ge, whole);
+    s.i(LoadSlot(A, 3));
+    s.i(LoadSlot(B, 1));
+    s.i(Int(IntOp::Add));
+    s.i(StoreSlot(5, A));
+    s.i(LoadSlot(A, 6));
+    s.i(Int(IntOp::Sub));
+    s.i(Shift(crate::ir::Shift::Left, 29));
+    s.i(LoadSlot(B, 5));
+    s.i(Store {
+        base: B,
+        offset: -(HEADER as i32),
+        from: A,
+    });
+    s.i(AddressOf(A, Data::Global(Global::FreeLarge)));
+    s.i(Load {
+        to: B,
+        base: A,
+        offset: 0,
+    });
+    s.i(LoadSlot(A, 5));
+    s.i(Store {
+        base: A,
+        offset: 0,
+        from: B,
+    });
+    s.i(AddressOf(B, Data::Global(Global::FreeLarge)));
+    s.i(Store {
+        base: B,
+        offset: 0,
+        from: A,
+    });
+    s.i(LoadSlot(A, 1));
+    s.i(Shift(crate::ir::Shift::Left, 29));
+    s.i(LoadSlot(B, 3));
+    s.i(Store {
+        base: B,
+        offset: -(HEADER as i32),
+        from: A,
+    });
+    s.i(Mark(whole));
     s.i(LoadSlot(A, 1));
     s.i(AddImm(A, -(HEADER as i32)));
     s.i(StoreSlot(5, A));
@@ -234,7 +279,7 @@ fn alloc() -> Function {
     s.i(Move { to: A, from: B });
     s.i(AddImm(A, HEADER as i32));
     s.i(Return);
-    s.finish("alloc", 2, 5)
+    s.finish("alloc", 2, 6)
 }
 
 /// `free(block)`: gives a block back. Its count becomes 0 (its size stays), and it is pushed

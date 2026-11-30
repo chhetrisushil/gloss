@@ -260,7 +260,9 @@ impl<'m> Machine<'m> {
         let frame = self.frames.pop().expect("no active frame");
         if let Some(heap) = &mut self.heap {
             if self.module.functions[frame.func].name == "alloc" {
-                heap.allocated(self.a as u64);
+                let block = self.a as u64;
+                let header = self.memory.read(block.wrapping_sub(8));
+                heap.allocated_sized(block, (header as u64 >> 32) * 8);
             }
         }
         self.sp = frame.return_sp;

@@ -1539,9 +1539,57 @@ fn a_reused_large_block_zeroes_only_the_request() {
     assert_eq!(word(1400), 77);
 }
 
+/// The tail of the block in slot `front` (its size in units, 0 count), at `front + bytes`: the
+/// payload's address is slot `tail`'s, and it must head `FreeLarge`.
+fn tail_is(front: u32, tail: u32, bytes: i32, units: i64) -> Vec<Inst> {
+    let mut body = vec![LoadSlot(A, front), AddImm(A, bytes), StoreSlot(tail, A)];
+    body.extend(must_be(
+        global_word(Global::FreeLarge, 0),
+        LoadSlot(B, tail),
+    ));
+    body.extend(must_be(
+        vec![LoadSlot(A, tail), at(A, -8)],
+        Const(B, units << 32),
+    ));
+    body
+}
+
 #[test]
-fn a_freed_block_over_twice_the_request_is_not_reused() {
-    // A freed megabyte is not for 8 KiB, and stays free for a request near its size.
-    assert_ne!(reuse(1 << 20, 8_200), 0);
-    assert_eq!(reuse(1 << 20, 600_000), 0);
+fn a_freed_block_over_twice_the_request_is_split() {
+    // A freed megabyte (131073 units whole) serves 8200 bytes (1026 units) from its front; the
+    // tail, 130047 units, heads `FreeLarge` with a count of 0, and a request near its size
+    // takes it whole.
+    let mut body = alloc(1 << 20, 1);
+    body.extend(free(1));
+    body.extend(alloc(8_200, 2));
+    body.extend(must_be(vec![LoadSlot(A, 2)], LoadSlot(B, 1)));
+    body.extend(header_is(2, 1026));
+    body.extend(tail_is(2, 4, 8_208, 130_047));
+    body.extend(alloc(600_000, 3));
+    body.extend(must_be(vec![LoadSlot(A, 3)], LoadSlot(B, 4)));
+    body.extend(header_is(3, 130_047));
+    body.extend(must_be(global_word(Global::FreeLarge, 0), Const(B, 0)));
+    assert_eq!(checked(body), 0);
+}
+
+#[test]
+fn a_split_blocks_front_and_tail_are_freed_and_reused() {
+    // Free both halves of a split: the front, then the tail. A request for the front's size
+    // takes the tail (the head) and splits it again.
+    let mut body = alloc(1 << 20, 1);
+    body.extend(free(1));
+    body.extend(alloc(8_200, 2));
+    body.extend(tail_is(2, 4, 8_208, 130_047));
+    body.extend(alloc(600_000, 3));
+    body.extend(free(2));
+    body.extend(free(3));
+    body.extend(alloc(8_200, 5));
+    body.extend(must_be(vec![LoadSlot(A, 5)], LoadSlot(B, 4)));
+    body.extend(header_is(5, 1026));
+    body.extend(tail_is(5, 6, 8_208, 130_047 - 1026));
+    // The new tail heads the list, so it is the next first fit, ahead of the front block.
+    body.extend(alloc(8_200, 7));
+    body.extend(must_be(vec![LoadSlot(A, 7)], LoadSlot(B, 6)));
+    body.extend(header_is(7, 1026));
+    assert_eq!(checked(body), 0);
 }

@@ -511,3 +511,52 @@ fn release_reading_a_freed_child_fails() {
     let body = |d| [alloc(1), alloc(2), hold.clone(), free(2), release(1, d)].concat();
     with_desc(2, record, body);
 }
+
+/// `alloc` of `bytes` into `slot`.
+fn alloc_of(slot: u32, bytes: i64) -> Vec<Inst> {
+    let size = [Const(A, bytes), Push(A), Const(A, 0), Push(A)];
+    let call = [Call("alloc".into()), StoreSlot(slot, A)];
+    size.into_iter().chain(call).collect()
+}
+
+/// R41: a freed block split by `alloc` makes the front a live block and the tail a freed one: the
+/// tail is handed out whole later, and the run is clean.
+#[test]
+fn a_split_block_is_a_live_front_and_a_freed_tail() {
+    let body = [
+        alloc_of(1, 1 << 20),
+        free(1),
+        alloc_of(2, 8_200),
+        alloc_of(3, 600_000),
+        free(2),
+        free(3),
+    ]
+    .concat();
+    assert_eq!(heap_of(3, body, 0), (0, None));
+    // A split whose front is freed again leaves nothing live.
+    let body = [alloc_of(1, 1 << 20), free(1), alloc_of(2, 8_200), free(2)].concat();
+    assert_eq!(heap_of(2, body, 0), (0, None));
+}
+
+/// R41: the tail of a split block is a freed block: touching its payload beyond the link fails.
+#[test]
+#[should_panic(expected = "touches a heap block that was freed and not handed out again")]
+fn a_split_blocks_tail_may_not_be_touched() {
+    let touch = [
+        LoadSlot(A, 2),
+        AddImm(A, 8_208 + 8),
+        Load {
+            to: B,
+            base: A,
+            offset: 0,
+        },
+    ];
+    let body = [
+        alloc_of(1, 1 << 20),
+        free(1),
+        alloc_of(2, 8_200),
+        touch.to_vec(),
+    ]
+    .concat();
+    heap_of(2, body, 0);
+}
