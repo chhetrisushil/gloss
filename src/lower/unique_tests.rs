@@ -10,7 +10,10 @@ use crate::irsim::{Faults, Files, Outcome, run_with};
 fn run(text: &str, csv: &[(&str, &[u8])]) -> (Module, Outcome) {
     let src = crate::source::Source::new(text);
     let program = crate::parse_source(&src).expect("parses");
-    let types = crate::check::check(&program, &src).types.expect("checks");
+    let checked = crate::check::check(&program, &src);
+    let types = checked
+        .types
+        .unwrap_or_else(|| panic!("{:?}", checked.diagnostics));
     let m = crate::lower::lower(&program, &types, &src).expect("lowers");
     let files = &mut Files::default();
     for (name, bytes) in csv {
@@ -416,4 +419,74 @@ fn sharing_inside_the_loop_then_changing_by_another_route_and_through_the_loop_v
     );
     let want = "list of (R with n 111), (R with n 2)\nlist of (R with n 211), (R with n 12)\n";
     assert_eq!(shown(&text).0, want);
+}
+
+/// A feature whose call in a body makes a hidden temp, and one that gives its input back.
+const TWICE: &str = "feature twice\n  needs x as number\n  give x * 2\n\n";
+
+#[test]
+fn nested_walks_with_calls_in_the_body_keep_their_own_slots() {
+    // I2: each statement's hidden temps are freed at its end, but never the slots of the walks
+    // around it (the walked call results, their positions, the loop variables' routes).
+    let helpers = "feature grid\n  needs n as number\n  give list of (list of n, n + 1), (list of n + 2, n + 3)\n\n\
+                   feature same_row\n  needs r as list of number\n  give r\n\n\
+                   feature tag\n  needs x as number\n  give x as text\n\n";
+    let text = format!(
+        "{TWICE}{helpers}feature start\n  set total to 0\n  for each row in (grid with 1)\n    \
+         for each x in (same_row with row)\n      add (twice with x) to total\n      \
+         show (tag with x)\n      show total\n    show total\n"
+    );
+    assert_eq!(shown(&text).0, "1\n2\n2\n6\n6\n3\n12\n4\n20\n20\n");
+}
+
+#[test]
+fn a_set_with_a_call_in_the_body_of_a_walk_keeps_the_walk_intact() {
+    // The loop variable `r` and the index `(twice with 1)` each need a slot, over a table.
+    let bump = "feature bump\n  needs x as number\n  give x + 100\n\n";
+    let walk =
+        "  for each r in rows\n    set n of r to bump with n of r\n    show n of r\n  show rows\n";
+    let want = "101\n102\nlist of (Row with n 101), (Row with n 102)\n";
+    assert_eq!(
+        shown_with_rows(&format!("{bump}feature start\n  load rows\n{walk}")),
+        want
+    );
+    let index = format!(
+        "{TWICE}{bump}feature start\n  set ys to list of 0, 0, 0\n  for each x in (list of 1, 2)\n    \
+         set item (twice with 1) of ys to x + (bump with x)\n    show x\n  show ys\n"
+    );
+    assert_eq!(shown(&index).0, "1\n2\nlist of 0, 104, 0\n");
+}
+
+#[test]
+fn an_if_comparing_a_table_value_with_a_call_result_inside_a_walk() {
+    // R33: the borrowed operand is held while `echo` runs, inside a walk over the same table.
+    let table = "record P\n  name as text\n\ntable ps of P in \"ps.csv\"\n\n";
+    let echo = "feature echo\n  needs s as text\n  give s\n\nfeature all\n  needs n as number\n  give ps\n\n";
+    let walk = "feature start\n  load ps\n  for each p in (all with 0)\n    for each q in (all with 1)\n      \
+                if name of item 1 of ps is echo with name of q\n        show \"same\"\n      \
+                otherwise\n        show \"other\"\n      show (echo with name of q)\n      \
+                if name of item 2 of ps is echo with name of p\n        show \"same2\"\n      \
+                show name of p\n    show name of p\n";
+    let (_, o) = run(
+        &format!("{table}{echo}{walk}"),
+        &[("ps.csv", b"name\nann\nbob\n")],
+    );
+    let want = "same\nann\nann\nother\nbob\nann\nann\nsame\nann\nsame2\nbob\nother\nbob\n\
+                same2\nbob\nbob\n";
+    assert_eq!(String::from_utf8_lossy(&o.stdout), want);
+}
+
+#[test]
+fn stop_and_give_inside_nested_walks_with_hidden_temps() {
+    let stop = format!(
+        "{TWICE}feature start\n  set grid to list of (list of 1, 2), (list of 3, 4)\n  set seen to 0\n  \
+         for each row in grid\n    for each x in row\n      add (twice with x) to seen\n      \
+         if seen is greater than 5\n        stop\n    show seen\n  show seen\n"
+    );
+    assert_eq!(shown(&stop).0, "6\n12\n12\n");
+    let find = "feature find\n  needs limit as number\n  for each row in (list of (list of 1, 2), (list of 3, 4))\n    \
+                for each x in row\n      set t to twice with x\n      if t is greater than limit\n        give x\n  give 0\n\n";
+    let text =
+        format!("{TWICE}{find}feature start\n  show (find with 5)\n  show (find with 100)\n");
+    assert_eq!(shown(&text).0, "3\n0\n");
 }
