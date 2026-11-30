@@ -1,0 +1,8 @@
+list of 1, 2, 3, 4, 5
+length 5, total 15
+reversed: list of 5, 4, 3, 2, 1
+without 3: list of 1, 2, 4, 5
+with 6 last: list of 1, 2, 3, 4, 5, 6
+changed copy: list of 99, 98, 3, 4, 5
+original: list of 1, 2, 3, 4, 5
+Cell with value 1, next (Cell with value 2, next nothing)

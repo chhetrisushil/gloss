@@ -13,6 +13,7 @@ Small Gloss programs that compile to x86-64 Linux executables with today's compi
 | [palindromes.gloss](palindromes.gloss) | Reversing a number's digits with `remainder of` and `whole of`; has tests |
 | [binary_search.gloss](binary_search.gloss) | Binary search: finding a hidden number in a range, counting the steps, and the whole square root of a number; has tests |
 | [bubble_sort.gloss](bubble_sort.gloss) | Bubble sort on a copy of a list: swapping with `set item i of`, stopping early once a pass makes no swap, and counting the passes; has tests |
+| [linked_list.gloss](linked_list.gloss) | A linked list of `Cell` records, each holding the next `or nothing`: built by recursion, walked with `repeat while c is not nothing`, reversed, with a cell removed or added at the end; changing a copy leaves the original as it was; has tests |
 | [expenses.gloss](expenses.gloss) | A table: `clear`, `append`, `save` to `expenses.csv`, then `load` it back and show it; approved by `expenses.allow`; has tests |
 | [report.gloss](report.gloss) | A read-only table loaded from the committed `report.csv`, with totals and a `paid` truth column; has tests |
 | [inventory.gloss](inventory.gloss) | A table that is loaded, changed through its loop variable (a sale lowers `stock`), appended to and saved back to `inventory.csv`; approved by `inventory.allow`; running it rewrites `inventory.csv`, so run it from a copy; has tests |
