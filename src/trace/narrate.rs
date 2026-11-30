@@ -155,6 +155,7 @@ impl<'p> Narrator<'p> {
                 file,
                 action,
                 rows,
+                ..
             } => {
                 let s = if rows == 1 { "" } else { "s" };
                 Some(match action {
