@@ -1,8 +1,27 @@
 //! A small assembler for writing runtime routines as IR.
 
-use crate::ir::{Cond, Data, Function, Global, Inst, Label, Reg};
+use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Reg, Shift};
 use Inst::*;
-use Reg::A;
+use Reg::{A, B};
+
+/// Loads the word at `base + offset` into `to`.
+pub(super) fn load(s: &mut Asm, to: Reg, base: Reg, offset: i32) {
+    s.i(Load { to, base, offset });
+}
+
+/// Stores `from` at `base + offset`.
+pub(super) fn store(s: &mut Asm, base: Reg, offset: i32, from: Reg) {
+    s.i(Store { base, offset, from });
+}
+
+/// Puts the address of element `index` (slot 8) of the block in `base_slot` in `A`; `shift` is
+/// the log of the element size.
+pub(super) fn element(s: &mut Asm, base_slot: u32, shift: u8) {
+    s.i(LoadSlot(A, 8));
+    s.i(Shift(Shift::Left, shift));
+    s.i(LoadSlot(B, base_slot));
+    s.i(Int(IntOp::Add));
+}
 
 /// A routine under construction: its instructions and its labels.
 #[derive(Default)]

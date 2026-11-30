@@ -2,7 +2,7 @@
 //! here recurses: `equal_values` keeps its pending pairs on a work list (`work.rs`).
 
 use super::asm::Asm;
-use super::copy::{element, load};
+use super::asm::{element, load};
 use crate::ir::Cond::{Eq, Ge, Gt, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{Data, Function, Global, Inst::*, Label};
