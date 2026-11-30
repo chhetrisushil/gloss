@@ -1,6 +1,7 @@
 //! The leak check (P12): every block `alloc` hands out and `free` takes is recorded, and at an
 //! exit with status 0 the blocks reached from the roots, walked by descriptor, must be exactly
 //! the live ones, and each one's count must be the number of references the walk found to it.
+//! A load or store into a block that was freed and not handed out again is an error too.
 
 use super::machine::Machine;
 use crate::ir::{Data, Desc, Global, Inst, Module};
@@ -12,6 +13,9 @@ pub struct Heap {
     ever: BTreeSet<u64>,
     /// How many times each block was given back when it was not live.
     double_frees: BTreeMap<u64, usize>,
+    /// The blocks freed and not handed out again: the payload's address and the bytes from the
+    /// header to the block's end.
+    freed_blocks: BTreeMap<u64, u64>,
     /// How many blocks `alloc` handed out.
     pub allocs: usize,
     /// What each run that exited with status 0 got wrong, in the order the runs ended.
@@ -67,7 +71,26 @@ impl Heap {
             self.allocs += 1;
             self.live.insert(addr);
             self.ever.insert(addr);
+            self.freed_blocks.remove(&addr);
         }
+    }
+
+    /// Notes that the block at `addr`, `bytes` long with its header, is freed.
+    pub fn freed_range(&mut self, addr: u64, bytes: u64) {
+        if addr != 0 && bytes > 0 {
+            self.freed_blocks.insert(addr, bytes);
+        }
+    }
+
+    /// Whether the `len` bytes at `addr` touch a block that is freed and not handed out again.
+    pub fn touches_freed(&self, addr: u64, len: u64) -> bool {
+        let end = addr.saturating_add(len);
+        // A block's header lies before its address, so the nearest block above `addr` may start
+        // at it.
+        let above = self.freed_blocks.range(addr..).next();
+        let below = self.freed_blocks.range(..=addr).next_back();
+        let hit = |(&at, &bytes): (&u64, &u64)| at - 8 < end && addr < at - 8 + bytes;
+        above.is_some_and(hit) || below.is_some_and(hit)
     }
 
     pub fn freed(&mut self, addr: u64) {

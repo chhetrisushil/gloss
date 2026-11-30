@@ -280,7 +280,11 @@ impl Heap {
         m.functions[0].slots = self.slots;
         m.functions[0].body[0] = Enter(self.slots);
         m.descs = d.descs;
-        let o = irsim::run_with(&m, "_start", b"", &[], Faults::default(), files);
+        let faults = Faults {
+            walks_heap: self.probe != 0,
+            ..Faults::default()
+        };
+        let o = irsim::run_with(&m, "_start", b"", &[], faults, files);
         assert_ne!(
             o.status, 99,
             "live_blocks: the heap has more than one piece"
