@@ -9,6 +9,8 @@ mod fail;
 #[cfg(test)]
 mod fix_tests;
 mod list;
+#[cfg(test)]
+mod memory_tests;
 mod notes;
 mod nothing;
 mod path;
