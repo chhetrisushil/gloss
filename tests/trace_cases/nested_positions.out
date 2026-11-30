@@ -1,0 +1,11 @@
+line 2: grid is list of (list of 1, 2, 3), (list of 4, 5, 6)
+line 3: cube is list of (list of (list of 1)), (list of (list of 2), (list of 3))
+line 4: xs is list of 1, 2
+line 5: i is 3
+line 6: k is 1
+line 7: item i of item 2 of grid becomes 9
+line 8: item (count of xs) of item 1 of grid becomes 8
+line 9: 7 is appended to item k of item 2 of cube (now 2 items)
+line 10: 6 is appended to item (count of xs) of item 2 of cube (now 2 items)
+list of (list of 1, 8, 3), (list of 4, 5, 9)
+list of (list of (list of 1)), (list of (list of 2, 7), (list of 3, 6))

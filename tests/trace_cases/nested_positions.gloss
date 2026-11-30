@@ -1,0 +1,12 @@
+feature start
+  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)
+  set cube to list of (list of (list of 1)), (list of (list of 2), (list of 3))
+  set xs to list of 1, 2
+  set i to 3
+  set k to 1
+  set item i of item 2 of grid to 9
+  set item (count of xs) of item 1 of grid to 8
+  append 7 to item k of item 2 of cube
+  append 6 to item (count of xs) of item 2 of cube
+  show grid
+  show cube

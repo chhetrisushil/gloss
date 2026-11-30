@@ -1,0 +1,11 @@
+{"line":2,"event":"set","name":"grid","to":{"list":[{"list":[{"number":"1"},{"number":"2"},{"number":"3"}]},{"list":[{"number":"4"},{"number":"5"},{"number":"6"}]}]}}
+{"line":3,"event":"set","name":"cube","to":{"list":[{"list":[{"list":[{"number":"1"}]}]},{"list":[{"list":[{"number":"2"}]},{"list":[{"number":"3"}]}]}]}}
+{"line":4,"event":"set","name":"xs","to":{"list":[{"number":"1"},{"number":"2"}]}}
+{"line":5,"event":"set","name":"i","to":{"number":"3"}}
+{"line":6,"event":"set","name":"k","to":{"number":"1"}}
+{"line":7,"event":"set","name":"grid","target":"item i of item 2 of grid","positions":[2,3],"from":{"number":"6"},"to":{"number":"9"}}
+{"line":8,"event":"set","name":"grid","target":"item (count of xs) of item 1 of grid","positions":[1,2],"from":{"number":"2"},"to":{"number":"8"}}
+{"line":9,"event":"set","name":"cube","target":"item k of item 2 of cube","positions":[2,1],"item":2,"to":{"number":"7"}}
+{"line":10,"event":"set","name":"cube","target":"item (count of xs) of item 2 of cube","positions":[2,2],"item":2,"to":{"number":"6"}}
+{"line":11,"event":"show","text":"list of (list of 1, 8, 3), (list of 4, 5, 9)"}
+{"line":12,"event":"show","text":"list of (list of (list of 1)), (list of (list of 2, 7), (list of 3, 6))"}
