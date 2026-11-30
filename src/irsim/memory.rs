@@ -2,8 +2,8 @@
 //! descriptors and globals laid out at fixed addresses. Unwritten bytes read as zero.
 
 use crate::ir::{
-    COPY_WORK_BYTES, Data, EQUAL_WORK_BYTES, FREE_LARGE_BYTES, FREE_LISTS_BYTES, Global,
-    IO_BUF_BYTES, JSON_WORK_BYTES, Module, NUMBER_BUF_BYTES, RELEASE_WORK_BYTES, SHOW_WORK_BYTES,
+    Data, EQUAL_WORK_BYTES, FREE_LARGE_BYTES, FREE_LISTS_BYTES, Global, IO_BUF_BYTES,
+    JSON_WORK_BYTES, Module, NUMBER_BUF_BYTES, RELEASE_WORK_BYTES, SHOW_WORK_BYTES,
     TEST_STATE_BYTES, TRACE_STATE_BYTES, rodata,
 };
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ const MAP_LIMIT: i64 = 1 << 40;
 const GLOBAL_BASE: u64 = 0x2000_0000;
 
 /// The globals in the order they are laid out, the same as the executable's.
-pub(crate) const GLOBALS: [Global; 20] = [
+pub(crate) const GLOBALS: [Global; 19] = [
     Global::HeapNext,
     Global::HeapEnd,
     Global::StackLimit,
@@ -34,7 +34,6 @@ pub(crate) const GLOBALS: [Global; 20] = [
     Global::NumBuf,
     Global::TestState,
     Global::TraceState,
-    Global::CopyWork,
     Global::EqualWork,
     Global::ShowWork,
     Global::JsonWork,
@@ -48,7 +47,6 @@ fn global_size(g: Global) -> u64 {
         Global::NumBuf => NUMBER_BUF_BYTES as u64,
         Global::TestState => TEST_STATE_BYTES as u64,
         Global::TraceState => TRACE_STATE_BYTES as u64,
-        Global::CopyWork => COPY_WORK_BYTES as u64,
         Global::EqualWork => EQUAL_WORK_BYTES as u64,
         Global::ShowWork => SHOW_WORK_BYTES as u64,
         Global::JsonWork => JSON_WORK_BYTES as u64,
@@ -210,7 +208,7 @@ mod tests {
     fn the_free_list_and_release_globals_come_last_in_both_layouts() {
         use crate::target::x86_64::program as exe;
         assert_eq!(
-            GLOBALS[17..],
+            GLOBALS[16..],
             [Global::FreeLists, Global::FreeLarge, Global::ReleaseWork]
         );
         assert_eq!(global_size(Global::FreeLists), 72);

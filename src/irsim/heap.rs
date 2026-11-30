@@ -193,7 +193,6 @@ fn counts(machine: &Machine, heap: &Heap) -> (usize, usize) {
     };
     let global = |g| walk.word(machine.memory.address_of(Data::Global(g)));
     let work: Vec<u64> = [
-        Global::CopyWork,
         Global::EqualWork,
         Global::ShowWork,
         Global::JsonWork,

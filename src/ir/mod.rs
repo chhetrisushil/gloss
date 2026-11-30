@@ -146,9 +146,6 @@ pub enum Global {
     TestState,
     /// The state of a `gloss trace` run; see `TRACE_STATE_BYTES`.
     TraceState,
-    /// Two words that every `copy_value` shares: the address of its work list (0 until the
-    /// first copy) and the word that receives the copy. See `COPY_WORK_BYTES`.
-    CopyWork,
     /// The address of the work list every `equal_values` shares (0 until the first compare).
     /// See `EQUAL_WORK_BYTES`.
     EqualWork,
@@ -185,9 +182,6 @@ pub const NUMBER_BUF_BYTES: usize = 32;
 
 /// The size in bytes of `Global::TestState`.
 pub const TEST_STATE_BYTES: usize = 2048;
-
-/// The size in bytes of `Global::CopyWork`.
-pub const COPY_WORK_BYTES: usize = 16;
 
 /// The size in bytes of `Global::EqualWork`.
 pub const EQUAL_WORK_BYTES: usize = 8;
@@ -227,7 +221,6 @@ impl Global {
             Global::Tables => "tables",
             Global::TestState => "test_state",
             Global::TraceState => "trace_state",
-            Global::CopyWork => "copy_work",
             Global::EqualWork => "equal_work",
             Global::ShowWork => "show_work",
             Global::JsonWork => "json_work",
