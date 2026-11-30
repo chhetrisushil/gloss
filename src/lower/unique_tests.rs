@@ -294,17 +294,15 @@ fn an_argument_borrowed_from_a_table_outlives_a_call_that_replaces_the_table() {
     );
     let (_, o) = run(&text, &[]);
     assert_eq!(o.stdout, b"1\nlist of (Row with n 7)\n");
-    // An item of the table and a loop variable that walks it are borrowed from it too.
+    // An item of the table is borrowed from it too. (A loop variable that walks the table is
+    // too, but the checker now refuses a callee that clears the table inside that walk.)
     let item = text.replace("run h with rows", "run g with item 1 of rows");
-    let walk = text.replace("run h with rows", "for each r in rows\n    run g with r");
     let g = "feature g\n  needs row as Row\n  show n of row\n  show n of (item (wipe) of rows)\n\n";
-    for text in [item, walk] {
-        let (_, o) = run(
-            &text.replace("feature start", &format!("{g}feature start")),
-            &[],
-        );
-        assert_eq!(o.stdout, b"1\n7\nlist of (Row with n 7)\n");
-    }
+    let (_, o) = run(
+        &item.replace("feature start", &format!("{g}feature start")),
+        &[],
+    );
+    assert_eq!(o.stdout, b"1\n7\nlist of (Row with n 7)\n");
 }
 
 #[test]

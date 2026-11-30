@@ -124,9 +124,19 @@ pub fn check_result(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo, kept:
     }
 }
 
-/// Every feature called anywhere in a body, nested blocks included.
-fn calls_in<'a>(body: &'a [Stmt], out: &mut Vec<&'a str>) {
-    for_each_stmt(body, &mut |stmt| called(&stmt.kind, out));
+/// Every feature called anywhere in a body, nested blocks included. A name that is a feature
+/// taking no input calls it too.
+fn calls_in<'a>(ctx: &Ctx, body: &'a [Stmt], out: &mut Vec<&'a str>) {
+    for_each_stmt(body, &mut |stmt| {
+        called(&stmt.kind, out);
+        for_each_expr_of(&stmt.kind, &mut |e| {
+            if let ExprKind::Name(name) = &e.kind {
+                if ctx.feature(name).is_some_and(|f| f.needs.is_empty()) {
+                    out.push(name.as_str());
+                }
+            }
+        });
+    });
 }
 
 /// True when `name` can call itself, directly or through other features. Any call counts,
@@ -139,7 +149,7 @@ fn reaches_itself(ctx: &Ctx, name: &str) -> bool {
             continue;
         };
         let mut calls = Vec::new();
-        calls_in(&feature.body, &mut calls);
+        calls_in(ctx, &feature.body, &mut calls);
         for next in calls {
             if next == name {
                 return true;
@@ -276,6 +286,15 @@ mod tests {
         );
         let late = "feature start\n  show (g with 1)\nfeature g\n  needs n as number\n  give n + \"a\"\nfeature f\n  needs n as number\n  give g with n\n";
         assert_eq!(diags(late).len(), 1);
+    }
+
+    #[test]
+    fn a_zero_input_feature_that_gives_itself_is_a_cycle() {
+        let p = "feature start\n  show f\nfeature f\n  give f\n";
+        assert_eq!(
+            diags(p),
+            ["line 3: feature f. cannot work out what f gives; add a give that does not call f."]
+        );
     }
 
     #[test]
