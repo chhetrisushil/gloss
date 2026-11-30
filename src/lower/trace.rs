@@ -47,6 +47,8 @@ pub(super) struct Cell<'a> {
     pub item: Option<u32>,
     pub field: Option<&'a str>,
     pub target: Option<String>,
+    /// The slots holding the whole number of each item step of `target`, outermost first.
+    pub steps: Vec<u32>,
     pub at: u32,
 }
 
@@ -54,7 +56,7 @@ impl<'a> Cell<'a> {
     /// The cell `target` names. A v0 shape (a field of a record variable, an item, or a field
     /// of an item) has its whole item number in slot `item` and its field; any other path has
     /// its text as the `target`.
-    pub fn of(target: &'a Target, item: Option<u32>, at: u32) -> Self {
+    pub fn of(target: &'a Target, (item, steps): (Option<u32>, Vec<u32>), at: u32) -> Self {
         let name = target.root();
         if !is_v0_shape(target) {
             let target = Some(target_text(target));
@@ -63,6 +65,7 @@ impl<'a> Cell<'a> {
                 item: None,
                 field: None,
                 target,
+                steps,
                 at,
             };
         }
@@ -75,6 +78,7 @@ impl<'a> Cell<'a> {
             item,
             field,
             target: None,
+            steps: Vec::new(),
             at,
         }
     }
@@ -87,6 +91,7 @@ struct SetPieces<'a> {
     item: Option<u32>,
     field: Option<&'a str>,
     target: Option<&'a str>,
+    steps: &'a [u32],
     old: u32,
     made: Option<u32>,
 }
@@ -152,6 +157,19 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Writes `,"positions":[N,…]` from the slots `steps`, or nothing when there are none.
+    fn ev_positions(&mut self, steps: &[u32]) {
+        if steps.is_empty() {
+            return;
+        }
+        self.ev_key("positions");
+        for (i, slot) in steps.iter().enumerate() {
+            self.ev_raw(if i == 0 { "[" } else { "," });
+            self.ev_int_from_slot(*slot);
+        }
+        self.ev_raw("]");
+    }
+
     /// Writes `}` and a newline.
     pub fn ev_close(&mut self) {
         self.ev_raw("}\n");
@@ -170,6 +188,7 @@ impl Lowerer<'_> {
             item: None,
             field: None,
             target: None,
+            steps: &[],
             old: self.slots[name],
             made: (!from_always).then(|| self.made[name]),
         };
@@ -196,6 +215,7 @@ impl Lowerer<'_> {
             item: cell.item,
             field: cell.field,
             target: cell.target.as_deref(),
+            steps: &cell.steps,
             old,
             made: None,
         };
@@ -213,6 +233,7 @@ impl Lowerer<'_> {
         if let Some(target) = pieces.target {
             self.ev_key("target");
             self.ev_fixed_text(target);
+            self.ev_positions(pieces.steps);
         }
         if let Some(index) = pieces.item {
             self.ev_key("item");
@@ -245,6 +266,7 @@ impl Lowerer<'_> {
     pub(super) fn append_event(
         &mut self,
         (name, target): (&str, Option<&str>),
+        steps: &[u32],
         (list, item): (u32, u32),
         ty: &Ty,
     ) {
@@ -262,6 +284,7 @@ impl Lowerer<'_> {
         if let Some(target) = target {
             self.ev_key("target");
             self.ev_fixed_text(target);
+            self.ev_positions(steps);
         }
         self.ev_key("item");
         self.ev_int_from_slot(count);

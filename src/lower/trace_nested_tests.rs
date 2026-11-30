@@ -38,7 +38,7 @@ fn nested_values_are_written_whole() {
 #[test]
 fn a_deep_set_names_its_target() {
     let out = traced(&format!("{GRID}  set item 2 of item 1 of grid to 9\n"));
-    let want = "{\"line\":3,\"event\":\"set\",\"name\":\"grid\",\"target\":\"item 2 of item 1 of grid\",\
+    let want = "{\"line\":3,\"event\":\"set\",\"name\":\"grid\",\"target\":\"item 2 of item 1 of grid\",\"positions\":[1,2],\
                 \"from\":{\"number\":\"2\"},\"to\":{\"number\":\"9\"}}\n";
     assert_eq!(out.lines().nth(1).unwrap(), want.trim_end());
 }
@@ -54,7 +54,7 @@ fn a_set_of_a_v0_shape_has_no_target() {
 #[test]
 fn a_deep_add_names_its_target() {
     let out = traced(&format!("{GRID}  add 10 to item 3 of item 2 of grid\n"));
-    let want = "{\"line\":3,\"event\":\"set\",\"name\":\"grid\",\"target\":\"item 3 of item 2 of grid\",\
+    let want = "{\"line\":3,\"event\":\"set\",\"name\":\"grid\",\"target\":\"item 3 of item 2 of grid\",\"positions\":[2,3],\
                 \"from\":{\"number\":\"6\"},\"to\":{\"number\":\"16\"}}";
     assert_eq!(out.lines().nth(1).unwrap(), want);
 }
@@ -62,7 +62,7 @@ fn a_deep_add_names_its_target() {
 #[test]
 fn an_append_below_a_variable_names_its_target_and_the_new_count() {
     let out = traced(&format!("{GRID}  append 7 to item 1 of grid\n"));
-    let want = "{\"line\":3,\"event\":\"set\",\"name\":\"grid\",\"target\":\"item 1 of grid\",\
+    let want = "{\"line\":3,\"event\":\"set\",\"name\":\"grid\",\"target\":\"item 1 of grid\",\"positions\":[1],\
                 \"item\":4,\"to\":{\"number\":\"7\"}}";
     assert_eq!(out.lines().nth(1).unwrap(), want);
 }
@@ -130,6 +130,64 @@ fn a_maybe_truth_holding_no_is_written_as_no() {
     let text = "record P\n  ok as truth or nothing\n\nfeature start\n  set r to P with ok no\n";
     let out = traced(text);
     assert!(out.contains("\"ok\":{\"truth\":\"no\"}"), "{out}");
+}
+
+#[test]
+fn a_set_through_a_walked_path_records_only_the_targets_positions() {
+    // The walk `students of item 2 of classes` has an item step of its own; the target text
+    // `item 1 of marks of s` has one item step, so `positions` is `[1]`, not `[2,1]`.
+    let text = "record Student\n  marks as list of number\n\nrecord Class\n  \
+                students as list of Student\n\nfeature start\n  \
+                set classes to list of (Class with students (list of (Student with marks (list of 5, 6)))), \
+                (Class with students (list of (Student with marks (list of 7, 8))))\n  \
+                for each s in students of item 2 of classes\n    set item 1 of marks of s to 0\n";
+    let out = traced(text);
+    let ev = out.lines().find(|l| l.contains("\"target\"")).unwrap();
+    let want = "{\"line\":10,\"event\":\"set\",\"name\":\"s\",\"target\":\"item 1 of marks of s\",\
+                \"positions\":[1],\"from\":{\"number\":\"7\"},\"to\":{\"number\":\"0\"}}";
+    assert_eq!(ev, want, "{out}");
+}
+
+const ROW: &str =
+    "record Row\n  n as number\n\nrecord Wrap\n  inner as Row\n\nrecord Outer\n  wrap as Wrap\n\n";
+
+#[test]
+fn a_path_with_no_item_step_has_no_positions() {
+    let text = format!(
+        "{ROW}feature start\n  set o to Outer with wrap (Wrap with inner (Row with n 1))\n  \
+         set n of inner of wrap of o to 3\n"
+    );
+    let out = traced(&text);
+    let ev = out.lines().nth(1).unwrap();
+    let want = "{\"line\":12,\"event\":\"set\",\"name\":\"o\",\"target\":\"n of inner of wrap of o\",\
+                \"from\":{\"number\":\"1\"},\"to\":{\"number\":\"3\"}}";
+    assert_eq!(ev, want, "{out}");
+}
+
+#[test]
+fn a_field_of_an_item_of_an_item_records_both_positions() {
+    let text = "record Row\n  n as number\n\nfeature start\n  \
+                set g to list of (list of (Row with n 1), (Row with n 2))\n  \
+                set n of item 2 of item 1 of g to 9\n";
+    let out = traced(text);
+    let ev = out.lines().nth(1).unwrap();
+    let want = "{\"line\":6,\"event\":\"set\",\"name\":\"g\",\"target\":\"n of item 2 of item 1 of g\",\
+                \"positions\":[1,2],\"from\":{\"number\":\"2\"},\"to\":{\"number\":\"9\"}}";
+    assert_eq!(ev, want, "{out}");
+}
+
+#[test]
+fn a_position_that_fails_its_range_writes_no_set_event() {
+    let text = format!("{GRID}  set item 5 of item 1 of grid to 9\n");
+    let src = Source::new(&text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = check(&program, &src).types.expect("checks clean");
+    let m = lower_trace(&program, &types, &src).expect("lowers");
+    let o = crate::irsim::run(&m, "_start", b"");
+    assert_eq!(o.status, 2);
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(!out.contains("\"target\""), "{out}");
+    assert!(out.lines().last().unwrap().contains("\"fail\""), "{out}");
 }
 
 #[test]
