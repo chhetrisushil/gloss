@@ -92,7 +92,7 @@ impl Lowerer<'_> {
 
     /// Both texts are pushed for `text_equal`; `is not` flips its answer.
     fn compare_text(&mut self, negate: bool, left: &Expr, right: &Expr) -> Result<(), Diagnostic> {
-        self.read(left)?;
+        self.read_before(left, &[right])?;
         self.emit(Inst::Push(Reg::A));
         self.read(right)?;
         self.emit(Inst::Push(Reg::A));
@@ -120,7 +120,7 @@ impl Lowerer<'_> {
             None => self.expr_ty(left),
         };
         let desc = self.type_desc(&ty);
-        self.read(left)?;
+        self.read_before(left, &[right])?;
         self.emit(Inst::Push(Reg::A));
         self.read(right)?;
         self.emit(Inst::Push(Reg::A));

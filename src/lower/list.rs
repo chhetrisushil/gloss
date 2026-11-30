@@ -187,7 +187,7 @@ impl Lowerer<'_> {
 
     /// Whether working out `e` can run a feature: it holds a call, or the name of a feature
     /// that needs no input. Anything else only reads names and literals.
-    fn runs_code(&self, e: &Expr) -> bool {
+    pub fn runs_code(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Call { .. } => true,
             ExprKind::Name(_) => matches!(
