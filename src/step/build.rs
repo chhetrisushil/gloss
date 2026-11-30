@@ -147,6 +147,22 @@ impl Builder<'_> {
                 };
                 self.emit(&mut changes, Change::Output(out))?;
             }
+            Event::Ask { name, answer, .. } => {
+                self.at_top(&mut changes, line)?;
+                let at = Loc {
+                    root: Root::Frame(self.open()),
+                    name,
+                    path: vec![],
+                };
+                let old = self.model.value(&at).cloned();
+                let new = Value::Text(answer.clone());
+                self.emit(&mut changes, Change::Set { at, old, new })?;
+                let out = OutLine {
+                    text: answer,
+                    answer: true,
+                };
+                self.emit(&mut changes, Change::Output(out))?;
+            }
             _ => return Err(self.unhandled()),
         }
         // An enter and its leave belong to the caller; what is between them is one deeper.
@@ -219,6 +235,7 @@ mod tests {
     const ENTER: &str =
         r#"{"line":6,"event":"enter","feature":"double","inputs":{"n":{"number":"21"}}}"#;
     const LEAVE: &str = r#"{"line":6,"event":"leave","feature":"double","result":{"number":"42"}}"#;
+    const ASK: &str = r#"{"line":8,"event":"ask","name":"who","question":"Name?","answer":"Ann"}"#;
     const NESTED: &str =
         "feature inner\n  give 1\n\nfeature outer\n  give inner\n\nfeature start\n  show outer\n";
 
@@ -414,5 +431,51 @@ mod tests {
         assert!(matches!(step.changes[1], Change::Marker { new: None, .. }));
         assert!(matches!(step.changes[2], Change::Pop(_)));
         assert!(b.model.marks.is_empty());
+    }
+
+    fn text(s: &str) -> Value {
+        Value::Text(s.to_string())
+    }
+
+    #[test]
+    fn an_ask_adds_an_answer_line_and_a_text_variable() {
+        let t = timeline(&[ASK]).unwrap();
+        let m = replay_to(&t, 1);
+        let out = OutLine {
+            text: "Ann".to_string(),
+            answer: true,
+        };
+        assert_eq!(m.output, vec![out]);
+        assert_eq!(m.frames[0].vars, vec![("who".to_string(), text("Ann"))]);
+        assert_eq!(
+            t.steps[0].caption,
+            "line 8: the answer \"Ann\" goes into who"
+        );
+    }
+
+    #[test]
+    fn a_second_ask_replaces_the_variable_in_place() {
+        let again = ASK.replace("Ann", "Bo");
+        let t = timeline(&[ASK, &again]).unwrap();
+        assert_eq!(
+            replay_to(&t, 2).frames[0].vars,
+            vec![("who".to_string(), text("Bo"))]
+        );
+        assert!(matches!(&t.steps[1].changes[1],
+            Change::Set { old: Some(old), .. } if *old == text("Ann")));
+        // An input of the running call is replaced where it stands.
+        let enter = r#"{"line":6,"event":"enter","feature":"double","inputs":{"a":{"number":"1"},"b":{"number":"2"}}}"#;
+        let ask = ASK.replace("who", "a");
+        let t = timeline(&[enter, &ask]).unwrap();
+        let vars = replay_to(&t, 2).frames[1].vars.clone();
+        let b = ("b".to_string(), Value::Number("2".to_string()));
+        assert_eq!(vars, vec![("a".to_string(), text("Ann")), b]);
+    }
+
+    #[test]
+    fn a_trailing_newline_is_no_line_and_a_blank_line_is_unreadable() {
+        let trace = format!("{SHOW}\n{SHOW}\n");
+        assert_eq!(timeline_str(&trace).unwrap().steps.len(), 2);
+        fails(&format!("{SHOW}\n\n{SHOW}"), 2, ErrorKind::Unreadable);
     }
 }
