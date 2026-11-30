@@ -27,33 +27,33 @@ line 2: for each x in (list of 1, 2)
     push rax
     call list_new
     add rsp, 16
-    mov [rbp-48], rax
+    mov [rbp-40], rax
     movabs rax, 10000
     mov rcx, rax
-    mov rax, [rbp-48]
+    mov rax, [rbp-40]
     mov rax, [rax+16]
     mov [rax+0], rcx
     movabs rax, 20000
     mov rcx, rax
-    mov rax, [rbp-48]
+    mov rax, [rbp-40]
     mov rax, [rax+16]
     mov [rax+8], rcx
     movabs rcx, 2
-    mov rax, [rbp-48]
-    mov [rax+0], rcx
-    mov [rbp-56], rax
-    mov rax, [rbp-56]
-    mov [rbp-32], rax
-    movabs rax, 0
-    mov [rbp-40], rax
-  .L0:
     mov rax, [rbp-40]
-    mov rcx, [rbp-32]
+    mov [rax+0], rcx
+    mov [rbp-48], rax
+    movabs rax, 0
+    mov [rbp-32], rax
+  .L0:
+    mov rax, [rbp-48]
+    mov [rbp-56], rax
+    mov rax, [rbp-32]
+    mov rcx, [rbp-56]
     mov rcx, [rcx+0]
     cmp rax, rcx
     jge .L2
     shl rax, 3
-    mov rcx, [rbp-32]
+    mov rcx, [rbp-56]
     mov rcx, [rcx+16]
     add rax, rcx
     mov [rbp-16], rax               ; x
@@ -99,13 +99,13 @@ line 3: for each j from 1 to 2 (continued)
 line 2: for each x in (list of 1, 2) (continued)
   .L7:
   .L1:
-    mov rax, [rbp-40]
+    mov rax, [rbp-32]
     add rax, 1
-    mov [rbp-40], rax
+    mov [rbp-32], rax
     jmp .L0
   .L2:
     push rax
-    mov rax, [rbp-56]
+    mov rax, [rbp-48]
     push rax
     lea rax, [rip+desc_1]
     push rax
@@ -114,7 +114,7 @@ line 2: for each x in (list of 1, 2) (continued)
     call release
     add rsp, 24
     movabs rax, 0
-    mov [rbp-56], rax
+    mov [rbp-48], rax
     pop rax
 line 1: feature start (continued)
     mov rcx, [rbp-80]

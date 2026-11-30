@@ -1,11 +1,12 @@
 //! Lowering lists. A list is the address of a header `[count, capacity, items]`; `items` is
 //! the address of `capacity` 8-byte slots (see `ir::Desc`).
+use super::copy::path_of;
 use super::{Lowerer, Mode};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{Expr, ExprKind, Fact};
-use crate::check::Ty;
 use crate::check::rules::target_text;
+use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Data, Desc, Inst, IntOp, Reg, Shift};
 use crate::number::SCALE;
@@ -255,7 +256,9 @@ impl Lowerer<'_> {
         let early = positions.iter().rposition(|p| self.runs_code(p));
         let early = early.map_or(0, |last| last + 1);
         for position in positions.into_iter().take(early) {
-            if self.positions.contains_key(&position.id.0) {
+            if self.positions.contains_key(&position.id.0)
+                || self.fixed.contains_key(&position.id.0)
+            {
                 continue;
             }
             self.expr(position)?;
@@ -360,12 +363,56 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// `for each x in xs`: the list and the position live in hidden slots; each turn puts the
-    /// address of the item's slot at the position in `x` (D71), so reading `x` loads through it
-    /// and a change through `x` (`append 0 to row`, `add 1 to qty of line`) changes the list's
-    /// own item. The checker refuses to append to, set, clear or load the list, or replace one
-    /// of its items, while the loop walks it (M2-R34), so the list never moves, the address
-    /// cannot dangle, and the count is read afresh without risk.
+    /// Works out what a walk of `list` holds across statements, once, before the walk: a root
+    /// that no name holds (a call result, `shown`, a field of one) goes into an owned hidden temp,
+    /// released at the loop's exit, at `stop` and in teardown (P11), and every index of the path
+    /// that is not a literal goes into a hidden slot. Lowering the path afterwards loads those
+    /// slots, so a change in the body cannot move what the walk reads. A walked list that is not
+    /// an input's (an input cannot be changed) is made unique along its whole path, list
+    /// included, when `changed` says the body changes something.
+    fn fix_walk(&mut self, list: &Expr, changed: bool) -> Result<(), Diagnostic> {
+        let (root, named) = self.walk_root(list);
+        let input = matches!(self.types.names.get(&root.id), Some(NameKind::Input));
+        let stand_in = if named {
+            None
+        } else {
+            Some(self.hold_walk_root(root)?)
+        };
+        let mut steps = Vec::new();
+        let mut at = list;
+        while let ExprKind::Paren(of) | ExprKind::FieldOf { of, .. } | ExprKind::ItemOf { of, .. } =
+            &at.kind
+        {
+            steps.push(at);
+            at = &**of;
+        }
+        for step in steps.iter().rev() {
+            let ExprKind::ItemOf { position, .. } = &step.kind else {
+                continue;
+            };
+            if !matches!(position.kind, ExprKind::Number(_)) {
+                self.expr(position)?;
+                let slot = self.new_temp();
+                self.emit(Inst::StoreSlot(slot, Reg::A));
+                self.fixed.insert(position.id.0, slot);
+            }
+        }
+        if changed && !input {
+            let stand_in = stand_in.as_ref().map(|(id, name)| (*id, name.as_str()));
+            let path = path_of(list, stand_in).expect("a walked path is names, fields and items");
+            self.load_target(&path)?;
+        }
+        Ok(())
+    }
+
+    /// `for each x in xs`: the position lives in a hidden slot, and each turn works out the list
+    /// from its root and the indices held at the start (D71, P11), so the length is the list's
+    /// as it is then, even when a call in the body has replaced a block on its path. The turn
+    /// puts the address of the item's slot in `x`, so reading `x` loads through it and a change
+    /// through `x` (`append 0 to row`, `add 1 to qty of line`) changes the list's own item. The
+    /// checker refuses to append to, set, clear or load the list, or replace one of its items,
+    /// while the loop walks it (M2-R34), so the length never changes and the position stays in
+    /// range.
     pub fn for_each(
         &mut self,
         line: u32,
@@ -373,16 +420,16 @@ impl Lowerer<'_> {
         list: &Expr,
         body: &[Stmt],
     ) -> Result<(), Diagnostic> {
-        let (held, at) = (self.new_temp(), self.new_temp());
-        // A list that is not rooted at a name is released at the loop's exit (P11).
+        let at = self.new_temp();
         let mark = self.pending.len();
-        let changed = body_changes(body);
-        self.walked_list(list, changed)?;
-        self.emit(Inst::StoreSlot(held, Reg::A));
+        self.fix_walk(list, body_changes(body))?;
         self.emit(Inst::Const(Reg::A, 0));
         self.emit(Inst::StoreSlot(at, Reg::A));
         let (top, next, exit) = (self.new_label(), self.new_label(), self.new_label());
         self.emit(Inst::Mark(top));
+        self.expr(list)?;
+        let held = self.new_temp();
+        self.emit(Inst::StoreSlot(held, Reg::A));
         self.emit(Inst::LoadSlot(Reg::A, at));
         self.emit(Inst::LoadSlot(Reg::B, held));
         self.emit(Inst::Load {
