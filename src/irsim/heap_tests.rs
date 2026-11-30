@@ -304,6 +304,8 @@ fn a_box_and_nested_lists_are_reached_by_kind() {
     let at = |n: u64| 0x4000_0000_0000 + 64 * n;
     let mut put = |block: u64, words: &[u64]| {
         heap.allocated(block);
+        // Each block is held once, so its count is 1.
+        machine.memory.write(block - 8, 1);
         for (i, w) in words.iter().enumerate() {
             machine.memory.write(block + 8 * i as u64, *w as i64);
         }
@@ -380,4 +382,55 @@ fn an_entry_that_returns_is_checked() {
     let o = checked(&m, &mut Files::default());
     let want = "heap check: 1 blocks leaked, 0 freed while still held";
     assert_eq!((o.status, o.heap), (0, Some(want.to_string())));
+}
+
+/// A heap of blocks written by hand, each `(address, count, words)`, with the globals in `roots`
+/// pointing at blocks; the result of the check over it.
+fn hand_built(blocks: &[(u64, u64, &[u64])], roots: &[(Global, u64)]) -> Result<(), String> {
+    use crate::irsim::machine::Machine;
+    let m = Module::default();
+    let mut machine = Machine::new(&m);
+    let mut heap = Heap::default();
+    for (block, count, words) in blocks {
+        heap.allocated(*block);
+        machine.memory.write(block - 8, *count as i64);
+        for (i, w) in words.iter().enumerate() {
+            machine.memory.write(block + 8 * i as u64, *w as i64);
+        }
+    }
+    for (global, block) in roots {
+        let word = machine.memory.address_of(Data::Global(*global));
+        machine.memory.write(word, *block as i64);
+    }
+    machine.heap = Some(heap);
+    heap_check(&machine)
+}
+
+/// A live block whose count is not the number of references that reach it is reported, whether
+/// the count is one too high or one too low, and an immortal block is not.
+#[test]
+fn a_block_whose_count_is_not_its_references_is_reported() {
+    let at = |n: u64| 0x4000_0000_0000 + 64 * n;
+    let (list, items) = (at(1), at(2));
+    let want = "heap check: 0 blocks leaked, 0 freed while still held, \
+                1 with a count that is not the number of references";
+    let roots = [(Global::EqualWork, list)];
+    let list_words = [0, 4, items];
+    assert_eq!(
+        hand_built(&[(list, 1, &list_words), (items, 1, &[])], &roots),
+        Ok(())
+    );
+    // One too high: a count of 2 with one holder.
+    let high = hand_built(&[(list, 2, &list_words), (items, 1, &[])], &roots);
+    assert_eq!(high, Err(want.to_string()));
+    // One too low: a count of 1 with two holders.
+    let roots = [(Global::EqualWork, list), (Global::ShowWork, list)];
+    let low = hand_built(&[(list, 1, &list_words), (items, 1, &[])], &roots);
+    assert_eq!(low, Err(want.to_string()));
+    let two = hand_built(&[(list, 2, &list_words), (items, 1, &[])], &roots);
+    assert_eq!(two, Ok(()));
+    // An immortal block is never counted.
+    let roots = [(Global::EqualWork, list)];
+    let forever = hand_built(&[(list, 0xFFFF_FFFF, &list_words), (items, 1, &[])], &roots);
+    assert_eq!(forever, Ok(()));
 }
