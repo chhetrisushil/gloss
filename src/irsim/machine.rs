@@ -130,16 +130,22 @@ impl<'m> Machine<'m> {
             let what = if write { "write" } else { "read" };
             panic!("irsim: {what} of {len} bytes at {addr:#x} is outside mapped memory");
         }
-        // `alloc` and `free` write the link and header of a free block; nothing else may
-        // touch one. `retain` and `release` of a freed block are already reported by `used`
-        // as a block held after it was freed (R22), which reads its header.
+        // `alloc` and `free` write the link and header of a free block, and `retain` and `release`
+        // may touch the header word of the block they were passed (a stale one is reported by
+        // `used`, R22); nothing else may touch a freed block.
         let reads_freed = self.faults.walks_heap;
         if !reads_freed && (self.heap.as_ref()).is_some_and(|h| h.touches_freed(addr, len)) {
-            let name = self
-                .frames
-                .last()
-                .map(|f| self.module.functions[f.func].name.as_str());
-            if !matches!(name, Some("alloc" | "free" | "retain" | "release")) {
+            let frame = self.frames.last();
+            let name = frame.map(|f| self.module.functions[f.func].name.as_str());
+            let header_of_arg = frame
+                .and_then(|f| f.args.first())
+                .is_some_and(|&arg| len == 8 && addr == (arg as u64).wrapping_sub(8));
+            let allowed = match name {
+                Some("alloc" | "free") => true,
+                Some("retain" | "release") => header_of_arg,
+                _ => false,
+            };
+            if !allowed {
                 let what = if write { "store" } else { "load" };
                 panic!(
                     "irsim: {what} of {len} bytes at {addr:#x} touches a heap block that was freed and not handed out again (in {})",
