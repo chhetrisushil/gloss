@@ -1,0 +1,16 @@
+record Cell
+  value as number
+  next as Cell or nothing
+
+feature start
+  set head to nothing as Cell
+  for each i from 1 to 20000
+    set head to Cell with value i, next head
+  set cells to 0
+  for each round from 1 to 50
+    set cells to 0
+    set c to head
+    repeat while c is not nothing
+      add 1 to cells
+      set c to next of c
+  show cells
