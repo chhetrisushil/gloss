@@ -765,6 +765,15 @@ mod tests {
         }
     }
 
+    fn cond(line: u32, result: bool) -> Cond {
+        Cond {
+            line,
+            text: "x is 1".into(),
+            values: vec![("x".into(), num("1"))],
+            result,
+        }
+    }
+
     /// Applies `c`, checks the model changed, undoes it and checks the model is equal again.
     fn round_trip(mut m: Model, c: Change) {
         let before = m.clone();
@@ -852,6 +861,125 @@ mod tests {
                 new: num("2"),
             },
         );
+    }
+
+    #[test]
+    fn forget_round_trips_and_reinserts_in_place() {
+        let c = Change::Forget {
+            frame: 0,
+            index: 1,
+            name: "b".into(),
+            old: num("2"),
+        };
+        round_trip(base(), c);
+    }
+
+    #[test]
+    fn marker_set_replace_and_clear_round_trip() {
+        let at = var("a");
+        let mk = |old, new| Change::Marker {
+            frame: 0,
+            at: at.clone(),
+            old,
+            new,
+        };
+        round_trip(base(), mk(None, Some(1)));
+        let mut m = base();
+        m.set_mark(0, &at, Some(1));
+        round_trip(m.clone(), mk(Some(1), Some(2)));
+        round_trip(m, mk(Some(1), None));
+    }
+
+    #[test]
+    fn a_marker_removed_from_the_middle_comes_back_in_place() {
+        let mut m = base();
+        for name in ["a", "b", "c"] {
+            m.set_mark(0, &var(name), Some(1));
+        }
+        round_trip(
+            m,
+            Change::Marker {
+                frame: 0,
+                at: var("b"),
+                old: Some(1),
+                new: None,
+            },
+        );
+    }
+
+    #[test]
+    fn condition_output_and_fail_round_trip() {
+        round_trip(
+            base(),
+            Change::Condition {
+                old: None,
+                new: cond(3, true),
+            },
+        );
+        let mut m = base();
+        m.condition = Some(cond(3, true));
+        round_trip(
+            m,
+            Change::Condition {
+                old: Some(cond(3, true)),
+                new: cond(5, false),
+            },
+        );
+        let line = |t: &str| OutLine {
+            text: t.into(),
+            answer: false,
+        };
+        let mut m = base();
+        m.output.push(line("one"));
+        round_trip(m, Change::Output(line("two")));
+        round_trip(
+            base(),
+            Change::Fail(Failure {
+                failure: 2,
+                message: "boom".into(),
+            }),
+        );
+    }
+
+    #[test]
+    fn undo_in_reverse_order_restores_a_sequence() {
+        let mut m = base();
+        let start = m.clone();
+        let set = |name: &str, old: &str, new: &str| Change::Set {
+            at: var(name),
+            old: Some(num(old)),
+            new: num(new),
+        };
+        let changes = [
+            Change::Push(Frame {
+                feature: "f".into(),
+                call_line: Some(2),
+                vars: vec![],
+            }),
+            set("a", "1", "10"),
+            set("c", "3", "30"),
+            Change::Forget {
+                frame: 0,
+                index: 1,
+                name: "b".into(),
+                old: num("2"),
+            },
+            Change::Output(OutLine {
+                text: "hi".into(),
+                answer: true,
+            }),
+        ];
+        for c in &changes {
+            m.apply(c).unwrap();
+        }
+        assert_eq!(
+            m.frames[0].vars,
+            vec![("a".into(), num("10")), ("c".into(), num("30"))]
+        );
+        for c in changes.iter().rev() {
+            m.undo(c).unwrap();
+        }
+        assert_eq!(m, start);
     }
 
     #[test]
