@@ -1481,8 +1481,9 @@ fn a_trace_build_gives_each_made_variable_a_flag_slot_and_an_ask_sets_it() {
     assert_eq!(slots(&lowered(text).unwrap()), 2);
     let m = lowered_trace(text);
     let f = m.functions.iter().find(|f| f.name == "f_start").unwrap();
-    // x and y, their two flags, the set's new value and the ask's question.
-    assert_eq!(f.slots, 6);
+    // x and y, their two flags, and one hidden slot: the set's new value, which the ask's
+    // question takes over once the set ends.
+    assert_eq!(f.slots, 5);
     let code = function_text(f);
     assert!(code.contains("a = 1\n  slot 4 = a"), "{code}");
 }
@@ -1770,4 +1771,20 @@ fn a_show_of_a_record_passes_its_source_line() {
     let rec = "record B\n  n as number\n\nfeature start\n  set a to B with n 1\n  show a\n";
     let t = start_text(&lowered(rec).unwrap());
     assert!(t.contains("a = 6\n  push a\n  call show_value"), "{t}");
+}
+
+#[test]
+fn a_recursive_feature_that_changes_a_record_keeps_a_small_frame() {
+    // M8a ran this to 90 000 calls deep; hidden slots that were never given back made the frame
+    // bigger and the depth limit smaller (D66). Slots: `t`, `v`, and a few hidden ones.
+    let text = "record Node\n  value as number\n  left as Node or nothing\n\n\
+                feature deepen\n  needs n as number\n  if n is 0\n    give 0\n  \
+                set t to Node with value n, left nothing\n  \
+                set left of t to Node with value 1, left nothing\n  \
+                if left of t is not nothing\n    set value of left of t to 2\n  \
+                set v to deepen with n - 1\n  give v + value of t\n\n\
+                feature start\n  set r to deepen with 90000\n  show r\n";
+    let m = lowered(text).unwrap();
+    let deepen = m.functions.iter().find(|f| f.name == "f_deepen").unwrap();
+    assert!(deepen.slots <= 6, "{} slots", deepen.slots);
 }

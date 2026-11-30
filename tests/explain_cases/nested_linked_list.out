@@ -7,14 +7,12 @@ feature start (line 5)
 line 5: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 48
-    mov [rbp-48], rcx
+    sub rsp, 32
+    mov [rbp-32], rcx
     xor rdx, rdx
     mov [rbp-8], rdx                ; head
     mov [rbp-16], rdx               ; c
     mov [rbp-24], rdx
-    mov [rbp-32], rdx
-    mov [rbp-40], rdx
 line 6: set head to nothing as Cell
     movabs rax, 0
     mov rcx, rax
@@ -66,10 +64,10 @@ line 8: set head to Cell with value 2, next head
     push rax
     call alloc
     add rsp, 16
-    mov [rbp-32], rax
+    mov [rbp-24], rax
     movabs rax, 20000
     mov rcx, rax
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     mov [rax+0], rcx
     mov rax, [rbp-8]                ; head
     push rax
@@ -78,9 +76,9 @@ line 8: set head to Cell with value 2, next head
     add rsp, 8
     pop rax
     mov rcx, rax
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     mov [rax+8], rcx
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     mov rcx, rax
     mov rax, [rbp-8]                ; head
     mov [rbp-8], rcx                ; head
@@ -98,10 +96,10 @@ line 9: set head to Cell with value 1, next head
     push rax
     call alloc
     add rsp, 16
-    mov [rbp-40], rax
+    mov [rbp-24], rax
     movabs rax, 10000
     mov rcx, rax
-    mov rax, [rbp-40]
+    mov rax, [rbp-24]
     mov [rax+0], rcx
     mov rax, [rbp-8]                ; head
     push rax
@@ -110,9 +108,9 @@ line 9: set head to Cell with value 1, next head
     add rsp, 8
     pop rax
     mov rcx, rax
-    mov rax, [rbp-40]
+    mov rax, [rbp-24]
     mov [rax+8], rcx
-    mov rax, [rbp-40]
+    mov rax, [rbp-24]
     mov rcx, rax
     mov rax, [rbp-8]                ; head
     mov [rbp-8], rcx                ; head
@@ -198,7 +196,7 @@ line 5: feature start (continued)
     push rax
     call release
     add rsp, 24
-    mov rcx, [rbp-48]
+    mov rcx, [rbp-32]
     mov rsp, rbp
     pop rbp
     ret

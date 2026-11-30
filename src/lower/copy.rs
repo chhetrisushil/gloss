@@ -156,7 +156,7 @@ impl Lowerer<'_> {
             Some(Some(ty @ (Ty::Text | Ty::Record(_) | Ty::List(_) | Ty::Maybe(_)))) => ty.clone(),
             _ => return,
         };
-        let slot = self.new_temp();
+        let slot = self.new_hold();
         self.emit(Inst::StoreSlot(slot, Reg::A));
         self.pending.push((slot, ty));
     }
@@ -200,7 +200,7 @@ impl Lowerer<'_> {
             _ => return,
         };
         self.take_reference(e);
-        let slot = self.new_temp();
+        let slot = self.new_hold();
         self.emit(Inst::StoreSlot(slot, Reg::A));
         self.pending.push((slot, ty));
     }
@@ -264,7 +264,7 @@ impl Lowerer<'_> {
     /// through it can name it as a variable. Gives the root's expression id and that name.
     pub fn hold_walk_root(&mut self, root: &Expr) -> Result<(u32, String), Diagnostic> {
         self.own(root)?;
-        let held = self.new_temp();
+        let held = self.new_hold();
         self.emit(Inst::StoreSlot(held, Reg::A));
         let ty = self.expr_ty(root);
         self.pending.push((held, ty.clone()));

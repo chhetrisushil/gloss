@@ -6,16 +6,14 @@ feature start (line 7)
 line 7: feature start
     push rbp
     mov rbp, rsp
-    sub rsp, 64
-    mov [rbp-64], rcx
+    sub rsp, 48
+    mov [rbp-48], rcx
     xor rdx, rdx
     mov [rbp-8], rdx                ; product
     mov [rbp-16], rdx
     mov [rbp-24], rdx
     mov [rbp-32], rdx
     mov [rbp-40], rdx
-    mov [rbp-48], rdx
-    mov [rbp-56], rdx
 line 8: load products
     lea rax, [rip+text_0]           ; "products.csv\u{0000}"
     push rax
@@ -46,19 +44,19 @@ line 8: load products
     add rsp, 24
 line 9: for each product in products
     movabs rax, 0
-    mov [rbp-32], rax
+    mov [rbp-24], rax
   .L0:
     lea rax, [rip+tables]
     mov rax, [rax+0]
     mov rax, [rax+0]
-    mov [rbp-40], rax
-    mov rax, [rbp-32]
-    mov rcx, [rbp-40]
+    mov [rbp-16], rax
+    mov rax, [rbp-24]
+    mov rcx, [rbp-16]
     mov rcx, [rcx+0]
     cmp rax, rcx
     jge .L2
     shl rax, 3
-    mov rcx, [rbp-40]
+    mov rcx, [rbp-16]
     mov rcx, [rcx+16]
     add rax, rcx
     mov [rbp-8], rax                ; product
@@ -66,20 +64,20 @@ line 10: show price of product
     lea rax, [rip+tables]
     mov rax, [rax+0]
     mov rax, [rax+0]
-    mov [rbp-48], rax
-    mov rax, [rbp-32]
+    mov [rbp-32], rax
+    mov rax, [rbp-24]
     add rax, 1
     movabs rcx, 10000
     imul rax, rcx
-    mov [rbp-56], rax
-    mov rax, [rbp-32]
-    mov rcx, [rbp-48]
+    mov [rbp-40], rax
+    mov rax, [rbp-24]
+    mov rcx, [rbp-32]
     mov rcx, [rcx+0]
     cmp rax, rcx
     jge .L3                         ; failure 2: there is no item … in products; it has …
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     shl rax, 3
-    mov rcx, [rbp-48]
+    mov rcx, [rbp-32]
     mov rcx, [rcx+16]
     add rax, rcx
     mov [rbp-8], rax                ; product
@@ -94,13 +92,13 @@ line 10: show price of product
     add rsp, 8
 line 9: for each product in products (continued)
   .L1:
-    mov rax, [rbp-32]
+    mov rax, [rbp-24]
     add rax, 1
-    mov [rbp-32], rax
+    mov [rbp-24], rax
     jmp .L0
 line 7: feature start (continued)
   .L2:
-    mov rcx, [rbp-64]
+    mov rcx, [rbp-48]
     mov rsp, rbp
     pop rbp
     ret
@@ -116,7 +114,7 @@ failure 2, line 10
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-56]
+    mov rax, [rbp-40]
     push rax
     call err_number
     add rsp, 8
@@ -132,12 +130,12 @@ failure 2, line 10
     push rax
     call err_text
     add rsp, 8
-    mov rax, [rbp-48]
+    mov rax, [rbp-32]
     mov rax, [rax+0]
     push rax
     call err_int
     add rsp, 8
-    mov rax, [rbp-48]
+    mov rax, [rbp-32]
     mov rax, [rax+0]
     movabs rcx, 1
     cmp rax, rcx

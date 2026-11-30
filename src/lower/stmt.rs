@@ -26,9 +26,10 @@ impl Lowerer<'_> {
 
     /// Lowers `s`, then releases the owned values it read and did not store.
     fn stmt(&mut self, s: &Stmt) -> Result<(), Diagnostic> {
-        let mark = self.pending.len();
+        let (mark, temps) = (self.pending.len(), self.scope_temps.len());
         self.stmt_kind(s)?;
         self.release_pending(mark);
+        self.free_temps(temps);
         Ok(())
     }
 
