@@ -1,7 +1,7 @@
 # Gloss v0 compiler - design spec
 
 - **Date:** 2026-11-22
-- **Status:** built (milestones 1 to 7 and 8a, section 6); milestone 8b designed (section 4.12)
+- **Status:** built (milestones 1 to 8, section 6)
 - **Context:** Implements the language defined in `spec/v0.md` (the *language spec*). This document decides *how* the compiler is built. Where the two disagree about the language, the language spec wins. Where they disagree about the implementation, this document wins.
 - **Plans:** `docs/plans/2026-11-22-compiler-m1-front-end.md` (milestone 1). Milestone 2: `docs/plans/2026-11-23-compiler-m2-codegen.md`. Milestone 3: `docs/plans/2026-11-24-compiler-m3-tables-files.md`. Milestone 4: `docs/plans/2026-11-24-compiler-m4-tests.md`. Later milestones get their own plans.
 
@@ -94,9 +94,9 @@ Non-goals (and why):
 | D70 | How do copy, equal and show work at any depth? | As loops over an explicit work list (a list block on the heap), never by recursion. Values form no cycles, so the list always empties. `show` writes nested open forms in parentheses and prints `nothing`. | Runtime routines never recurse (section 4.6): only feature calls check the stack limit. |
 | D71 | How is a deep change lowered? | The path gives the address of its slot: root, then each field and item, with the usual item-position failure at each step. The change reads and writes through that address. `append` takes the address of the list header, which never moves. A loop variable is the address of the current item's slot, so `append 0 to row` changes the walked list. | One lowering for every change form at every depth. In M8a nothing is shared, so writing in place is safe. |
 | D72 | How do trace and test show nested values? | Trace writes nested value forms, `nothing` as `{"nothing":"Cell"}`, and a change below the top level as `set` with `target`, the path as Gloss writes it (spec §17). The narrator says `line 6: item 2 of item 1 of grid becomes 9`. `expect` uses the deep `equal_values`. | Spec §17. |
-| D73 | How is memory counted and freed (M8b)? | Every heap block gets an 8-byte header: size class and reference count. Text constants carry an immortal count. Stores, call arguments and building take a reference; overwriting a slot, leaving a feature and dropping a temporary release one; a just-built value moves in without one. `release` to 0 frees the block and releases its children by descriptor through a work list (D70). No cycle collector: values form no cycles. | Spec §17: copies are cheap and memory is freed. Counting suits values without cycles. |
-| D74 | How do copies stay cheap (M8b)? | `set b to a` retains. Before a change through a path, each block along it whose count is above 1 is replaced by a one-level copy that retains its children, so the changed spot has one owner along the whole path. A list walked by `for each` is made unique before the walk when the body changes it through the loop variable. | Copy-on-change keeps every value its own copy (spec §4) while sharing until a change. |
-| D75 | Which allocator (M8b)? | Size classes in powers of two from 16 bytes to 4 KiB, with a free list each; larger blocks on one first-fit free list. Memory still comes from the OS in 64 MiB pieces and is never returned to it. | Simple, no recursion, and enough for programs that rebuild trees. |
+| D73 | How is memory counted and freed (M8b)? | Every heap block gets an 8-byte header: size class and reference count (As built, M8b: the header holds the whole size in 8-byte units, not a class). Text constants carry an immortal count. Stores, call arguments and building take a reference; overwriting a slot, leaving a feature and dropping a temporary release one; a just-built value moves in without one (As built, M8b-R30, R33: call arguments are borrowed, except one rooted at a table, which is retained around the call, as is any table-rooted operand held while a later part of the expression can run code). `release` to 0 frees the block and releases its children by descriptor through a work list (D70). No cycle collector: values form no cycles. | Spec §17: copies are cheap and memory is freed. Counting suits values without cycles. |
+| D74 | How do copies stay cheap (M8b)? | `set b to a` retains. Before a change through a path, each block along it whose count is above 1 is replaced by a one-level copy that retains its children, so the changed spot has one owner along the whole path. A list walked by `for each` is made unique before the walk when the body changes it through the loop variable (As built, M8b-R28: replaced; a walk works out its path's positions once and finds the list and the loop variable again at each use, so a change through the loop variable is an ordinary path change). | Copy-on-change keeps every value its own copy (spec §4) while sharing until a change. |
+| D75 | Which allocator (M8b)? | Size classes in powers of two from 16 bytes to 4 KiB, with a free list each; larger blocks on one first-fit free list (As built, M8b-R39, R41: a free large block over twice the request is split, and only the requested bytes are zeroed). Memory still comes from the OS in 64 MiB pieces and is never returned to it. | Simple, no recursion, and enough for programs that rebuild trees. |
 | D76 | How is M8 tested and reviewed? | The spec guard drops its section 17 cut, so section 17's programs run as cases. New run, test, trace, explain and flowchart cases with raised sweep floors; every section 17 message as an exact-string unit test; each task names the wrong implementation its negative test catches. M8b adds an `irsim` heap check (live blocks at exit equal what the values hold) and memory-limit cases that fail on M8a's allocator. The first reviews of narrowing, the work-list routines, the allocator and the counting and copy-on-change lowering are on the top tier, as is each part's final review. | M8a's cases are M8b's guard (D66). |
 
 ## 3. Rejected alternatives
@@ -204,12 +204,12 @@ Table paths are the only security boundary in M1. The checker rejects absolute p
 - The IR has a text form, used by unit tests and a developer dump.
 
 **Data.**
-- Read-only: text constants (length, then bytes), failure messages, and type descriptors. A record's descriptor holds its name and its fields' names and descriptors; a list's holds its item's descriptor.
+- Read-only: text constants (an immortal header, length, then bytes; As built, M8b), failure messages, and type descriptors. A record's descriptor holds its name and its fields' names and descriptors; a list's holds its item's descriptor.
 - Read-write: the memory pointers, the stack limit, a 4 KiB output buffer and an input buffer.
-- `show_value`, `copy_value` and `equal_values` work from the descriptors.
+- `show_value`, `equal_values`, `release` and `unique` work from the descriptors (`copy_value` is gone since M8b).
 
 **Runtime rules.** The language-visible rules (copies, `ask`, failure messages) are in the language spec: §7, §10 and §12.
-- **Memory** comes from the OS in 64 MiB pieces, or larger for one big request. It is placed one value after another, 8-byte aligned, and never freed. A refusal is failure 10.
+- **Memory** comes from the OS in 64 MiB pieces, or larger for one big request. Each block has a header with its reference count and size; a block is freed when its count reaches 0 and reused through size-class free lists (M8b, D73 to D75). Memory is never returned to the OS. A refusal is failure 10.
 - **Stack.** The limit is measured from the top of the initial stack: the entry code saves the stack pointer at `argc`, and `_start` walks argv, envp and the auxiliary vector to `AT_EXECFN`, the executable's name, the highest string; its end rounded up to a page is the top (the entry stack pointer's own position is the fallback when the vector has no `AT_EXECFN`). The limit is that top minus the stack size (from `getrlimit`; 8 MiB if unlimited, capped at 1 GiB), plus a 64 KiB margin. Every feature call checks it (failure 10), so a large environment cannot make deep recursion fault. Runtime routines never recurse.
 - **Output** is buffered (4 KiB). It is flushed when full, before `ask` reads, before a failure message and at exit. A failed write ends the program with status 2 and no message; writing to a closed pipe ends it by SIGPIPE instead, as is usual on Unix.
 
@@ -1011,3 +1011,46 @@ The milestone ledger (every ruling, review record and carry) is kept in `.superp
 **Process notes:** the 8 GB machine became unusable under parallel builds; from Task 14 on, builds ran with 2 jobs and 2 test threads, one agent at a time, and OrbStack was stopped between full gates (R31, R32, R35). Tasks 1, 2, 5, 7, 8, 12 to 20 went over the 200-line cap and were split.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-11-28-compiler-m8a-nested-values/progress.md`.
+
+### Milestone 8b (nested values, memory), finished 2026-11-30
+
+**What shipped:**
+- **Block headers (D73, P1, P2).** Every heap block starts with one header word: its reference count in bits 0–31 and its whole size in 8-byte units in bits 32–63. A count of `0xFFFF_FFFF` is immortal. Text constants in rodata are `[header (immortal, size 0)][length][bytes]`, so a constant and a heap text are read the same way. A list's items block has count 1 and belongs to its header (P5).
+- **The allocator (D75, P3, P4).** Nine size classes from 16 bytes to 4 KiB, each with a free list, and one first-fit `FreeLarge` list above that. `alloc` zeroes only the requested bytes. A free large block is used only when it is at most twice the request; a bigger one is split, the front handed out and the tail put back on `FreeLarge` (final review I1, R41). `free` is a leaf routine. Memory still comes from the OS by `mmap` and is never returned to it; failing to grow is failure 10.
+- **Counting (D73, P6–P9).** `retain` and `release(value, desc, line)` work from descriptors. `release` walks a work list (`ReleaseWork`) and never calls itself, with a fast path for 0, immortal blocks and counts above 1. Lowering tracks whether an expression's value is owned or borrowed (`ownership`, `own`). A store takes a reference; a just-built value moves in. An overwrite stores the new value, then releases the old one (P7). Inputs are borrowed, `give` hands over +1, and teardown releases every owned local before every `Return` (P8). Hidden temps hold intermediate owned values and are released when their statement ends. A statement gives its hidden slots back when it ends, so frames are no larger than M8a's (final review I2).
+- **Copy on change (D74, P10).** `set b to a` shares. Before a change through a path, `unique` and `unique_block` replace each block along it whose count is above 1 with a one-level copy that retains its children, so the changed spot has one owner. `copy_value` and its `CopyWork` global are gone (T13).
+- **Loops (P11, R25, R27, R28, R31, R32).** A walk works out its path's positions once, into hidden slots, before it starts. At each turn and each use it finds the walked list and the loop variable (item `at`) again from them, so it holds no list or item address across a statement. A change through the loop variable is an ordinary path change. Each use checks `at` against the list's count and fails as failure 2. The checker refuses that case, so the check is a guard. A position is spilled to a slot only when a later step on the path can run code (R31).
+- **The irsim heap check (P12, R22, final review M1, M2).** irsim records every block that `alloc` hands out and `free` takes back. At an exit with status 0, the blocks reached from the roots must be exactly the live ones, and each live block's count must equal the references the walk finds. Immortal blocks are exempt. A `retain` or `release` of a freed block counts as "freed while still held". Any load or store into a freed block that has not been handed out again fails at once. `alloc` and `free` are exempt, and so is the header word of the block passed to `retain` or `release`. The check runs on every irsim run and sweep. Its message is `heap check: N blocks leaked, M freed while still held`, and a test child's line names its test.
+
+**Pull request.** One PR (R42: the owner chose a single PR, as for M8a), rebase-merged so its commits land on `main` one by one. Each commit was made on its own branch of at most 200 changed lines and 10 files (`m8b/t01a-…` to `m8b/final-j-as-built`), except T13's deletion of `copy_value` (R35). Before the push every commit passed fmt, clippy and the unit tests on its own, and the tip passed the full gate (R11). Commits from `t11a` to `t12f` still have the stale-loop-variable sharing that `t12g` closes (R27); bisecting inside that range lands on it.
+
+**Deviations from D73 to D76 and section 4.12** (rulings R1 ... R41 in the ledger):
+- **The header holds a size, not a class (D73).** A size in 8-byte units serves classes and large blocks alike.
+- **Call arguments are borrowed, except table-rooted ones (P8, R30, R33).** A table outlives no frame: a callee can clear or replace it. So an argument rooted at a table is retained around the call. So is any table-rooted operand held while a later part of the same expression can run code, such as an `is` comparison or a trace `show`.
+- **Unique-before-walk is replaced by re-derived walks (D74, R25, R28).** T11 made a walked list unique before the walk. T12 replaced that with re-deriving the list and loop variable at each use, which also fixes changes made by another route during the walk.
+- **Splitting large blocks (D75).** The plan said no splitting. The final review found that whole-block reuse made one program about 100 times slower, so reuse is capped at twice the request and bigger blocks are split (R39, R41).
+- **Visible changes the rulings accepted (D66).**
+  - A position that calls a feature is now worked out before any container on its path is loaded (R29). A call that changes the table is therefore seen, where M8a read the old list, and the order of calls and failures along such a path changed.
+  - The checker now counts a zero-input feature name as a call (R32), in a walk's body and in the cycle check. It refuses programs that change a walked table through one; M8a ran them, reading stale or freed data. M2-R34 already forbade them.
+- **Memory-limit proof (D76, R36, R37).** The local runner ignores `ulimit -v`, so the `.ulimit` cases are enforced only on an x86-64 Linux runner. The proof that M8a runs out is peak resident memory: M8a reaches 2332 MiB (`memory_rebuild`), 1077 MiB (`memory_tree`), and is killed at the VM's limit (`memory_share`, `memory_walk`). M8b stays at or below 7 MiB on all four. `memory_tree` runs 600 000 rounds (the brief said 50 000, which stayed under the limit on M8a) and `memory_rebuild` 100 000.
+
+**Limits of the heap check:**
+- It runs only in irsim and only at an exit with status 0. A native run, or a failing one, is unchecked.
+- A stale second free, after the freed block's address has been handed out again, is undetectable without per-block generations (R15).
+- `TestState`'s shown text is walked as one block, so a count error inside it would go unseen.
+
+**Tests:** run cases 166, test cases 20, trace cases 50, explain cases 15, flowchart cases 7. The unit tests in `src/` grew from 1182 to 1318. Each task's bugs were seen failing first. The final review's freed-access check found no freed read in any program across every sweep.
+
+**Final review.** Opus, over the whole milestone: "needs fixes", with no Critical finding and no memory-safety bug.
+- Two Important findings: whole-block reuse could be about 100 times slower, and frames grew, so a 90 000-deep recursion that M8a runs failed.
+- Five Minor findings.
+- All were fixed (R39). A Sonnet re-review confirmed them and raised four Minors, which were fixed too (R41) and re-reviewed.
+
+**Known limits:** memory is never returned to the OS. A freed block's tail is not merged with its neighbours, so a fragmented `FreeLarge` list is scanned linearly.
+
+**Process notes:**
+- Several agents left wait loops or reported before their cargo runs had finished. From T1 on, every dispatch forbids wait loops and background runs (R6, R10).
+- The auto-mode classifier denied a few `sleep` and log-reading commands. Each agent stopped, and nothing was worked around.
+- Intermediate branches rewritten by fix rounds were re-gated at merge time (R11).
+
+The milestone ledger is kept in `~/.gloss/ledgers/2026-11-29-compiler-m8b-memory/progress.md`.
