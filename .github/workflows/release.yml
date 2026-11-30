@@ -42,7 +42,8 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $want"
             exit 1
           fi
-      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.targets }}
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup target add ${{ matrix.targets }}
       - name: Build, smoke-test and pack each target
         shell: bash
         run: |
