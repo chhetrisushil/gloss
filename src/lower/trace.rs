@@ -271,7 +271,8 @@ impl Lowerer<'_> {
     }
 
     /// Writes the `file` event of `action` on table `index`, once it has succeeded: the table's
-    /// name, its file's display name and the row count read from the table's list.
+    /// name, its file's display name and the row count read from the table's list. A `load` also
+    /// carries the loaded rows as `values`, a list of the table's record.
     pub(super) fn file_event(&mut self, index: usize, action: &str) {
         if self.mode != Mode::Trace {
             return;
@@ -281,9 +282,10 @@ impl Lowerer<'_> {
             .tables()
             .nth(index)
             .expect("a table of that index");
-        let (name, path) = (
+        let (name, path, record) = (
             table.name.clone(),
             crate::permissions::display_name(&table.path),
+            table.record.clone(),
         );
         let rows = self.new_temp();
         self.load_table(index);
@@ -293,6 +295,11 @@ impl Lowerer<'_> {
             offset: 0,
         });
         self.emit(Inst::StoreSlot(rows, Reg::A));
+        let list = self.new_temp();
+        if action == "load" {
+            self.load_table(index);
+            self.emit(Inst::StoreSlot(list, Reg::A));
+        }
         self.ev_open(self.line, "file");
         self.ev_key("table");
         self.ev_fixed_text(&name);
@@ -302,6 +309,11 @@ impl Lowerer<'_> {
         self.ev_fixed_text(action);
         self.ev_key("rows");
         self.ev_int_from_slot(rows);
+        if action == "load" {
+            let ty = Ty::List(Box::new(Ty::Record(record)));
+            self.ev_key("values");
+            self.ev_value_from_slot(list, &ty);
+        }
         self.ev_close();
     }
 
