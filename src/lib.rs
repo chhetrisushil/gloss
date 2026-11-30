@@ -17,6 +17,7 @@ pub mod parser;
 pub mod permissions;
 pub mod runtime;
 pub mod source;
+pub mod step;
 pub mod target;
 #[cfg(test)]
 mod testing;
