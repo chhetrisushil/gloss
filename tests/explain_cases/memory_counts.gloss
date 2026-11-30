@@ -1,0 +1,11 @@
+record Item
+  size as number
+
+feature keep
+  needs x as Item
+  give x
+
+feature start
+  set a to Item with size 1
+  set b to a
+  set a to keep with b
