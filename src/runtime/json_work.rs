@@ -1,7 +1,6 @@
 //! Writing a typed JSON value of any depth, on a work list (D70): the trace twin of `show_value`.
 
-use super::asm::Asm;
-use super::asm::load;
+use super::asm::{Asm, load};
 use super::values::out_const;
 use super::values::{ENTRY_SHOW, kind_of, pop_work, push_resume, push_show};
 use super::values::{field, field_name, item};

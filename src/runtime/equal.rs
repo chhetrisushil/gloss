@@ -1,8 +1,7 @@
 //! Comparing two values of one type by its descriptor (see `ir::Desc`), at any depth. Nothing
 //! here recurses: `equal_values` keeps its pending pairs on a work list (`work.rs`).
 
-use super::asm::Asm;
-use super::asm::{element, load};
+use super::asm::{Asm, element, load};
 use crate::ir::Cond::{Eq, Ge, Gt, Ne};
 use crate::ir::Reg::{A, B};
 use crate::ir::{Data, Function, Global, Inst::*, Label};
