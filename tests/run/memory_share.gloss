@@ -1,0 +1,10 @@
+feature start
+  set a to empty list of number
+  for each i from 1 to 10000
+    append i to a
+  set shares to 0
+  set b to a
+  for each round from 1 to 100000
+    set b to a
+    add 1 to shares
+  show count of b, " ", shares

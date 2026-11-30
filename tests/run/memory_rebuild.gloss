@@ -1,0 +1,13 @@
+feature build
+  needs n as number
+  set xs to empty list of number
+  for each i from 1 to n
+    append i to xs
+  give xs
+
+feature start
+  set tail to 0
+  for each round from 1 to 200000
+    set xs to build with 1000
+    set tail to last of xs
+  show tail
