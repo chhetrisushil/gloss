@@ -268,6 +268,73 @@ impl Model {
         }
     }
 
+    /// Applies a change going forward.
+    pub fn apply(&mut self, c: &Change) -> Result<(), String> {
+        match c {
+            Change::Line { new, .. } => self.cursor = new.clone(),
+            Change::Push(f) => self.frames.push(f.clone()),
+            Change::Pop(_) => self.pop_frame()?,
+            Change::Set { at, new, .. } => self.put(at, Some(new.clone()))?,
+            Change::Forget {
+                frame, index, name, ..
+            } => {
+                let vars = self.vars_of(*frame)?;
+                if vars.get(*index).is_none_or(|(k, _)| k != name) {
+                    return Err(format!("no {name}"));
+                }
+                vars.remove(*index);
+            }
+            Change::Marker { frame, at, new, .. } => self.set_mark(*frame, at, *new),
+            Change::Condition { new, .. } => self.condition = Some(new.clone()),
+            Change::Output(o) => self.output.push(o.clone()),
+            Change::Fail(f) => self.fail = Some(f.clone()),
+        }
+        Ok(())
+    }
+
+    /// Takes a change back; after `apply(c)` it gives a model `==` to the one before.
+    pub fn undo(&mut self, c: &Change) -> Result<(), String> {
+        match c {
+            Change::Line { old, .. } => self.cursor = old.clone(),
+            Change::Push(_) => self.pop_frame()?,
+            Change::Pop(f) => self.frames.push(f.clone()),
+            Change::Set { at, old, .. } => self.put(at, old.clone())?,
+            Change::Forget {
+                frame,
+                index,
+                name,
+                old,
+            } => {
+                let vars = self.vars_of(*frame)?;
+                if *index > vars.len() {
+                    return Err(format!("no place for {name}"));
+                }
+                vars.insert(*index, (name.clone(), old.clone()));
+            }
+            Change::Marker { frame, at, old, .. } => self.set_mark(*frame, at, *old),
+            Change::Condition { old, .. } => self.condition = old.clone(),
+            Change::Output(_) => {
+                self.output.pop().ok_or("no output to remove")?;
+            }
+            Change::Fail(_) => self.fail = None,
+        }
+        Ok(())
+    }
+
+    fn pop_frame(&mut self) -> Result<(), String> {
+        self.frames
+            .pop()
+            .map(drop)
+            .ok_or("no frame to remove".into())
+    }
+
+    fn vars_of(&mut self, frame: usize) -> Result<&mut Vec<(String, Value)>, String> {
+        match self.frames.get_mut(frame) {
+            Some(f) => Ok(&mut f.vars),
+            None => Err(format!("no frame {frame}")),
+        }
+    }
+
     /// Sets (`Some`) or clears (`None`) the mark at `(frame, at)`, keeping `marks` sorted.
     pub fn set_mark(&mut self, frame: usize, at: &Loc, item: Option<usize>) {
         debug_assert!(
@@ -688,5 +755,115 @@ mod tests {
         }
         m.put(&item("e", 1), Some(num("4"))).unwrap();
         assert_eq!(m.frames[0].vars[1].1, Value::List(vec![num("4")]));
+    }
+
+    fn cursor(line: u32, feature: &str) -> Cursor {
+        Cursor {
+            line,
+            feature: feature.into(),
+            end: false,
+        }
+    }
+
+    /// Applies `c`, checks the model changed, undoes it and checks the model is equal again.
+    fn round_trip(mut m: Model, c: Change) {
+        let before = m.clone();
+        m.apply(&c).unwrap();
+        assert_ne!(m, before, "apply changed nothing");
+        m.undo(&c).unwrap();
+        assert_eq!(m, before);
+    }
+
+    fn base() -> Model {
+        with_vars(&[("a", num("1")), ("b", num("2")), ("c", num("3"))])
+    }
+
+    #[test]
+    fn line_round_trips() {
+        let new = cursor(9, "start");
+        round_trip(
+            base(),
+            Change::Line {
+                old: cursor(1, "start"),
+                new,
+            },
+        );
+    }
+
+    #[test]
+    fn push_and_pop_round_trip() {
+        let f = Frame {
+            feature: "f".into(),
+            call_line: Some(4),
+            vars: vec![("p".into(), num("8"))],
+        };
+        round_trip(base(), Change::Push(f));
+        let mut m = base();
+        m.frames.push(Frame {
+            feature: "f".into(),
+            call_line: Some(4),
+            vars: vec![("p".into(), num("8")), ("q".into(), num("9"))],
+        });
+        let top = m.frames[1].clone();
+        round_trip(m, Change::Pop(top));
+    }
+
+    #[test]
+    fn a_pop_gives_the_frame_back_exactly() {
+        let mut m = base();
+        m.frames.push(Frame {
+            feature: "f".into(),
+            call_line: Some(4),
+            vars: vec![("p".into(), num("8")), ("q".into(), num("9"))],
+        });
+        let c = Change::Pop(m.frames[1].clone());
+        let before = m.clone();
+        m.apply(&c).unwrap();
+        assert_eq!(m.frames.len(), 1);
+        m.undo(&c).unwrap();
+        assert_eq!(m.frames[1].vars, before.frames[1].vars);
+        assert_eq!(m.frames[1].call_line, Some(4));
+    }
+
+    #[test]
+    fn set_round_trips_replace_create_and_append() {
+        round_trip(
+            base(),
+            Change::Set {
+                at: var("a"),
+                old: Some(num("1")),
+                new: num("5"),
+            },
+        );
+        round_trip(
+            base(),
+            Change::Set {
+                at: var("fresh"),
+                old: None,
+                new: num("5"),
+            },
+        );
+        let m = with_vars(&[("l", Value::List(vec![num("1")]))]);
+        round_trip(
+            m,
+            Change::Set {
+                at: item("l", 2),
+                old: None,
+                new: num("2"),
+            },
+        );
+    }
+
+    #[test]
+    fn apply_reports_a_missing_variable() {
+        let mut m = base();
+        let before = m.clone();
+        let c = Change::Set {
+            at: item("nope", 1),
+            old: None,
+            new: num("1"),
+        };
+        assert_eq!(m.apply(&c), Err("no nope".to_string()));
+        assert_eq!(m, before);
     }
 }
