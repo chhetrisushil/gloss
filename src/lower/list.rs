@@ -3,10 +3,10 @@
 use super::copy::path_of;
 use super::{Lowerer, Mode, Walk};
 use crate::ast::print;
-use crate::ast::stmt::{Stmt, StmtKind, Target};
+use crate::ast::stmt::{Stmt, Target};
 use crate::ast::{Expr, ExprKind, Fact};
+use crate::check::Ty;
 use crate::check::rules::target_text;
-use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Data, Desc, Inst, IntOp, Reg, Shift};
 use crate::number::SCALE;
@@ -17,32 +17,6 @@ const ITEMS: i32 = 16;
 
 /// A new list has room for at least this many items.
 const MIN_ROOM: usize = 4;
-
-/// Whether `stmts`, nested blocks included, change a value in place (P11): a `set`, `add`,
-/// `subtract`, `multiply` or `divide` of a path (a plain variable is replaced, not changed in
-/// place, and the checker refuses a change to the loop variable itself), or any `append`, since
-/// `append 0 to row` may name the loop variable.
-fn body_changes(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::Set { target, .. }
-        | StmtKind::Add { target, .. }
-        | StmtKind::Subtract { target, .. }
-        | StmtKind::Multiply { target, .. }
-        | StmtKind::Divide { target, .. } => !matches!(target, Target::Var(_)),
-        StmtKind::Append { .. } => true,
-        StmtKind::If {
-            branches,
-            otherwise,
-        } => {
-            branches.iter().any(|(_, body)| body_changes(body))
-                || otherwise.as_deref().is_some_and(body_changes)
-        }
-        StmtKind::ForEachIn { body, .. }
-        | StmtKind::ForEachRange { body, .. }
-        | StmtKind::RepeatWhile { body, .. } => body_changes(body),
-        _ => false,
-    })
-}
 
 impl Lowerer<'_> {
     /// The type of `e`, which the checker found.
@@ -363,16 +337,30 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// The slot of item `at` of the list in `a`, which is the walk's current item: stored in the
+    /// loop variable `var`'s slot (D71) and left in `a`.
+    pub fn walk_slot(&mut self, var: &str, walk: &Walk) {
+        let list = self.new_temp();
+        self.emit(Inst::StoreSlot(list, Reg::A));
+        self.emit(Inst::LoadSlot(Reg::A, walk.at));
+        self.slot_address(list);
+        self.emit(Inst::StoreSlot(self.slots[var], Reg::A));
+    }
+
+    /// Derives the loop variable `var`'s item slot again, from the walked list as it is now.
+    pub fn item_address_of_walk(&mut self, var: &str, walk: &Walk) -> Result<(), Diagnostic> {
+        self.expr(&walk.list)?;
+        self.walk_slot(var, walk);
+        Ok(())
+    }
+
     /// Works out what a walk of `list` holds across statements, once, before the walk: a root
     /// that no name holds (a call result, `shown`, a field of one) goes into an owned hidden temp,
     /// released at the loop's exit, at `stop` and in teardown (P11), and every index of the path
     /// that is not a literal goes into a hidden slot. Lowering the path afterwards loads those
-    /// slots, so a change in the body cannot move what the walk reads. A walked list that is not
-    /// an input's (an input cannot be changed) is made unique along its whole path, list
-    /// included, when `changed` says the body changes something.
-    fn fix_walk(&mut self, list: &Expr, changed: bool) -> Result<(), Diagnostic> {
+    /// slots, so a change in the body cannot move what the walk reads. Gives the path as a target.
+    fn fix_walk(&mut self, list: &Expr) -> Result<Target, Diagnostic> {
         let (root, named) = self.walk_root(list);
-        let input = matches!(self.types.names.get(&root.id), Some(NameKind::Input));
         let stand_in = if named {
             None
         } else {
@@ -397,22 +385,19 @@ impl Lowerer<'_> {
                 self.fixed.insert(position.id.0, slot);
             }
         }
-        if changed && !input {
-            let stand_in = stand_in.as_ref().map(|(id, name)| (*id, name.as_str()));
-            let path = path_of(list, stand_in).expect("a walked path is names, fields and items");
-            self.load_target(&path)?;
-        }
-        Ok(())
+        let stand_in = stand_in.as_ref().map(|(id, name)| (*id, name.as_str()));
+        Ok(path_of(list, stand_in).expect("a walked path is names, fields and items"))
     }
 
-    /// `for each x in xs`: the position lives in a hidden slot, and each turn works out the list
-    /// from its root and the indices held at the start (D71, P11), so the length is the list's
-    /// as it is then, even when a call in the body has replaced a block on its path. The turn
-    /// puts the address of the item's slot in `x`, so reading `x` loads through it and a change
-    /// through `x` (`append 0 to row`, `add 1 to qty of line`) changes the list's own item. The
-    /// checker refuses to append to, set, clear or load the list, or replace one of its items,
-    /// while the loop walks it (M2-R34), so the length never changes and the position stays in
-    /// range.
+    /// `for each x in xs`: the position lives in a hidden slot, and each turn re-derives the
+    /// list from its root and the item's slot address from the position (D71, P11), so the
+    /// walk holds no list or item address across statements: a `unique` in the body, or a
+    /// callee's, may replace any block on the path, and the next turn and the next use of `x`
+    /// see the list as it is then. The bound is the length of the list as re-derived. A change
+    /// through `x` (`append 0 to row`, `add 1 to qty of line`) is an ordinary change of the
+    /// path, which makes each step unique. The checker refuses to append to, set, clear or load
+    /// the list, or replace one of its items, while the loop walks it (M2-R34), so the length
+    /// never changes and the position stays in range.
     pub fn for_each(
         &mut self,
         line: u32,
@@ -422,7 +407,7 @@ impl Lowerer<'_> {
     ) -> Result<(), Diagnostic> {
         let at = self.new_temp();
         let mark = self.pending.len();
-        self.fix_walk(list, body_changes(body))?;
+        let path = self.fix_walk(list)?;
         self.emit(Inst::Const(Reg::A, 0));
         self.emit(Inst::StoreSlot(at, Reg::A));
         let (top, next, exit) = (self.new_label(), self.new_label(), self.new_label());
@@ -455,7 +440,11 @@ impl Lowerer<'_> {
             self.emit(Inst::StoreSlot(value, Reg::A));
             self.loop_event(line, var, &item, (turn, value));
         }
-        let walk = Walk { list: list.clone() };
+        let walk = Walk {
+            list: list.clone(),
+            path,
+            at,
+        };
         let before = self.walks.insert(var.to_string(), walk);
         let done = self.loop_body(var, item, (next, exit), body);
         match before {

@@ -38,9 +38,12 @@ impl Lowerer<'_> {
             Target::Var(name) if self.table_index(name).is_some() => {
                 Ok((Place::Table(name.clone()), None))
             }
-            // A loop variable holds the address of its item's slot.
+            // A change through a loop variable goes through the walked path, each step made
+            // unique, to the current item's slot (P11).
             Target::Var(name) if self.walks.contains_key(name) => {
-                self.emit(Inst::LoadSlot(Reg::A, self.slots[name]));
+                let walk = self.walks[name].clone();
+                self.load_target(&walk.path)?;
+                self.walk_slot(name, &walk);
                 Ok((Place::Memory, None))
             }
             Target::Var(name) if self.temp_roots.contains_key(name) => {
@@ -369,8 +372,9 @@ mod tests {
         let types = crate::check::check(&program, &src).types.expect("checks");
         let m = crate::lower::lower(&program, &types, &src).expect("lowers");
         let start = m.functions.iter().find(|f| f.name == "f_start").unwrap();
-        // The slot stored right after the slot address is worked out (an add) is the loop
-        // variable's own; reading it loads through that address, and nothing else stores to it.
+        // The slot stored right after a slot address is worked out (an add) is the loop
+        // variable's own: the loop head stores it, and so does each use of `x`, which derives
+        // the address again (P11) and loads through it; nothing else stores to it.
         let body = &start.body;
         let own: Vec<u32> = (1..body.len())
             .filter_map(|i| match (&body[i - 1], &body[i]) {
@@ -378,14 +382,15 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(own.len(), 1, "one slot address is stored: {own:?}");
+        assert_eq!(own.len(), 2, "the head and the use store it: {own:?}");
+        assert_eq!(own[0], own[1]);
         let slot = own[0];
         let stores = body
             .iter()
             .filter(|i| matches!(i, Inst::StoreSlot(s, _) if *s == slot));
-        assert_eq!(stores.count(), 1, "only the loop head stores the address");
+        assert_eq!(stores.count(), 2, "only the head and the use store it");
         let through = body.windows(2).any(|w| {
-            matches!(w[0], Inst::LoadSlot(_, s) if s == slot)
+            matches!(w[0], Inst::StoreSlot(s, _) if s == slot)
                 && matches!(w[1], Inst::Load { offset: 0, .. })
         });
         assert!(
