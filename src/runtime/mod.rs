@@ -7,9 +7,6 @@
 
 mod args;
 mod asm;
-mod copy;
-#[cfg(test)]
-mod copy_tests;
 mod core;
 mod count;
 #[cfg(test)]
@@ -315,7 +312,6 @@ fn routines_swapping(backend: Backend, replaced: &[&str], extra: Vec<Function>) 
 pub fn routines() -> Vec<Function> {
     let mut all = core::routines();
     all.extend(args::routines());
-    all.extend(copy::routines());
     all.extend(count::routines());
     all.extend(csv_cells::routines());
     all.extend(csv_header::routines());

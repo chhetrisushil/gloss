@@ -127,7 +127,6 @@ fn set_b_to_a_shares_until_a_change() {
                 set item 1 of b to 0\n  show a\n  show b\n";
     let (m, o) = run(text, &[]);
     assert_eq!(o.stdout, b"list of 1, 2, 3\nlist of 0, 2, 3\n");
-    assert_eq!(calls(&m, "copy_value"), 0);
     assert_eq!(calls(&m, "list_new"), 1, "only the build of a makes a list");
     let base = "feature start\n  set a to list of 1, 2, 3\n  set b to a\n  show a\n  show b\n";
     // The change made one new header and one new items block.

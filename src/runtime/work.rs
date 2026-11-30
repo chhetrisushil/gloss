@@ -1,5 +1,5 @@
 //! The work list: an ordinary list block (`list_new`, `list_push`) used as a stack of words, so
-//! a copy of any depth keeps its pending work on the heap and no routine calls itself (D70).
+//! a walk of any depth keeps its pending work on the heap and no routine calls itself (D70).
 
 use super::asm::Asm;
 use crate::ir::Inst::*;
@@ -164,7 +164,7 @@ mod tests {
     fn no_runtime_routine_recurses() {
         for backend in [Backend::Real, Backend::Test, Backend::Trace] {
             let g = graph(backend);
-            for routine in ["copy_value", "equal_values", "show_value", "json_value"] {
+            for routine in ["equal_values", "show_value", "json_value"] {
                 assert!(g.contains_key(routine), "{backend:?} has no {routine}");
             }
             for routine in ["retain", "release", "unique", "unique_block"] {
