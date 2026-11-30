@@ -1,0 +1,8 @@
+pass  build keeps the order of the list
+pass  an empty list has no cells
+pass  reversed turns the list around
+pass  without removes only the first match
+pass  with_last adds a cell at the end
+pass  changing a copy leaves the original as it was
+
+6 passed, 0 failed

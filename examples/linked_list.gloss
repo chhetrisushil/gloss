@@ -1,0 +1,110 @@
+record Cell
+  value as number
+  next as Cell or nothing
+
+feature build
+  needs numbers as list of number, position as number
+  if position is greater than count of numbers
+    give nothing
+  give Cell with value item position of numbers, next (build with numbers, position + 1)
+
+feature to_list
+  needs head as Cell or nothing
+  set numbers to empty list of number
+  set c to head
+  repeat while c is not nothing
+    append value of c to numbers
+    set c to next of c
+  give numbers
+
+feature length
+  needs head as Cell or nothing
+  set n to 0
+  set c to head
+  repeat while c is not nothing
+    add 1 to n
+    set c to next of c
+  give n
+
+feature total
+  needs head as Cell or nothing
+  set sum to 0
+  set c to head
+  repeat while c is not nothing
+    add value of c to sum
+    set c to next of c
+  give sum
+
+feature reversed
+  needs head as Cell or nothing
+  set back to nothing as Cell
+  set c to head
+  repeat while c is not nothing
+    set back to Cell with value value of c, next back
+    set c to next of c
+  give back
+
+feature with_last
+  needs head as Cell or nothing, v as number
+  if head is nothing
+    give Cell with value v, next nothing
+  give Cell with value value of head, next (with_last with next of head, v)
+
+feature without
+  needs head as Cell or nothing, v as number
+  if head is nothing
+    give nothing
+  if value of head is v
+    give next of head
+  give Cell with value value of head, next (without with next of head, v)
+
+feature start
+  set numbers to list of 1, 2, 3, 4, 5
+  set head to build with numbers, 1
+  show (to_list with head)
+  show "length ", (length with head), ", total ", (total with head)
+  show "reversed: ", (to_list with (reversed with head))
+  show "without 3: ", (to_list with (without with head, 3))
+  show "with 6 last: ", (to_list with (with_last with head, 6))
+
+  set other to head
+  if other is not nothing
+    set value of other to 99
+    if next of other is not nothing
+      set value of next of other to 98
+  show "changed copy: ", (to_list with other)
+  show "original: ", (to_list with head)
+
+  set small to build with (list of 1, 2), 1
+  show small
+
+test "build keeps the order of the list"
+  set numbers to list of 4, 5, 6
+  expect to_list with (build with numbers, 1) is list of 4, 5, 6
+
+test "an empty list has no cells"
+  set none to build with (empty list of number), 1
+  expect none is nothing
+  expect length with none is 0
+  expect total with none is 0
+
+test "reversed turns the list around"
+  set head to build with (list of 1, 2, 3), 1
+  expect to_list with (reversed with head) is list of 3, 2, 1
+
+test "without removes only the first match"
+  set head to build with (list of 1, 2, 1), 1
+  expect to_list with (without with head, 1) is list of 2, 1
+  expect to_list with (without with head, 7) is list of 1, 2, 1
+
+test "with_last adds a cell at the end"
+  set head to build with (list of 1), 1
+  expect to_list with (with_last with head, 2) is list of 1, 2
+
+test "changing a copy leaves the original as it was"
+  set head to build with (list of 1, 2), 1
+  set other to head
+  if other is not nothing
+    set value of other to 9
+  expect to_list with head is list of 1, 2
+  expect to_list with other is list of 9, 2
