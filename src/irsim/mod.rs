@@ -67,6 +67,8 @@ pub struct Faults {
     pub failing_fds: Vec<i64>,
     /// `Read` fails with a negative result.
     pub failing_read: bool,
+    /// The program walks the heap block by block, so it reads the headers of freed blocks.
+    pub walks_heap: bool,
     /// `Open` of this normalised path fails with a permission error.
     pub failing_open: Option<String>,
     /// `Open` to create a file directly in one of these folders fails with a permission error.

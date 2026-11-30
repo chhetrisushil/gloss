@@ -434,3 +434,54 @@ fn a_block_whose_count_is_not_its_references_is_reported() {
     let forever = hand_built(&[(list, 0xFFFF_FFFF, &list_words), (items, 1, &[])], &roots);
     assert_eq!(forever, Ok(()));
 }
+
+/// A load or a store into a freed block that was not handed out again stops the run, but a block
+/// handed out again may be read, and `alloc` and `free` may write the blocks they manage.
+#[test]
+#[should_panic(expected = "touches a heap block that was freed and not handed out again")]
+fn a_load_from_a_freed_block_fails() {
+    let read = [
+        LoadSlot(A, 1),
+        Load {
+            to: B,
+            base: A,
+            offset: 8,
+        },
+    ];
+    heap_of(1, [alloc(1), free(1), read.to_vec()].concat(), 0);
+}
+
+#[test]
+#[should_panic(expected = "touches a heap block that was freed and not handed out again")]
+fn a_store_into_a_freed_block_fails() {
+    let write = [
+        LoadSlot(A, 1),
+        Const(B, 7),
+        Store {
+            base: A,
+            offset: 8,
+            from: B,
+        },
+    ];
+    heap_of(1, [alloc(1), free(1), write.to_vec()].concat(), 0);
+}
+
+#[test]
+fn a_block_handed_out_again_may_be_read_and_written() {
+    let touch = [
+        LoadSlot(A, 2),
+        Const(B, 7),
+        Store {
+            base: A,
+            offset: 8,
+            from: B,
+        },
+        Load {
+            to: B,
+            base: A,
+            offset: 8,
+        },
+    ];
+    let body = [alloc(1), free(1), alloc(2), touch.to_vec(), free(2)].concat();
+    assert_eq!(heap_of(2, body, 0), (0, None));
+}

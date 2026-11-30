@@ -130,6 +130,23 @@ impl<'m> Machine<'m> {
             let what = if write { "write" } else { "read" };
             panic!("irsim: {what} of {len} bytes at {addr:#x} is outside mapped memory");
         }
+        // `alloc` and `free` write the link and header of a free block; nothing else may
+        // touch one. `retain` and `release` of a freed block are already reported by `used`
+        // as a block held after it was freed (R22), which reads its header.
+        let reads_freed = self.faults.walks_heap;
+        if !reads_freed && (self.heap.as_ref()).is_some_and(|h| h.touches_freed(addr, len)) {
+            let name = self
+                .frames
+                .last()
+                .map(|f| self.module.functions[f.func].name.as_str());
+            if !matches!(name, Some("alloc" | "free" | "retain" | "release")) {
+                let what = if write { "store" } else { "load" };
+                panic!(
+                    "irsim: {what} of {len} bytes at {addr:#x} touches a heap block that was freed and not handed out again (in {})",
+                    name.unwrap_or("?")
+                );
+            }
+        }
     }
 
     /// The address `base` plus `offset` names.
@@ -208,7 +225,11 @@ impl<'m> Machine<'m> {
         if let Some(heap) = &mut self.heap {
             let value = args.first().copied().unwrap_or(0) as u64;
             match name {
-                "free" => heap.freed(value),
+                "free" => {
+                    heap.freed(value);
+                    let header = self.memory.read(value.wrapping_sub(8));
+                    heap.freed_range(value, (header as u64 >> 32) * 8);
+                }
                 "retain" | "release" if value != 0 && self.memory.is_heap(value) => {
                     heap.used(value)
                 }
