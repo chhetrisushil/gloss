@@ -41,7 +41,7 @@ Agents now write most code, and fewer people read it. Gloss aims to make program
 
 ## Status
 
-Milestones 1 to 7 are built. The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)).
+Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
 
 | Milestone | What it adds | State |
 |---|---|---|
@@ -52,6 +52,8 @@ Milestones 1 to 7 are built. The compiler reads a Gloss program, reports every c
 | 5 | `gloss trace`: events from a trace build, narrated in plain words | Done |
 | 6 | `gloss explain`: the real instructions beside each source line, then the runtime | Done |
 | 7 | `gloss flowchart`: one SVG chart per feature, drawn by the compiler | Done |
+| 8a | Nested values (spec §17): lists of lists, records in records, `nothing`, checks over paths, deep changes | Done |
+| 8b | Counted, shared and freed memory: values are shared until a change and freed when unused | Done |
 
 ## Getting started
 
@@ -88,7 +90,7 @@ Built hello
 
 Run it: `./hello` on x86-64 Linux, or `orb -m gloss-amd64 ./hello` on a Mac. It prints `hello`.
 
-The [`examples/`](examples/README.md) folder holds more programs (FizzBuzz, greatest common divisor, primes, Collatz, square root, binary search, ...), each with the output it must produce and its own `test` blocks. The table examples include `inventory`, which loads, changes, appends to and saves a table.
+The [`examples/`](examples/README.md) folder holds more programs (FizzBuzz, greatest common divisor, primes, Collatz, square root, binary search, ...), each with the output it must produce and its own `test` blocks. The table examples include `inventory`, which loads, changes, appends to and saves a table. `linked_list` and `tree` build a linked list and a binary search tree from records that hold other records.
 
 Errors name the line, quote it, explain the problem and suggest the fix:
 
@@ -170,7 +172,7 @@ pass  a cost that is not a number is asked for again
 - The test executable is written to a private folder, run, and deleted. Nothing is written beside the source.
 - **x86-64 Linux only.** A test is run as a real program, so on any other host `gloss test` prints `gloss test runs tests on Linux only` and exits 3, after reporting any compile errors. On a Mac, run it inside the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)). A test that loops forever hangs the run; there is no time limit.
 
-The examples `gcd`, `primes`, `fibonacci` and `expenses` carry tests; `tests/examples.rs` checks their reports.
+Every example carries tests; `tests/examples.rs` checks their reports.
 
 ## Trace
 
@@ -285,7 +287,7 @@ Run this before every pull request; CI runs the same three steps:
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-- **Run tests** (`tests/run.rs`, `tests/examples.rs` and others) build real programs and run the executables. They use the command in `GLOSS_RUNNER`, split on spaces: `orb -m gloss-amd64` on macOS when `orb` is on the path, nothing (run directly) on x86-64 Linux when it is unset. With no runner they are skipped, and print `run tests skipped: no x86-64 Linux runner (set GLOSS_RUNNER)`. Every case also runs under `irsim`, the test-only IR interpreter, on any host.
+- **Run tests** (`tests/run.rs`, `tests/examples.rs` and others) build real programs and run the executables. They use the command in `GLOSS_RUNNER`, split on spaces: `orb -m gloss-amd64` on macOS when `orb` is on the path, nothing (run directly) on x86-64 Linux when it is unset. With no runner they are skipped, and print `run tests skipped: no x86-64 Linux runner (set GLOSS_RUNNER)`. Every case also runs under `irsim`, the test-only IR interpreter, on any host. `irsim` also checks memory: at every exit with status 0 the blocks the program still holds must be exactly the live ones, each with the right count, and any read or write of a freed block fails the run.
 - **Unit tests** sit beside each module (`#[cfg(test)]`) and assert exact diagnostic text, because messages are part of the language design.
 - **`tests/cli.rs`** runs the real `gloss` binary.
 - **Test cases** (`tests/test_cases/*.gloss`, with `.out`, `.err` and `.status`) are programs with test blocks. Each is built with `build_test_executable`, run as a real executable through the runner, and also run under `irsim`; the two must agree. The tests of `gloss test` itself (`src/testrun.rs`, the Linux-only cases of `tests/cli.rs`) need a real x86-64 Linux host; on a Mac, see below.
@@ -340,8 +342,10 @@ Rosetta is turned off because it does not implement `openat2`, which the file co
 | `src/permissions.rs`, `src/approve.rs` | The permission list, the `.allow` file, and build-time approval |
 | `src/ir/`, `src/lower/`, `src/runtime/` | The Gloss IR, lowering from the checked program, and the runtime written in IR |
 | `src/target/` | The x86-64 backend, encoder, static ELF writer and Linux system calls |
-| `src/irsim/` | Test-only IR interpreter |
+| `src/irsim/` | Test-only IR interpreter, with the heap check |
 | `src/explain/` | `gloss explain`: the listing printer, comments and failure headers |
+| `src/trace/` | `gloss trace`: reading the traced executable's events and narrating them |
+| `src/flowchart/` | `gloss flowchart`: the graph, layout, arrow routes and SVG text |
 | `src/testrun.rs` | `gloss test`: the private folder, running the test executable, and its status |
 | `examples/` | Programs that build and run, with expected output; programs that use files carry a `.allow` |
 | `src/format/` | `gloss format`: canonical printing, rewrites, line wrapping |
