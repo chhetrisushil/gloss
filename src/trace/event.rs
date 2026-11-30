@@ -101,6 +101,8 @@ pub enum Event {
         field: Option<String>,
         /// The whole path of a change below the top level, as Gloss writes it.
         target: Option<String>,
+        /// The evaluated whole position of each item step of `target`, outermost first.
+        positions: Option<Vec<i64>>,
         from: Option<Value>,
         to: Value,
     },
@@ -163,6 +165,23 @@ fn as_int(json: &Json, key: &str) -> Result<i64, String> {
     }
 }
 
+/// The evaluated positions of a `set` event: a list of one or more whole numbers.
+fn as_positions(json: &Json) -> Result<Vec<i64>, String> {
+    let Json::Array(items) = json else {
+        return Err("key \"positions\" must be a list".to_string());
+    };
+    if items.is_empty() {
+        return Err("key \"positions\" must not be empty".to_string());
+    }
+    items
+        .iter()
+        .map(|j| match j {
+            Json::Int(n) => Ok(*n),
+            _ => Err("each item of key \"positions\" must be an integer".to_string()),
+        })
+        .collect()
+}
+
 /// Reads the optional key `key` with `read`; a key that is there but wrong is an error.
 fn optional<T>(
     pairs: &[(String, Json)],
@@ -199,15 +218,23 @@ pub fn decode(line: &str) -> Result<Event, String> {
     let p = pairs(&json, "an event")?;
     let line = u32::try_from(int(p, "line")?).map_err(|_| "key \"line\" is out of range")?;
     Ok(match text(p, "event")?.as_str() {
-        "set" => Event::Set {
-            line,
-            name: text(p, "name")?,
-            item: optional(p, "item", |j| as_int(j, "item"))?,
-            field: optional(p, "field", |j| as_text(j, "field"))?,
-            target: optional(p, "target", |j| as_text(j, "target"))?,
-            from: optional(p, "from", decode_value)?,
-            to: decode_value(get(p, "to")?)?,
-        },
+        "set" => {
+            let target = optional(p, "target", |j| as_text(j, "target"))?;
+            let positions = optional(p, "positions", as_positions)?;
+            if positions.is_some() && target.is_none() {
+                return Err("key \"positions\" needs \"target\"".to_string());
+            }
+            Event::Set {
+                line,
+                name: text(p, "name")?,
+                item: optional(p, "item", |j| as_int(j, "item"))?,
+                field: optional(p, "field", |j| as_text(j, "field"))?,
+                target,
+                positions,
+                from: optional(p, "from", decode_value)?,
+                to: decode_value(get(p, "to")?)?,
+            }
+        }
         "check" => Event::Check {
             line,
             condition: text(p, "condition")?,
@@ -356,6 +383,7 @@ mod tests {
                 item: Some(2),
                 field: Some(n("n")),
                 target: None,
+                positions: None,
                 from: Some(num("1")),
                 to: num("2"),
             })
@@ -369,9 +397,46 @@ mod tests {
                 item: None,
                 field: None,
                 target: None,
+                positions: None,
                 from: None,
                 to: Value::Truth(true)
             })
+        );
+        let deep = r#"{"line":2,"event":"set","name":"g","target":"item 2 of item 1 of g","positions":[1,2],"to":{"number":"9"}}"#;
+        assert_eq!(
+            decode(deep),
+            Ok(Event::Set {
+                line: 2,
+                name: n("g"),
+                item: None,
+                field: None,
+                target: Some(n("item 2 of item 1 of g")),
+                positions: Some(vec![1, 2]),
+                from: None,
+                to: num("9")
+            })
+        );
+        let with = |positions: &str| {
+            format!(
+                r#"{{"line":2,"event":"set","name":"g","target":"item 1 of g","positions":{positions},"to":{{"number":"9"}}}}"#
+            )
+        };
+        assert_eq!(
+            decode(&with("3")),
+            Err("key \"positions\" must be a list".into())
+        );
+        assert_eq!(
+            decode(&with("[]")),
+            Err("key \"positions\" must not be empty".into())
+        );
+        assert_eq!(
+            decode(&with(r#"[1,"2"]"#)),
+            Err("each item of key \"positions\" must be an integer".into())
+        );
+        let orphan = r#"{"line":2,"event":"set","name":"g","positions":[1],"to":{"number":"9"}}"#;
+        assert_eq!(
+            decode(orphan),
+            Err("key \"positions\" needs \"target\"".into())
         );
         let check = r#"{"line":4,"event":"check","condition":"a > 1","values":{"a":{"number":"2"}},"result":"no"}"#;
         assert_eq!(

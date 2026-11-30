@@ -90,6 +90,7 @@ impl<'p> Narrator<'p> {
                 target,
                 from,
                 to,
+                ..
             } => {
                 let path = Path {
                     name: &name,
