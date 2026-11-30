@@ -1,0 +1,7 @@
+pass  an in-order walk gives the values sorted, without repeats
+pass  an empty tree has no nodes
+pass  contains finds only the values inserted
+pass  height counts the longest path
+pass  inserting into a copy leaves the original as it was
+
+5 passed, 0 failed
