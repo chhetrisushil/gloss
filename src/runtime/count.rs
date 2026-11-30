@@ -3,8 +3,7 @@
 //! it is in read-only data. Nothing here recurses: `release` keeps its pending work on a work
 //! list (`work.rs`), like `show_value`.
 
-use super::asm::Asm;
-use super::asm::{load, store};
+use super::asm::{Asm, load, store};
 use super::core::IMMORTAL;
 use super::values::{kind_of, pop_work};
 use crate::ir::Cond::{self, Eq, Ge, Le, Ne};

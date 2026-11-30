@@ -486,4 +486,36 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_feature_reaching_a_changing_zero_input_feature_is_refused() {
+        let p = format!(
+            "{HEAD}feature wipe\n  clear es\n  give 1\nfeature outer\n  set k to wipe\nfeature start\n  load es\n  for each e in es\n    run outer\n"
+        );
+        let mut all = diags(&p);
+        all.retain(|d| !d.contains(": warning:"));
+        assert_eq!(
+            all,
+            [
+                "line 12: run outer. es cannot change while the loop on line 11 walks it: outer changes it (through wipe)."
+            ]
+        );
+    }
+
+    /// The language forbids a variable or an input named like a feature, so `calls_in` never
+    /// sees a shadowing name; the rejections are pinned here (T12 N3).
+    #[test]
+    fn a_name_cannot_shadow_a_zero_input_feature() {
+        let f = "feature f\n  give 1\nfeature g\n";
+        let input = format!("{f}  needs f as number\n  give f\nfeature start\n  show (g with 1)\n");
+        assert_eq!(
+            diags(&input),
+            ["line 4: needs f as number. f is a feature; an input cannot reuse its name."]
+        );
+        let local = format!("{f}  set f to 1\n  give f\nfeature start\n  show g\n");
+        assert_eq!(
+            diags(&local),
+            ["line 4: set f to 1. f is a feature; a variable cannot reuse its name."]
+        );
+    }
 }

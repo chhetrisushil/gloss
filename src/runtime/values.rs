@@ -1,7 +1,6 @@
 //! Showing a value by its type descriptor (see `ir::Desc`), on standard output.
 
-use super::asm::Asm;
-use super::asm::load;
+use super::asm::{Asm, load};
 use super::{
     CLOSE, COMMA_SPACE, EMPTY_LIST, LIST_OF, NO, NOTHING, NUMBER, OPEN, QUOTE, SPACE, TEXT, TRUTH,
     WITH, YES,

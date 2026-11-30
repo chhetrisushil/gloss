@@ -195,3 +195,63 @@ fn an_argument_borrowed_from_a_local_is_not_retained() {
     let table = format!("{ROW}feature start\n  load rows\n  run g with first of rows\n");
     assert_eq!(calls(&go(&table, Build::Real).0, "retain"), 1);
 }
+
+/// A walk whose list shrinks under it, which the checker keeps a program from doing (T12 N1):
+/// the lowered walk's count loads are patched to read 1, so the second turn is past the end.
+fn walk_past_the_count() -> (i32, String, String) {
+    use crate::ir::{Cond, Reg};
+    let text = "feature start\n  set xs to list of 7, 8\n  for each x in xs\n    show x\n";
+    let src = Source::new(text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = crate::check::check(&program, &src).types.expect("checks");
+    let mut m = lower(&program, &types, &src).expect("lowers");
+    let f = m
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "f_start")
+        .unwrap();
+    // The loop's own end test has the same shape and comes first; the walk's check is the second.
+    let mut found = Vec::new();
+    for i in 0..f.body.len().saturating_sub(2) {
+        let at_check = matches!(f.body[i + 1], Inst::Compare)
+            && matches!(f.body[i + 2], Inst::JumpIf(Cond::Ge | Cond::Gt, _));
+        if at_check
+            && matches!(
+                f.body[i],
+                Inst::Load {
+                    to: Reg::B,
+                    offset: 0,
+                    ..
+                }
+            )
+        {
+            found.push(i);
+        }
+    }
+    assert_eq!(found.len(), 2, "the loop test and the position check");
+    f.body[found[1]] = Inst::Const(Reg::B, 1);
+    let o = run_with(
+        &m,
+        "_start",
+        b"",
+        &[],
+        Faults::default(),
+        &mut Files::default(),
+    );
+    (
+        o.status,
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn a_walk_past_the_end_of_its_list_fails_as_item_failure_2() {
+    let (status, out, err) = walk_past_the_count();
+    assert_eq!(out, "7\n");
+    assert_eq!(
+        err,
+        "line 4: failure 2: there is no item 2 in xs; it has 2 items\n"
+    );
+    assert_eq!(status, 2);
+}

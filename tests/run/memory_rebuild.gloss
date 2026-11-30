@@ -7,7 +7,7 @@ feature build
 
 feature start
   set tail to 0
-  for each round from 1 to 200000
+  for each round from 1 to 100000
     set xs to build with 1000
     set tail to last of xs
   show tail

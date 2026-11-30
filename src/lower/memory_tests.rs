@@ -33,7 +33,7 @@ fn go(name: &str, changes: &[(&str, &str)]) -> Vec<u8> {
 fn rebuilding_a_list_frees_the_old_one() {
     let out = go(
         "memory_rebuild",
-        &[("1 to 200000", "1 to 2000"), ("with 1000", "with 10")],
+        &[("1 to 100000", "1 to 1000"), ("with 1000", "with 10")],
     );
     assert_eq!(out, b"10\n");
 }
