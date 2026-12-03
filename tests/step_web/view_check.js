@@ -13,7 +13,7 @@ const web = path.join(__dirname, "..", "..", "src", "step", "web");
 
 // The attribute names the view may set; any other name is a failure.
 const NAMES = new Set(["class", "id", "type", "min", "max", "value", "title", "hidden",
-  "aria-label", "data-line", "data-feature", "data-action"]);
+  "aria-label", "data-line", "data-feature", "data-action", "aria-live"]);
 const camel = (name) => name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase());
 
 // Gives `node` addEventListener and dispatch. A dispatched event goes to the node, then up its
@@ -50,6 +50,9 @@ function element(tag) {
     set: (v) => { el.children.length = 0; own = String(v); } });
   const names = () => (el.attrs.class || "").split(/\s+/).filter(Boolean);
   const put = (list) => { el.attrs.class = list.join(" "); };
+  // As in a browser: the tag name is upper case; an input's type defaults to text.
+  el.tagName = tag.toUpperCase();
+  Object.defineProperty(el, "type", { get: () => (tag === "input" ? el.attrs.type || "text" : undefined) });
   el.setAttribute = (k, v) => {
     assert.ok(NAMES.has(k), "attribute name not fixed: " + k);
     el.attrs[k] = String(v);
@@ -112,7 +115,8 @@ const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], 
 function parts(app, last) {
   assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol"]);
   const [label, caption, bar, source] = app.children;
-  for (const c of [label, caption, bar]) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
+  for (const c of [label, bar]) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
+  assert.deepStrictEqual(caption.attrs, { class: "caption", "aria-live": "polite" });
   assert.deepStrictEqual(Object.keys(source.attrs), ["class", "id"]);
   assert.strictEqual(app.querySelector("#source"), source);
   assert.deepStrictEqual(bar.children.map((c) => c.tag), Array(6).fill("button").concat(["input", "input"]));
@@ -120,6 +124,8 @@ function parts(app, last) {
   ACTIONS.forEach(([name, text], i) => {
     const b = bar.children[i];
     assert.deepStrictEqual([b.textContent, b.attrs["data-action"], b.attrs.type], [text, name, "button"]);
+    assert.strictEqual(b.attrs["aria-label"], ["first step", "previous step", "next step", "step over",
+      "step out", "last step"][i]);
     buttons[name] = b;
   });
   const [slider, stepbox] = bar.children.slice(6);
@@ -203,16 +209,25 @@ function controls(p0, doc, data, states, at) {
       goTo(p);
       p0.buttons[name].dispatch("click");
       at(want(name, p), " after " + name + " from " + p + " (" + name + ")");
+      // Shift and a held (repeating) key still move; a slider gets the letters, not the arrows.
       for (const key of keys[name]) {
-        goTo(p);
-        const e = p0.buttons.next.dispatch("keydown", { key });
-        assert.ok(e.defaultPrevented, "handled key " + key + " is prevented");
-        at(want(name, p), " after key " + key + " from " + p + " (" + name + ")");
+        for (const init of [{}, { shiftKey: true }, { repeat: true }]) {
+          goTo(p);
+          const e = p0.buttons.next.dispatch("keydown", { key, ...init });
+          assert.ok(e.defaultPrevented, "handled key " + key + " is prevented");
+          at(want(name, p), " after key " + key + " from " + p + " (" + name + ")");
+          if (key.length > 1) continue;
+          goTo(p);
+          p0.slider.dispatch("keydown", { key });
+          at(want(name, p), " after key " + key + " on the slider from " + p + " (" + name + ")");
+        }
       }
     }
   }
   // Modified keys, unhandled keys and keys typed into the box or slider move nothing.
   const mid = Math.floor(last / 2);
+  const textarea = element("textarea");
+  textarea.parent = p0.stepbox.parent;
   const still = (target, init) => {
     goTo(mid);
     // An ignored key redraws nothing, so no row scrolls: take back the scroll the check expects.
@@ -225,9 +240,11 @@ function controls(p0, doc, data, states, at) {
   for (const key of ["n", "ArrowRight", "b", "ArrowLeft", "o", "u", "g", "G"]) {
     for (const mod of ["ctrlKey", "altKey", "metaKey"]) still(p0.buttons.next, { key, [mod]: true });
     still(p0.stepbox, { key });
-    still(p0.slider, { key });
+    still(textarea, { key });
+    if (key.length > 1) still(p0.slider, { key });
   }
   for (const key of [" ", "+", "-", "x", "N", "Enter"]) still(p0.buttons.next, { key });
+  still(p0.buttons.next, { key: "N", shiftKey: true });
   const enter = (text, to, why) => {
     goTo(mid);
     p0.stepbox.value = text;

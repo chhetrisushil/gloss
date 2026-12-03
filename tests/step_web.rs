@@ -358,6 +358,19 @@ fn a_toolbar_that_moves_without_redrawing_is_caught() {
 }
 
 #[test]
+fn a_key_handler_that_ignores_shift_is_caught() {
+    if !node_runs() {
+        return;
+    }
+    let msg = mutated_view(
+        "loop_list",
+        "if (e.ctrlKey || e.altKey || e.metaKey) return;",
+        "if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;",
+    );
+    assert!(msg.contains("is prevented"), "{msg}");
+}
+
+#[test]
 fn a_key_handler_that_ignores_modifiers_is_caught() {
     if !node_runs() {
         return;
