@@ -286,8 +286,8 @@ fn the_current_row_is_the_cursors_line_at_every_position() {
     // The current mark moves one line down: the check names the position and the rows.
     let msg = mutated_view(
         "loop_list",
-        "mark(m.state.cursor[0], \"current\")",
-        "mark(m.state.cursor[0] + 1, \"current\")",
+        "rows[m.state.cursor[0] - 1] || null",
+        "rows[m.state.cursor[0]] || null",
     );
     assert!(msg.contains("view differs at position 0: row"), "{msg}");
     assert!(msg.contains("(current "), "{msg}");
@@ -300,7 +300,11 @@ fn waiting_rows_are_every_open_calls_line_not_only_the_top() {
     }
     // Only the top frame's call line is marked: single calls pass, call_recursion's do not. At
     // position 3 the open calls are on lines 8 and 5, and the top one marks only line 5.
-    let msg = mutated_view("call_recursion", "var i = 1;", "var i = frames.length - 1;");
+    let msg = mutated_view(
+        "call_recursion",
+        "        wait(f.c, 1);\n",
+        "        wait(f.c, 1);\n        if (i > 1) wait(callLines[i - 1], -1);\n",
+    );
     assert!(
         msg.contains("view differs at position 3: row 8 classes (current 1, waiting 8,5)"),
         "{msg}"
@@ -315,7 +319,7 @@ fn source_rows_are_made_once_and_redrawn_in_place() {
     // A view that rebuilds every row on each move fails the identity check.
     let rebuild = "source.children.length = 0; rows = data.source.map(function (line, i) { \
         var row = make(source, \"li\", \"row\"); make(row, \"span\", \"no\", String(i + 1)); \
-        make(row, \"span\", \"code\", line); return row; }); marked = [];";
+        make(row, \"span\", \"code\", line); return row; }); current = null;";
     let msg = mutated_view(
         "loop_list",
         "function render() {",
@@ -396,8 +400,8 @@ fn the_calls_are_the_frames_bottom_up() {
     assert!(text(&out).contains("frames most 4"), "{}", text(&out));
     let msg = mutated_view(
         "call_recursion",
-        "m.state.frames.forEach(function (f, i) {",
-        "m.state.frames.slice().reverse().forEach(function (f, i) {",
+        "var row = make(calls, \"li\", \"frame\");",
+        "var row = make(calls, \"li\", \"frame\"); calls.children.unshift(calls.children.pop());",
     );
     assert!(
         msg.contains("view differs at position 1: Expected values to be strictly deep-equal"),
@@ -433,8 +437,9 @@ fn the_selection_resets_on_a_move() {
     // A selection kept across a move leaves a row selected after the click and then next.
     let msg = mutated_view(
         "call_recursion",
-        "selected = null;\n      label.textContent",
-        "label.textContent",
+        "if (selected !== null) {\n        if (callRows[selected] !== undefined) \
+         callRows[selected].classList.remove(\"selected\");\n        selected = null;\n      }\n",
+        "",
     );
     assert!(
         msg.contains(
@@ -530,7 +535,11 @@ fn long_lists_are_cut_and_the_marked_cell_is_kept() {
     let msg = mutated_view("show_markup", from, &from.replace(");", ").slice(0, 1);"));
     assert!(msg.contains("two marks"), "{msg}");
     // A move that does not move counted as a jump; a shrunk list kept open.
-    let msg = mutated_view("show_markup", "d > 1", "d !== 1");
+    let msg = mutated_view(
+        "show_markup",
+        "set !== frameSet || d > 1",
+        "set !== frameSet || d !== 1",
+    );
     assert!(
         msg.contains("a move that does not move keeps it open"),
         "{msg}"

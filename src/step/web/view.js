@@ -105,18 +105,41 @@ var GlossView = (function () {
       make(row, "span", "code", line);
       return row;
     });
-    var marked = [];
-    function mark(line, cls) {
-      var row = rows[line - 1];
-      if (row === undefined) return undefined;
-      row.classList.add(cls);
-      marked.push(row);
-      return row;
-    }
     // The calls: one row per frame, start first. A click selects the frame; a move clears it (X12).
+    // A move of one step adds or drops rows at the end only, so the rest are kept (M8).
     var calls = make(panel(right, "Calls"), "ol", "calls");
     calls.setAttribute("id", "calls");
-    var selected = null;
+    var selected = null, callRows = [], callLines = [], waits = Object.create(null), current = null;
+    // Rows of the source that frames wait on, counted: two frames may wait on one line.
+    function wait(line, by) {
+      var n = (waits[line] || 0) + by, row = rows[line - 1];
+      waits[line] = n;
+      if (row === undefined) return;
+      if (n > 0) row.classList.add("waiting"); else row.classList.remove("waiting");
+    }
+    function addFrame(i) {
+      var f = m.state.frames[i];
+      var row = make(calls, "li", "frame");
+      make(row, "span", "name", f.f);
+      if (i > 0) {
+        make(row, "span", "at", "line " + f.c);
+        wait(f.c, 1);
+      }
+      row.addEventListener("click", function () {
+        if (selected !== null && callRows[selected] !== undefined) callRows[selected].classList.remove("selected");
+        selected = i;
+        row.classList.add("selected");
+        frameValues();
+        chart();
+      });
+      callRows.push(row);
+      callLines.push(f.c);
+    }
+    function dropFrame() {
+      var row = callRows.pop(), line = callLines.pop();
+      calls.removeChild(row);
+      if (callRows.length > 0) wait(line, -1);
+    }
     // The values: the selected frame (the top one when none is), then the tables.
     var values = make(panel(right, "Values"), "div", "values");
     values.setAttribute("id", "values");
@@ -264,7 +287,7 @@ var GlossView = (function () {
       throw new Error("unknown value");
     }
     // A box is made apart and put in its old place, so the order of the values panel is kept.
-    var frameBox = null, tableBoxes = [], rows_ = [];
+    var frameBox = null, tableBoxes = [];
     function box(cls, old) {
       var el = doc.createElement("div");
       el.setAttribute("class", cls);
@@ -289,23 +312,11 @@ var GlossView = (function () {
       make(tableBoxes[i], "span", "key", t[0]);
       draw(tableBoxes[i], t[1], [["t", i], t[0], []]);
     }
-    function panels(dirty) {
-      calls.textContent = "";
-      rows_ = [];
-      m.state.frames.forEach(function (f, i) {
-        var row = make(calls, "li", i === selected ? "frame selected" : "frame");
-        make(row, "span", "name", f.f);
-        if (i > 0) make(row, "span", "at", "line " + f.c);
-        row.addEventListener("click", function () {
-          selected = i;
-          rows_.forEach(function (r, j) {
-            if (j === i) r.classList.add("selected"); else r.classList.remove("selected");
-          });
-          frameValues();
-          chart();
-        });
-        rows_.push(row);
-      });
+    // `full` rebuilds the call rows (a jump); otherwise they differ at the end only.
+    function panels(dirty, full) {
+      var frames = m.state.frames;
+      while (callRows.length > (full ? 0 : frames.length)) dropFrame();
+      while (callRows.length < frames.length) addFrame(callRows.length);
       frameValues();
       m.state.tables.forEach(function (_table, i) {
         if (dirty === null || dirty.indexOf(i) >= 0) tableValues(i);
@@ -321,28 +332,30 @@ var GlossView = (function () {
     }
     // The cursor's line is current; every open frame but start waits on its call line (P4).
     function render() {
-      marked.forEach(function (row) {
-        row.classList.remove("current");
-        row.classList.remove("waiting");
-      });
-      marked = [];
-      var frames = m.state.frames;
-      for (var i = 1; i < frames.length; i++) mark(frames[i].c, "waiting");
-      var current = mark(m.state.cursor[0], "current");
-      if (current !== undefined) current.scrollIntoView({ block: "nearest" });
+      if (current !== null) current.classList.remove("current");
+      current = rows[m.state.cursor[0] - 1] || null;
+      if (current !== null) {
+        current.classList.add("current");
+        current.scrollIntoView({ block: "nearest" });
+      }
     }
     function move(to) {
       var from = m.pos;
       model.step(m, Math.max(0, Math.min(last, to)));
-      var moved = Math.abs(m.pos - from) === 1 ? touched(Math.min(from, m.pos)) : null;
-      selected = null;
+      var d = Math.abs(m.pos - from);
+      var moved = d === 1 ? touched(Math.min(from, m.pos)) : null;
+      if (selected !== null) {
+        if (callRows[selected] !== undefined) callRows[selected].classList.remove("selected");
+        selected = null;
+      }
       label.textContent = "step " + m.pos + " of " + last;
       caption.textContent = m.pos === 0 ? "" : data.steps[m.pos - 1].c;
       slider.value = String(m.pos);
       stepbox.value = String(m.pos);
       // A push or a pop (or a jump, which may do either) closes every list the reader opened.
-      var set = m.state.frames.map(function (f) { return f.f + ":" + f.c; }).join();
-      var d = Math.abs(m.pos - from);
+      // One step changes the top of the stack only, so its depth and top frame tell (M8).
+      var frames = m.state.frames, top = frames[frames.length - 1];
+      var set = frames.length + ":" + top.f + ":" + top.c;
       if (set !== frameSet || d > 1) {
         // A table's box that is not touched is not redrawn, so an opened one must be, to close.
         if (Object.keys(expanded).length > 0) moved = null;
@@ -353,7 +366,7 @@ var GlossView = (function () {
       chart();
       condition();
       outputs();
-      panels(moved);
+      panels(moved, d > 1);
       if (playing && m.pos >= last) setPlaying(false);
     }
     // Corrupt page data makes the model throw part-way through a step (R22). The page stops:

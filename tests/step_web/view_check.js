@@ -1090,6 +1090,48 @@ function outputIdentityCheck(GlossModel, GlossView) {
   assert.deepStrictEqual(texts(), []);
 }
 
+// M8: a push or a pop adds or drops one call row at the end and keeps the others as they are;
+// a source line stays `waiting` while any frame still waits on it (two frames, one call line).
+function callRowsCheck(GlossModel, GlossView) {
+  const mk = (...ch) => ({ c: "", d: 0, ch });
+  const g = { f: "g", c: 2, v: [] };
+  const data = { source: ["a", "b", "c"], features: [{ name: "start", line: 1 }], tables: [],
+    steps: [mk(["push", g]), mk(["push", g]), mk(["pop", g]), mk(["pop", g])] };
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  const p = parts(app, 4);
+  const go = (n) => { p.slider.value = String(n); p.slider.dispatch("input"); };
+  const rows = () => p.calls.children.slice();
+  const waiting = () => p.source.children.map((r) => r.classList.contains("waiting"));
+  const same = (a, b, what) => assert.ok(a.length === b.length && a.every((r, i) => r === b[i]), what);
+  const r0 = rows();
+  assert.deepStrictEqual([r0.length, waiting()], [1, [false, false, false]]);
+  p.next.dispatch("click");
+  const r1 = rows();
+  same(r1.slice(0, 1), r0, "a push keeps the rows below");
+  assert.deepStrictEqual([r1.length, waiting()], [2, [false, true, false]]);
+  p.next.dispatch("click");
+  const r2 = rows();
+  same(r2.slice(0, 2), r1, "a second push keeps them");
+  assert.deepStrictEqual([r2.length, waiting()], [3, [false, true, false]]);
+  p.next.dispatch("click");
+  same(rows(), r2.slice(0, 2), "a pop drops the last row only");
+  assert.deepStrictEqual(waiting(), [false, true, false], "one frame still waits on line 2");
+  p.next.dispatch("click");
+  same(rows(), r2.slice(0, 1), "the last pop leaves the start row");
+  assert.deepStrictEqual(waiting(), [false, false, false]);
+  p.back.dispatch("click");
+  same(rows().slice(0, 1), r0, "going back over a pop keeps the rows below");
+  assert.deepStrictEqual([rows().length, waiting()], [2, [false, true, false]]);
+  p.calls.children[1].dispatch("click");
+  p.back.dispatch("click");
+  assert.deepStrictEqual(rows().map((r) => r.attrs.class), ["frame", "frame", "frame"], "a move clears the selection");
+  go(0);
+  assert.deepStrictEqual([rows().length, waiting()], [1, [false, false, false]]);
+  go(3);
+  assert.deepStrictEqual([rows().length, waiting()], [2, [false, true, false]]);
+}
+
 // R22: data that makes the model throw stops the page. The reason is shown, play stops, and no
 // later move, key or jump does anything; data that does not parse leaves the reason in #app.
 function corruptCheck(GlossModel, GlossView, page) {
@@ -1159,6 +1201,7 @@ function main() {
   playCheck(GlossModel, GlossView);
   corruptCheck(GlossModel, GlossView, page);
   outputIdentityCheck(GlossModel, GlossView);
+  callRowsCheck(GlossModel, GlossView);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);
