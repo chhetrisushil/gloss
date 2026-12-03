@@ -77,6 +77,41 @@ var GlossView = (function () {
       });
       return items.sort(function (a, b) { return a - b; });
     }
+    // Rust's charts (P10) move in once and show one at a time; the view builds no SVG.
+    var chartBox = make(app, "div", "chartpanel");
+    chartBox.setAttribute("id", "chart");
+    var charts = Object.create(null), shownChart = null, lit = [];
+    doc.getElementById("charts").querySelectorAll(".chart").forEach(function (c) {
+      c.classList.add("hidden");
+      charts[c.getAttribute("data-feature")] = c;
+      chartBox.appendChild(c);
+    });
+    // An end cursor lights the end box only; a line lights its boxes, never the end box (P4).
+    function showChart(feature, at) {
+      var c = charts[feature];
+      if (shownChart !== c) {
+        if (shownChart) shownChart.classList.add("hidden");
+        if (c) c.classList.remove("hidden");
+        shownChart = c;
+      }
+      lit.forEach(function (s) { s.classList.remove("running"); });
+      lit = [];
+      if (!c || at === null) return;
+      var query = at[2] ? "[data-end]" : '[data-line="' + at[0] + '"]';
+      c.querySelectorAll(query).forEach(function (s) {
+        if (!at[2] && s.getAttribute("data-end") !== null) return;
+        s.classList.add("running");
+        lit.push(s);
+      });
+      if (lit.length > 0) lit[0].scrollIntoView({ block: "nearest" });
+    }
+    // The cursor's feature, or the selected frame's, lit only if it is the top frame (X12).
+    function chart() {
+      var frames = m.state.frames, cur = m.state.cursor;
+      if (selected === null) showChart(cur[1], cur);
+      else if (selected === frames.length - 1) showChart(frames[selected].f, [cur[0], cur[1], 0]);
+      else showChart(frames[selected].f, null);
+    }
     // Lists the reader opened, by Loc: it holds the frame's index for a frame's list.
     var expanded = {}, frameSet = "";
     function redraw(root) {
@@ -172,6 +207,7 @@ var GlossView = (function () {
             if (j === i) r.classList.add("selected"); else r.classList.remove("selected");
           });
           frameValues();
+          chart();
         });
         rows_.push(row);
       });
@@ -219,6 +255,7 @@ var GlossView = (function () {
       }
       frameSet = set;
       render();
+      chart();
       panels(moved);
     }
     // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
