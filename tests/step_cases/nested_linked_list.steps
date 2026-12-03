@@ -1,0 +1,46 @@
+steps 15
+step 1 depth 0 line 6: "line 6: head is nothing"
+  cursor 5 start -> 6 start
+  set f0.head: none -> {"nothing":"Cell"}
+step 2 depth 0 line 7: "line 7: head becomes Cell with value 3, next nothing"
+  cursor 6 start -> 7 start
+  set f0.head: {"nothing":"Cell"} -> {"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}
+step 3 depth 0 line 8: "line 8: head becomes Cell with value 2, next (Cell with value 3, next nothing)"
+  cursor 7 start -> 8 start
+  set f0.head: {"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}} -> {"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}
+step 4 depth 0 line 9: "line 9: head becomes Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing))"
+  cursor 8 start -> 9 start
+  set f0.head: {"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}} -> {"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}}
+step 5 depth 0 line 11: "line 11: c is Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing))"
+  cursor 9 start -> 11 start
+  set f0.c: none -> {"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}}
+step 6 depth 0 line 12: "line 12: Cell with value 1, next (Cell with value 2, next (Cell with value 3, next nothing)) is not nothing, so the loop runs"
+  cursor 11 start -> 12 start
+  condition none -> line 12: "c is not nothing" c={"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}} = yes
+step 7 depth 0 line 13: "1"
+  cursor 12 start -> 13 start
+  output "1"
+step 8 depth 0 line 14: "line 14: c becomes Cell with value 2, next (Cell with value 3, next nothing)"
+  cursor 13 start -> 14 start
+  set f0.c: {"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}} -> {"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}
+step 9 depth 0 line 12: "line 12: Cell with value 2, next (Cell with value 3, next nothing) is not nothing, so the loop runs"
+  cursor 14 start -> 12 start
+  condition line 12: "c is not nothing" c={"record":"Cell","fields":{"value":{"number":"1"},"next":{"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}}}} = yes -> line 12: "c is not nothing" c={"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}} = yes
+step 10 depth 0 line 13: "2"
+  cursor 12 start -> 13 start
+  output "2"
+step 11 depth 0 line 14: "line 14: c becomes Cell with value 3, next nothing"
+  cursor 13 start -> 14 start
+  set f0.c: {"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}} -> {"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}
+step 12 depth 0 line 12: "line 12: Cell with value 3, next nothing is not nothing, so the loop runs"
+  cursor 14 start -> 12 start
+  condition line 12: "c is not nothing" c={"record":"Cell","fields":{"value":{"number":"2"},"next":{"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}}}} = yes -> line 12: "c is not nothing" c={"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}} = yes
+step 13 depth 0 line 13: "3"
+  cursor 12 start -> 13 start
+  output "3"
+step 14 depth 0 line 14: "line 14: c becomes nothing"
+  cursor 13 start -> 14 start
+  set f0.c: {"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}} -> {"nothing":"Cell"}
+step 15 depth 0 line 12: "line 12: nothing is not nothing is no, so the loop ends"
+  cursor 14 start -> 12 start
+  condition line 12: "c is not nothing" c={"record":"Cell","fields":{"value":{"number":"3"},"next":{"nothing":"Cell"}}} = yes -> line 12: "c is not nothing" c={"nothing":"Cell"} = no

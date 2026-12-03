@@ -1,0 +1,14 @@
+record Cell
+  value as number
+  next as Cell or nothing
+
+feature start
+  set head to nothing as Cell
+  set head to Cell with value 3, next head
+  set head to Cell with value 2, next head
+  set head to Cell with value 1, next head
+
+  set c to head
+  repeat while c is not nothing
+    show value of c
+    set c to next of c
