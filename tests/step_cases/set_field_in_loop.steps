@@ -1,0 +1,25 @@
+steps 6
+step 1 depth 0 line 6: "line 6: expenses is list of (Expense with name \"Rent\", amount 10), (Expense with name \"Food\", amount 3)"
+  cursor 5 start -> 6 start
+  set f0.expenses: none -> {"list":[{"record":"Expense","fields":{"name":{"text":"Rent"},"amount":{"number":"10"}}},{"record":"Expense","fields":{"name":{"text":"Food"},"amount":{"number":"3"}}}]}
+step 2 depth 0 line 7: "line 7: e is Expense with name \"Rent\", amount 10"
+  cursor 6 start -> 7 start
+  set f0.e: none -> {"record":"Expense","fields":{"name":{"text":"Rent"},"amount":{"number":"10"}}}
+  marker f0.expenses: none -> 1
+step 3 depth 0 line 8: "line 8: amount of e becomes 12"
+  cursor 7 start -> 8 start
+  set amount of item 1 of f0.expenses: {"number":"10"} -> {"number":"12"}
+  set amount of f0.e: {"number":"10"} -> {"number":"12"}
+step 4 depth 0 line 7: "line 7: e is Expense with name \"Food\", amount 3"
+  cursor 8 start -> 7 start
+  set f0.e: {"record":"Expense","fields":{"name":{"text":"Rent"},"amount":{"number":"12"}}} -> {"record":"Expense","fields":{"name":{"text":"Food"},"amount":{"number":"3"}}}
+  marker f0.expenses: 1 -> 2
+step 5 depth 0 line 8: "line 8: amount of e becomes 12"
+  cursor 7 start -> 8 start
+  set amount of item 2 of f0.expenses: {"number":"3"} -> {"number":"12"}
+  set amount of f0.e: {"number":"3"} -> {"number":"12"}
+step 6 depth 0 line 9: "list of (Expense with name \"Rent\", amount 12), (Expense with name \"Food\", amount 12)"
+  marker f0.expenses: 2 -> none
+  forget f0.e at 2: {"record":"Expense","fields":{"name":{"text":"Food"},"amount":{"number":"12"}}} -> none
+  cursor 8 start -> 9 start
+  output "list of (Expense with name \"Rent\", amount 12), (Expense with name \"Food\", amount 12)"
