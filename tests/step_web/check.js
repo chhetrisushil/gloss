@@ -12,6 +12,7 @@ const line = (a, b) => ["line", cur(a), cur(b)];
 const xs = (...p) => f(0, "xs", p);
 const frame1 = (p) => ({ f: "g", c: 3, v: [["p", n(p)]] });
 const cond = [4, "x is 1", [["x", n(1)]], 1];
+const cond2 = [5, "x is 2", [["x", n(2)]], 0];
 const people = [["t", 0], "people", []];
 const wide = String.fromCodePoint(0x1f600);
 const bad = String.fromCodePoint(0xfffd);
@@ -32,18 +33,64 @@ const steps = [
   loopTurn,
   [["mark", 0, xs(), 1, 2]],
   [["mark", 0, xs(), 2, null], ["cond", null, cond], ["forget", 0, 2, "it", rec(5)]],
-  [line(3, 4), ["push", frame1(1)]],
+  [line(3, 4), ["push", frame1(1)], ["cond", cond, cond2]],
   [["set", f(1, "p"), n(1), n(2)], ["set", people, { list: [] }, { list: [n(9)] }],
     ["mark", 1, people, null, 1], ["out", ["hi", 0]]],
   [["pop", frame1(2)], ["fail", [2, "boom"]], ["out", ["Bo", 1]]],
 ].map((ch, i) => ({ c: "step " + (i + 1), l: i + 1, d: 0, ch }));
+const SRC = JSON.stringify({ title: "t", source: [], features: [{ name: "start", line: 1 }],
+  tables: ["people"], steps });
+// Fresh data per call, so a model that edits the data cannot hide behind a shared object.
+const data = () => JSON.parse(SRC);
 
-function data() {
-  return { title: "t", source: [], features: [{ name: "start", line: 1 }], tables: ["people"], steps };
+// The model at position p, after a change that must be refused with exactly `msg`.
+function refuses(p, fn, c, msg) {
+  const m = GlossModel.load(data());
+  GlossModel.step(m, p);
+  assert.throws(() => GlossModel[fn](m.state, c), { message: msg }, JSON.stringify(c));
+}
+
+function errors() {
+  const rec0 = rec(0);
+  refuses(0, "undo", ["out", ["x", 0]], "the last output is not the one to remove");
+  refuses(8, "undo", ["out", ["zz", 0]], "the last output is not the one to remove");
+  refuses(0, "undo", ["fail", [2, "boom"]], "the failure is not the one to remove");
+  refuses(9, "undo", ["fail", [3, "x"]], "the failure is not the one to remove");
+  refuses(3, "apply", ["pop", frame1(2)], "the top frame is not the one to remove");
+  refuses(8, "apply", ["pop", frame1(1)], "the top frame is not the one to remove");
+  refuses(7, "undo", ["push", frame1(9)], "the top frame is not the one to remove");
+  refuses(3, "apply", ["forget", 0, 0, "zz", n(1)], "no zz");
+  refuses(3, "apply", ["forget", 0, 5, "tmp", n(1)], "no tmp");
+  refuses(3, "undo", ["forget", 0, 9, "q", n(1)], "no place for q");
+  refuses(3, "apply", ["forget", 7, 0, "a", n(1)], "no frame 7");
+  refuses(3, "undo", ["set", xs(["i", 1]), null, rec0], "cannot remove item 1 of xs");
+  refuses(3, "undo", ["set", xs(["i", 1], ["f", "x"]), null, n(0)], "cannot remove x of item 1 of xs");
+  refuses(3, "apply", ["set", xs(["i", 0]), null, rec0], "no item 0 of xs");
+  refuses(3, "apply", ["set", xs(["i", 5]), null, rec0], "no item 5 of xs");
+  refuses(3, "undo", ["set", xs(["i", 4]), null, rec0], "no item 4 of xs");
+  refuses(3, "apply", ["set", xs(["i", 1], ["f", "y"]), null, n(0)], "no y of item 1 of xs");
+  refuses(3, "apply", ["set", xs(["i", 9], ["i", 1]), null, n(0)], "no item 9 of xs");
+  refuses(3, "apply", ["set", f(5, "a", [["i", 1]]), null, n(1)], "no item 1 of a");
+  refuses(3, "apply", ["set", f(0, "nope", [["i", 1]]), null, n(1)], "no nope");
+  refuses(3, "undo", ["set", f(0, "nope"), null, n(1)], "no nope");
+  refuses(3, "apply", ["set", [["t", 4], "people", []], null, n(1)], "no people");
+  refuses(3, "apply", ["set", [["t", 0], "other", []], null, n(1)], "no other");
+  refuses(3, "undo", ["set", people, null, n(1)], "cannot remove people");
+  refuses(3, "apply", ["zap"], "unknown change zap");
+  refuses(3, "undo", ["zap"], "unknown change zap");
+  // A throw in the middle of a step leaves the position where it was.
+  const d = data();
+  d.steps[1].ch = [["forget", 0, 0, "zz", n(1)]];
+  const m = GlossModel.step(GlossModel.load(d), 1);
+  assert.throws(() => GlossModel.step(m, 2), { message: "no zz" });
+  assert.strictEqual(m.pos, 1);
 }
 
 function selfTest() {
-  const m = GlossModel.load(data());
+  errors();
+  const d0 = data();
+  const before = JSON.stringify(d0.steps);
+  const m = GlossModel.load(d0);
   const start = GlossModel.dump(m.state);
   assert.deepStrictEqual(start, {
     cursor: [1, "start", 0], frames: [{ f: "start", c: null, v: [] }],
@@ -60,7 +107,7 @@ function selfTest() {
   assert.deepStrictEqual(end.frames[0].v[0][1].list.map((r) => r.fields.x), [n(5), n(2), n(3)]);
   assert.deepStrictEqual(end.tables, [["people", { list: [n(9)] }]]);
   assert.deepStrictEqual(end.marks, [[1, people, 1]]);
-  assert.deepStrictEqual([end.cond, end.out.length, end.fail], [cond, 2, [2, "boom"]]);
+  assert.deepStrictEqual([end.cond, end.out.length, end.fail], [cond2, 2, [2, "boom"]]);
   // Going forward again after a full undo gives the same states; undo restores each exactly.
   for (let p = steps.length - 1; p >= 0; p--) {
     GlossModel.step(m, p);
@@ -69,7 +116,7 @@ function selfTest() {
   assert.deepStrictEqual(GlossModel.dump(m.state), start);
   GlossModel.step(m, steps.length);
   assert.deepStrictEqual(GlossModel.dump(m.state), seen[steps.length]);
-  assert.deepStrictEqual(steps, data().steps, "the data was not mutated");
+  assert.strictEqual(JSON.stringify(d0.steps), before, "the data was not mutated");
   assert.throws(() => GlossModel.step(m, steps.length + 1), RangeError);
 
   // Applying a step's changes in reverse on the way forward fails the multi-change loop turn.
