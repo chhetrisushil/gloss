@@ -252,7 +252,10 @@ fn mutated_view(name: &str, from: &str, to: &str) -> String {
         1,
         "{from} occurs once in view.js"
     );
-    let dir = TempDir::new(&format!("step-web-view-mut-{name}"));
+    // Tests run in parallel and several mutate the same case, so each call has its own directory.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = TempDir::new(&format!("step-web-view-mut-{name}-{n}"));
     let changed = dir.0.join("view.js");
     std::fs::write(&changed, src.replace(from, to)).unwrap();
     write_case(&case(name), &dir.0);
@@ -295,7 +298,35 @@ fn waiting_rows_are_every_open_calls_line_not_only_the_top() {
     if !node_runs() {
         return;
     }
-    // Only the top frame's call line is marked: single calls pass, call_recursion's three do not.
+    // Only the top frame's call line is marked: single calls pass, call_recursion's do not. At
+    // position 3 the open calls are on lines 8 and 5, and the top one marks only line 5.
     let msg = mutated_view("call_recursion", "var i = 1;", "var i = frames.length - 1;");
-    assert!(msg.contains("waiting "), "{msg}");
+    assert!(
+        msg.contains("view differs at position 3: row 8 classes (current 1, waiting 8,5)"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn source_rows_are_made_once_and_redrawn_in_place() {
+    if !node_runs() {
+        return;
+    }
+    // A view that rebuilds every row on each move fails the identity check.
+    let rebuild = "source.children.length = 0; rows = data.source.map(function (line, i) { \
+        var row = make(source, \"li\", \"row\"); make(row, \"span\", \"no\", String(i + 1)); \
+        make(row, \"span\", \"code\", line); return row; }); marked = [];";
+    let msg = mutated_view(
+        "loop_list",
+        "function render() {",
+        &format!("function render() {{ {rebuild}"),
+    );
+    assert!(msg.contains("is rebuilt"), "{msg}");
+    // A view that scrolls a second time on each move fails the call count.
+    let msg = mutated_view(
+        "loop_list",
+        "current.scrollIntoView({ block: \"nearest\" });",
+        "current.scrollIntoView({ block: \"nearest\" }); current.scrollIntoView({ block: \"nearest\" });",
+    );
+    assert!(msg.contains("scrollIntoView calls per row"), "{msg}");
 }

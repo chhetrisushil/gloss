@@ -135,9 +135,19 @@ function verify(p, p0, data, states) {
     assert.deepStrictEqual(got, want.sort(),
       "row " + (i + 1) + " classes (current " + current + ", waiting " + waiting + ")");
   });
-  const scrolled = source.children[current - 1] && source.children[current - 1].scrolled;
+  // The rows are made once and redrawn in place: the same elements at every position.
+  const rows = source.children.slice();
+  if (p0.rows === undefined) p0.rows = rows;
+  rows.forEach((row, i) => assert.ok(row === p0.rows[i], "row " + (i + 1) + " is rebuilt"));
+  // Each render scrolls exactly the current row, once, and no other row.
+  const now = rows.map((row) => row.scrolled.length);
+  const before = p0.scrolls || rows.map(() => 0);
+  const want = now.map((_, i) => before[i] + (i + 1 === current ? 1 : 0));
+  assert.deepStrictEqual(now, want, "scrollIntoView calls per row");
+  p0.scrolls = now;
+  const mine = rows[current - 1];
   // JSON text, because an object made inside the page's vm context has another prototype.
-  if (scrolled) assert.strictEqual(JSON.stringify(scrolled[scrolled.length - 1]),
+  if (mine) assert.strictEqual(JSON.stringify(mine.scrolled[mine.scrolled.length - 1]),
     '{"block":"nearest"}', "scroll");
 }
 
