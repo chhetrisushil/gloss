@@ -1901,4 +1901,134 @@ mod tests {
         assert_eq!(replay_to(&t, 5).value(&at("grid", path)).cloned(), int(9));
         assert_eq!(t.steps[4].changes.len(), 3);
     }
+
+    const GRID: &str = "feature start\n  set grid to list of (list of 1, 2), (list of 3, 4)\n  for each row in grid\n    for each cell in row\n      show cell\n";
+    const GRID_SET: &str = r#"{"line":2,"event":"set","name":"grid","to":{"list":[{"list":[{"number":"1"},{"number":"2"}]},{"list":[{"number":"3"},{"number":"4"}]}]}}"#;
+
+    fn row_loop(turn: u32, a: i64, b: i64) -> String {
+        let value = format!(r#"{{"list":[{{"number":"{a}"}},{{"number":"{b}"}}]}}"#);
+        format!(r#"{{"line":3,"event":"loop","name":"row","turn":{turn},"value":{value}}}"#)
+    }
+
+    fn change(line: u32, name: &str, extra: &str, to: i64) -> String {
+        format!(
+            r#"{{"line":{line},"event":"set","name":"{name}"{extra},"to":{{"number":"{to}"}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_set_through_cell_in_row_in_grid_changes_all_three() {
+        // The language cannot set a loop variable, so this event is written by hand.
+        let trace = [
+            GRID_SET.to_string(),
+            row_loop(1, 1, 2),
+            lp(4, "cell", 1, "", 1),
+            change(5, "cell", r#","from":{"number":"1"}"#, 9),
+        ];
+        let t = timeline_in(GRID, &trace.join("\n")).unwrap();
+        let m = replay_to(&t, 4);
+        let value = |name: &str, path: Vec<Seg>| m.value(&at(name, path)).cloned();
+        assert_eq!(value("grid", vec![Seg::Item(1), Seg::Item(1)]), int(9));
+        assert_eq!(value("row", vec![Seg::Item(1)]), int(9));
+        assert_eq!(value("cell", vec![]), int(9));
+        // The grid, the row and the cell: three sets and the cursor.
+        assert_eq!(t.steps[3].changes.len(), 4);
+        // The marks are on the real places too.
+        let at_grid = |p: Vec<Seg>| mark(0, "grid", p, 1).at;
+        assert_eq!(m.marks[1].at, at_grid(vec![Seg::Item(1)]));
+    }
+
+    #[test]
+    fn two_loops_at_one_item_both_change() {
+        let program = "feature start\n  set xs to list of 1, 2\n  for each a in xs\n    for each b in xs\n      show b\n";
+        let trace = [
+            format!(
+                r#"{{"line":2,"event":"set","name":"xs","to":{{{}}}}}"#,
+                num_list(&["1", "2"])
+            ),
+            lp(3, "a", 1, "", 1),
+            lp(4, "b", 1, "", 1),
+            change(5, "b", r#","from":{"number":"1"}"#, 9),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        let m = replay_to(&t, 4);
+        let at_xs = at("xs", vec![Seg::Item(1)]);
+        let (a, b) = (m.value(&at("a", vec![])), m.value(&at("b", vec![])));
+        assert_eq!(
+            (m.value(&at_xs).cloned(), a.cloned(), b.cloned()),
+            (int(9), int(9), int(9))
+        );
+        assert_eq!(t.steps[3].changes.len(), 4);
+    }
+
+    #[test]
+    fn a_callee_walking_the_same_table_changes_the_callers_loop_variable_too() {
+        let program = "record Expense\n  name as text\n\ntable rows of Expense in \"rows.csv\"\n\nfeature peek\n  for each r in rows\n    show name of r\n\nfeature start\n  for each e in rows\n    run peek\n";
+        let name =
+            |s: &str| format!(r#"{{"record":"Expense","fields":{{"name":{{"text":"{s}"}}}}}}"#);
+        let lp_of = |line: u32, var: &str| {
+            format!(
+                r#"{{"line":{line},"event":"loop","name":"{var}","turn":1,"value":{}}}"#,
+                name("Tea")
+            )
+        };
+        let rename = r#"{"line":8,"event":"set","name":"r","field":"name","from":{"text":"Tea"},"to":{"text":"Cha"}}"#;
+        let trace = [
+            file(
+                11,
+                "rows",
+                "load",
+                &format!(r#","values":{{"list":[{}]}}"#, name("Tea")),
+            ),
+            lp_of(11, "e"),
+            r#"{"line":12,"event":"enter","feature":"peek","inputs":{}}"#.to_string(),
+            lp_of(7, "r"),
+            rename.to_string(),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        let m = replay_to(&t, 5);
+        let field = vec![Seg::Field("name".to_string())];
+        let cha = Some(Value::Text("Cha".to_string()));
+        let table = Loc {
+            root: Root::Table(0),
+            name: "rows".to_string(),
+            path: vec![Seg::Item(1), field[0].clone()],
+        };
+        assert_eq!(m.value(&table).cloned(), cha);
+        let caller = Loc {
+            root: Root::Frame(0),
+            name: "e".to_string(),
+            path: field.clone(),
+        };
+        let callee = Loc {
+            root: Root::Frame(1),
+            name: "r".to_string(),
+            path: field,
+        };
+        assert_eq!(
+            (m.value(&caller).cloned(), m.value(&callee).cloned()),
+            (cha.clone(), cha)
+        );
+        assert_eq!(t.steps[4].changes.len(), 4);
+    }
+
+    #[test]
+    fn an_append_through_a_loop_variable_appends_to_the_walked_list_too() {
+        let program = "feature start\n  set grid to list of (list of 1, 2), (list of 3, 4)\n  for each row in grid\n    append 0 to row\n";
+        let append = r#"{"line":4,"event":"set","name":"row","item":3,"to":{"number":"0"}}"#;
+        let trace = [GRID_SET.to_string(), row_loop(1, 1, 2), append.to_string()];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        let m = replay_to(&t, 3);
+        let three = Value::List(
+            ["1", "2", "0"]
+                .map(|n| Value::Number(n.to_string()))
+                .to_vec(),
+        );
+        assert_eq!(m.value(&at("row", vec![])), Some(&three));
+        assert_eq!(m.value(&at("grid", vec![Seg::Item(1)])), Some(&three));
+        // The grid's second row is untouched.
+        let row2 = m.value(&at("grid", vec![Seg::Item(2)]));
+        assert_eq!(row2, Some(&numbers(&["3", "4"])));
+        assert_eq!(t.steps[2].changes.len(), 3);
+    }
 }
