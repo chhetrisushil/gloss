@@ -1,6 +1,12 @@
 body { font-family: system-ui, sans-serif; margin: 1rem; }
 #app { max-width: 60rem; }
 .caption { margin: 0.5rem 0; }
+.column { min-width: 0; }
+.heading { margin: 0.5rem 0 0.15rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #555; }
+@media (min-width: 70rem) {
+  #app { max-width: 110rem; }
+  .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 1.5rem; align-items: start; }
+}
 :root { color-scheme: light dark; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; position: sticky; top: 0; z-index: 1; background: #fff; padding: 0.25rem 0; }
 .toolbar .speed { width: 6rem; }
@@ -40,7 +46,7 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
   body { background: #1b1d21; color: #e4e6ea; }
   .toolbar { background: #1b1d21; }
   .chartpanel { background: #fff; border: 1px solid #666; border-radius: 4px; }
-  .condition .key, .values .key { color: #aaa; }
+  .condition .key, .values .key, .heading { color: #aaa; }
   .condition .list, .condition .record, .values .box, .values .list, .values .record,
   .values .more { border-color: #666; }
   .values .cell { border-color: #555; }
