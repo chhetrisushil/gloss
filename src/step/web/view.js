@@ -67,9 +67,15 @@ var GlossView = (function () {
     values.setAttribute("id", "values");
     // The item a loop is on in the list at `loc`, or 0: a mark belongs to a list by its exact Loc,
     // path included (P8). A frame's mark is found only while that frame is the one shown.
-    function markedItem(key) {
-      var found = m.state.marks.filter(function (k) { return JSON.stringify(k[1]) === key; });
-      return found.length === 0 ? 0 : found[0][2];
+    // All marks on the list (loops in two frames can mark one table), sorted, each once, in range.
+    function markedItems(key, n) {
+      var items = [];
+      m.state.marks.forEach(function (k) {
+        if (JSON.stringify(k[1]) === key && k[2] >= 1 && k[2] <= n && items.indexOf(k[2]) < 0) {
+          items.push(k[2]);
+        }
+      });
+      return items.sort(function (a, b) { return a - b; });
     }
     // Lists the reader opened, by Loc: it holds the frame's index for a frame's list.
     var expanded = {}, frameSet = "";
@@ -85,7 +91,9 @@ var GlossView = (function () {
       if (v.nothing !== undefined) return make(parent, "span", "nothing", "nothing");
       if (v.list !== undefined) {
         var box = make(parent, "div", "list");
-        var key = JSON.stringify(loc), n = v.list.length, at = markedItem(key);
+        var key = JSON.stringify(loc), n = v.list.length, at = markedItems(key, n);
+        // A list of 12 or fewer forgets that it was opened, so one that grows again starts cut.
+        if (n <= SHOWN_MAX) delete expanded[key];
         var cut = n > SHOWN_MAX && expanded[key] !== true;
         // The plan: item numbers, and a negative number for a `more` cell hiding that many. The
         // marked item in the hidden middle stays, with a `more` cell on each side that hides any.
@@ -95,7 +103,11 @@ var GlossView = (function () {
         if (!cut) span(1, n);
         else {
           span(1, lo);
-          if (at > lo && at <= hi) { gap(at - 1 - lo); plan.push(at); gap(hi - at); } else gap(hi - lo);
+          var prev = lo;
+          at.forEach(function (k) {
+            if (k > lo && k <= hi) { gap(k - 1 - prev); plan.push(k); prev = k; }
+          });
+          gap(hi - prev);
           span(hi + 1, n);
         }
         plan.forEach(function (k) {
@@ -104,7 +116,7 @@ var GlossView = (function () {
             more.addEventListener("click", function () { expanded[key] = true; redraw(loc[0]); });
             return;
           }
-          draw(make(box, "div", k === at ? "cell marker" : "cell"), v.list[k - 1],
+          draw(make(box, "div", at.indexOf(k) >= 0 ? "cell marker" : "cell"), v.list[k - 1],
             [loc[0], loc[1], loc[2].concat([["i", k]])]);
         });
         return box;
@@ -199,7 +211,8 @@ var GlossView = (function () {
       stepbox.value = String(m.pos);
       // A push or a pop (or a jump, which may do either) closes every list the reader opened.
       var set = m.state.frames.map(function (f) { return f.f + ":" + f.c; }).join();
-      if (set !== frameSet || Math.abs(m.pos - from) !== 1) {
+      var d = Math.abs(m.pos - from);
+      if (set !== frameSet || d > 1) {
         // A table's box that is not touched is not redrawn, so an opened one must be, to close.
         if (Object.keys(expanded).length > 0) moved = null;
         expanded = {};
