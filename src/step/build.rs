@@ -1689,4 +1689,72 @@ mod tests {
             assert_eq!(var_names(&t, 3), ["n", "i"], "{name}");
         }
     }
+
+    #[test]
+    fn two_loops_in_a_row_with_one_variable_name_are_two_loops() {
+        let program = "feature start\n  set xs to list of 1, 2\n  for each x in xs\n    show x\n  for each x in xs\n    show x\n";
+        let xs = num_list(&["1", "2"]);
+        let trace = [
+            format!(r#"{{"line":2,"event":"set","name":"xs","to":{{{xs}}}}}"#),
+            lp(3, "x", 1, "", 1),
+            show_at(4, "1"),
+            lp(3, "x", 2, "", 2),
+            show_at(4, "2"),
+            lp(5, "x", 1, "", 1),
+            show_at(6, "1"),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        // The first loop closed when line 5 came: its mark clears and `x` goes, then the
+        // second loop opens its own.
+        let first = &t.steps[5].changes;
+        assert!(matches!(first[0], Change::Marker { new: None, .. }));
+        assert!(matches!(first[1], Change::Forget { .. }));
+        assert_eq!(var_names(&t, 6), ["xs", "x"]);
+        assert_eq!(replay_to(&t, 6).marks, vec![mark(0, "xs", vec![], 1)]);
+    }
+
+    #[test]
+    fn a_loop_in_a_recursive_call_has_its_own_frame_state() {
+        let program = "feature walk\n  needs xs as list of number, d as number\n  for each x in xs\n    if d is 0\n      run walk with xs, 1\n\nfeature start\n  run walk with (list of 4, 5), 0\n";
+        let xs = num_list(&["4", "5"]);
+        let enter = |line: u32, d: i64| {
+            format!(
+                r#"{{"line":{line},"event":"enter","feature":"walk","inputs":{{"xs":{{{xs}}},"d":{{"number":"{d}"}}}}}}"#
+            )
+        };
+        let check = |d: i64, result: &str| {
+            format!(
+                r#"{{"line":4,"event":"check","condition":"d is 0","values":{{"d":{{"number":"{d}"}}}},"result":"{result}"}}"#
+            )
+        };
+        let leave = |line: u32| format!(r#"{{"line":{line},"event":"leave","feature":"walk"}}"#);
+        let trace = [
+            enter(8, 0),
+            lp(3, "x", 1, "", 4),
+            check(0, "yes"),
+            enter(5, 1),
+            lp(3, "x", 1, "", 4),
+            check(1, "no"),
+            lp(3, "x", 2, "", 5),
+            check(1, "no"),
+            leave(5),
+            lp(3, "x", 2, "", 5),
+            check(0, "no"),
+            leave(8),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        let both = |p: usize| {
+            replay_to(&t, p)
+                .marks
+                .iter()
+                .map(|m| (m.frame, m.item))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(both(5), [(1, 1), (2, 1)]);
+        assert_eq!(both(7), [(1, 1), (2, 2)]);
+        // The inner call returns: its loop closes with it and the outer one is untouched.
+        assert_eq!(both(9), [(1, 1)]);
+        assert_eq!(both(10), [(1, 2)]);
+        assert_eq!(both(12), []);
+    }
 }
