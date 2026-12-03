@@ -1,0 +1,19 @@
+steps 6
+step 1 depth 0 line 5: "line 5: calling rows"
+  cursor 4 start -> 1 rows
+  push rows call 5
+step 2 depth 0 line 5: "line 5: rows gives list of (list of 1, 2), (list of 3)"
+  cursor 1 rows -> 5 rows end
+  pop rows call 5
+step 3 depth 0 line 5: "line 5: c is 1"
+  cursor 5 rows end -> 5 start
+  set f0.c: none -> {"number":"1"}
+step 4 depth 0 line 6: "1"
+  cursor 5 start -> 6 start
+  output "1"
+step 5 depth 0 line 5: "line 5: c is 2"
+  cursor 6 start -> 5 start
+  set f0.c: {"number":"1"} -> {"number":"2"}
+step 6 depth 0 line 6: "2"
+  cursor 5 start -> 6 start
+  output "2"

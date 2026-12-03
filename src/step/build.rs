@@ -668,6 +668,11 @@ impl Builder<'_> {
         let Some((name, steps)) = spine(e) else {
             return Ok(None);
         };
+        // A root that is not a variable or a table (a feature called by its bare name) is not a
+        // place, and the writer gives it no positions: nothing to mark, so nothing to count.
+        let Some(root) = self.resolve(&name) else {
+            return Ok(None);
+        };
         let given = positions.unwrap_or(&[]);
         let items = steps.iter().filter(|s| s.is_none()).count();
         if items != given.len() {
@@ -677,9 +682,6 @@ impl Builder<'_> {
             );
             return Err(self.error(ErrorKind::Unreadable, why));
         }
-        let Some(root) = self.resolve(&name) else {
-            return Ok(None);
-        };
         let mut next = given.iter();
         let mut path = vec![];
         for step in steps {
