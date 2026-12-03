@@ -1164,6 +1164,12 @@ function corruptCheck(GlossModel, GlossView, page) {
   assert.deepStrictEqual(shown(), want, "later moves do nothing");
   assert.strictEqual(sched.log.length, logged, "no timer was started");
   assert.strictEqual(p.output.children.length, 0, "the later output line is not drawn");
+  const valuesBefore = p.values.children.length;
+  const row = p.calls.children[p.calls.children.length - 1];
+  row.dispatch("click");
+  assert.ok(!row.classList.contains("selected"), "a call row click after the failure selects nothing");
+  assert.strictEqual(p.values.children.length, valuesBefore, "a call row click does not redraw the values");
+  assert.deepStrictEqual(shown(), want, "a call row click leaves the error shown");
   // Data that does not parse at all: the page's own scripts leave the reason in #app.
   const html = fs.readFileSync(page, "utf8");
   const scripts = html.split("<script>").slice(1).map((s) => s.slice(0, s.indexOf("</script>")));
