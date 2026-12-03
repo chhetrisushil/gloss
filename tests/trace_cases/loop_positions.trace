@@ -1,0 +1,15 @@
+{"line":2,"event":"set","name":"grid","to":{"list":[{"list":[{"number":"1"},{"number":"2"}]},{"list":[{"number":"3"},{"number":"4"}]}]}}
+{"line":3,"event":"set","name":"xs","to":{"list":[{"number":"1"}]}}
+{"line":4,"event":"set","name":"i","to":{"number":"2"}}
+{"line":5,"event":"loop","name":"x","turn":1,"positions":[2],"value":{"number":"3"}}
+{"line":6,"event":"set","name":"i","from":{"number":"2"},"to":{"number":"1"}}
+{"line":7,"event":"loop","name":"y","turn":1,"positions":[1],"value":{"number":"1"}}
+{"line":8,"event":"show","text":"4"}
+{"line":7,"event":"loop","name":"y","turn":2,"positions":[1],"value":{"number":"2"}}
+{"line":8,"event":"show","text":"5"}
+{"line":5,"event":"loop","name":"x","turn":2,"positions":[2],"value":{"number":"4"}}
+{"line":6,"event":"set","name":"i","from":{"number":"1"},"to":{"number":"1"}}
+{"line":7,"event":"loop","name":"y","turn":1,"positions":[1],"value":{"number":"1"}}
+{"line":8,"event":"show","text":"5"}
+{"line":7,"event":"loop","name":"y","turn":2,"positions":[1],"value":{"number":"2"}}
+{"line":8,"event":"show","text":"6"}

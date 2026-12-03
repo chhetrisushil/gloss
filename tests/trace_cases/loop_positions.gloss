@@ -1,0 +1,8 @@
+feature start
+  set grid to list of (list of 1, 2), (list of 3, 4)
+  set xs to list of 1
+  set i to 2
+  for each x in item i of grid
+    set i to 1
+    for each y in item (count of xs) of grid
+      show x + y
