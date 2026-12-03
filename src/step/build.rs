@@ -503,7 +503,13 @@ impl Builder<'_> {
         let frame = self.open();
         while let Some(l) = self.open[frame].pop_if(|l| !keep(l)) {
             if let Some(at) = l.list {
-                let (old, new) = (Some(l.turn), None);
+                // An enclosing loop over the same list gets its turn back; else no mark (I1).
+                let outer = self.open[frame]
+                    .iter()
+                    .rev()
+                    .find(|o| o.list.as_ref() == Some(&at));
+                let new = outer.map(|o| o.turn);
+                let old = self.model.mark_of(frame, &at);
                 self.emit(
                     changes,
                     Change::Marker {
@@ -548,13 +554,10 @@ impl Builder<'_> {
         let again = self.open[frame]
             .last()
             .is_some_and(|l| l.var == var && l.first == line);
-        let (before, list) = match (again, list) {
-            (true, _) => {
-                let l = self.open[frame].last().expect("the loop is open");
-                (Some(l.turn), l.list.clone())
-            }
-            (false, Some(e)) => (None, self.list_loc(e, positions.as_deref())?),
-            (false, None) => (None, None),
+        let list = match (again, list) {
+            (true, _) => self.open[frame].last().and_then(|l| l.list.clone()),
+            (false, Some(e)) => self.list_loc(e, positions.as_deref())?,
+            (false, None) => None,
         };
         let at = Loc {
             root: Root::Frame(frame),
@@ -571,7 +574,7 @@ impl Builder<'_> {
             },
         )?;
         if let Some(at) = list.clone() {
-            let (old, new) = (before, Some(turn));
+            let (old, new) = (self.model.mark_of(frame, &at), Some(turn));
             self.emit(
                 changes,
                 Change::Marker {
@@ -637,28 +640,15 @@ impl Builder<'_> {
         feature: &str,
     ) -> Result<(), StepError> {
         let top = self.open();
-        let frame = self.model.frames[top].clone();
-        if top == 0 || frame.feature != feature {
-            let why = format!("leave of {feature} but {} is running", frame.feature);
+        let running = &self.model.frames[top].feature;
+        if top == 0 || running != feature {
+            let why = format!("leave of {feature} but {running} is running");
             return Err(self.error(ErrorKind::NoFit, why));
         }
-        self.go(changes, line, frame.feature.clone(), true)?;
+        self.go(changes, line, running.clone(), true)?;
+        // Closing every loop clears every mark of the frame (R10), before its `Pop`.
         self.close(changes, |_| false)?;
-        // `Pop` keeps the popped frame's marks, so clear them first (R10). Marks are sorted
-        // by frame, and the popped frame is the top one, so its marks end the list.
-        let from = self.model.marks.partition_point(|m| m.frame < top);
-        let clears: Vec<Change> = self.model.marks[from..]
-            .iter()
-            .map(|m| Change::Marker {
-                frame: top,
-                at: m.at.clone(),
-                old: Some(m.item),
-                new: None,
-            })
-            .collect();
-        for clear in clears {
-            self.emit(changes, clear)?;
-        }
+        debug_assert!(self.model.marks.iter().all(|m| m.frame != top));
         // The frame as the closed loops left it, so undoing the pop gives that back.
         let frame = self.model.frames[top].clone();
         self.emit(changes, Change::Pop(frame))?;
@@ -846,34 +836,18 @@ mod tests {
 
     #[test]
     fn a_leave_clears_the_marks_of_the_frame_it_pops() {
-        // No event makes marks before task 8, which adds the end-to-end test of this.
-        let (_, checked) = crate::check_program(PROGRAM);
-        let program = checked.as_ref().unwrap().program();
-        let features = [FeatureInfo {
-            name: "double".to_string(),
-            line: 1,
-        }];
-        let mut b = Builder {
-            model: Model::new(5, &[]),
-            narrator: Narrator::new(program),
-            features: &features,
-            loops: Loops::new(),
-            open: vec![vec![]],
-            last_line: 8,
-            at: 1,
-        };
-        b.step(ENTER).unwrap();
-        let at = Loc {
-            root: Root::Frame(1),
-            name: "n".to_string(),
-            path: vec![],
-        };
-        b.model.set_mark(1, &at, Some(1));
-        b.at = 2;
-        let step = b.step(LEAVE).unwrap();
-        assert!(matches!(step.changes[1], Change::Marker { new: None, .. }));
-        assert!(matches!(step.changes[2], Change::Pop(_)));
-        assert!(b.model.marks.is_empty());
+        // A loop of the callee is still open at its leave.
+        let program = "feature walk\n  needs xs as list of number\n  for each x in xs\n    show x\n\nfeature start\n  run walk with (list of 4, 5)\n";
+        let enter = r#"{"line":7,"event":"enter","feature":"walk","inputs":{"xs":{"list":[{"number":"4"},{"number":"5"}]}}}"#;
+        let show = r#"{"line":4,"event":"show","text":"4"}"#;
+        let leave = r#"{"line":7,"event":"leave","feature":"walk"}"#;
+        let trace = [enter.to_string(), lp(3, "x", 1, "", 4), show.to_string()];
+        let t = timeline_in(program, &[&trace.join("\n"), leave].join("\n")).unwrap();
+        assert_eq!(replay_to(&t, 3).marks.len(), 1);
+        let leaving = &t.steps[3].changes;
+        assert!(matches!(leaving[1], Change::Marker { new: None, .. }));
+        assert!(matches!(leaving[3], Change::Pop(_)));
+        assert!(replay_to(&t, 4).marks.is_empty());
     }
 
     fn text(s: &str) -> Value {

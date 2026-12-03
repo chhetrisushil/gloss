@@ -335,6 +335,14 @@ impl Model {
         }
     }
 
+    /// The item marked at `(frame, at)`, if any.
+    pub fn mark_of(&self, frame: usize, at: &Loc) -> Option<usize> {
+        let found = self
+            .marks
+            .binary_search_by(|m| m.frame.cmp(&frame).then_with(|| cmp_loc(&m.at, at)));
+        found.ok().map(|i| self.marks[i].item)
+    }
+
     /// Sets (`Some`) or clears (`None`) the mark at `(frame, at)`, keeping `marks` sorted.
     pub fn set_mark(&mut self, frame: usize, at: &Loc, item: Option<usize>) {
         debug_assert!(
