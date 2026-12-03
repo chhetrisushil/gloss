@@ -1,6 +1,10 @@
 //! The step page: what is in it, and that nothing a program prints can change its markup.
 
+mod step_support;
+
 use std::path::Path;
+
+use step_support::timeline_text;
 
 const OPEN: &str = "<script type=\"application/json\" id=\"gloss-data\">";
 
@@ -11,9 +15,7 @@ fn read(path: &str) -> String {
 
 /// `(page, data)` of a program and its trace, the page named `name`.
 fn build(name: &str, gloss: &str, trace: &str) -> (String, String) {
-    let (diags, checked) = gloss::check_program(gloss);
-    let checked = checked.unwrap_or_else(|| panic!("does not check: {diags:?}"));
-    let t = checked.timeline(trace).unwrap_or_else(|e| panic!("{e:?}"));
+    let (checked, t) = timeline_text(gloss, trace).unwrap_or_else(|e| panic!("{e}"));
     (checked.step_page(name, &t), t.data_json())
 }
 
@@ -26,14 +28,19 @@ fn case(stem: &str) -> (String, String) {
     )
 }
 
-const PLACEHOLDERS: [&str; 6] = [
-    "{{title}}",
-    "{{css}}",
-    "{{charts}}",
-    "{{data}}",
-    "{{model_js}}",
-    "{{view_js}}",
-];
+/// The template's placeholders in order, read from the template itself (the lib's page tests
+/// pin the list, so it is written once).
+fn placeholders() -> Vec<String> {
+    let template = read("src/step/web/page.html");
+    let (mut found, mut rest) = (vec![], template.as_str());
+    while let Some(from) = rest.find("{{") {
+        let to = from + rest[from..].find("}}").expect("a placeholder closes") + 2;
+        found.push(rest[from..to].to_string());
+        rest = &rest[to..];
+    }
+    assert!(found.len() >= 6, "{found:?}");
+    found
+}
 
 /// The text of the data block.
 fn data_block(page: &str) -> &str {
@@ -86,13 +93,14 @@ fn a_program_that_prints_a_placeholder_is_not_expanded() {
     // All six are printed, and the name holds one, so the data, the chart labels and the title
     // each hold placeholders: a fill that replaces one placeholder before another, in any order,
     // expands something.
-    let all = PLACEHOLDERS.concat();
+    let placeholders = placeholders();
+    let all = placeholders.concat();
     let gloss = format!("feature start\n  show \"{all}\"\n");
     let trace = format!("{{\"line\":2,\"event\":\"show\",\"text\":\"{all}\"}}\n");
     let name = "{{data}}.gloss";
     let (page, data) = build(name, &gloss, &trace);
     let charts = gloss::check_program(&gloss).1.unwrap().step_charts(name);
-    for p in PLACEHOLDERS {
+    for p in placeholders.iter().map(String::as_str) {
         // The text is in the data (caption, output), in the chart labels and in the title.
         let in_data = data.matches(p).count();
         assert!(in_data >= 1);
@@ -127,9 +135,9 @@ fn the_page_embeds_the_web_files_and_the_template_text_verbatim() {
     let (page, _) = case("loop_list");
     // The template's text between its placeholders appears in the page, in order.
     let mut pieces = vec![read("src/step/web/page.html")];
-    for p in PLACEHOLDERS {
+    for p in placeholders() {
         let last = pieces.pop().unwrap();
-        let (before, after) = last.split_once(p).unwrap();
+        let (before, after) = last.split_once(p.as_str()).unwrap();
         pieces.extend([before.to_string(), after.to_string()]);
     }
     let mut at = 0;
