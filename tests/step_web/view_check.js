@@ -151,10 +151,16 @@ const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], 
 
 // The elements the view makes, after checking they carry text and only fixed attributes.
 function parts(app, last) {
-  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol", "ol", "div", "div"]);
-  const [label, caption, bar, source, calls, values, chart] = app.children;
+  assert.deepStrictEqual(app.children.map((c) => c.tag),
+    ["p", "p", "div", "ol", "ol", "div", "div", "div", "pre", "div"]);
+  const [label, caption, bar, source, calls, values, chart, cond, output, failure] = app.children;
   assert.deepStrictEqual(chart.attrs, { class: "chartpanel", id: "chart" });
-  assert.strictEqual(app.querySelector("#chart"), chart);
+  assert.deepStrictEqual(cond.attrs, { class: "condition", id: "condition" });
+  assert.deepStrictEqual(output.attrs, { class: "output", id: "output" });
+  assert.deepStrictEqual(Object.keys(failure.attrs), ["class", "id"]);
+  for (const [id, el] of [["chart", chart], ["condition", cond], ["output", output], ["failure", failure]]) {
+    assert.strictEqual(app.querySelector("#" + id), el);
+  }
   assert.deepStrictEqual(calls.attrs, { class: "calls", id: "calls" });
   assert.deepStrictEqual(values.attrs, { class: "values", id: "values" });
   assert.strictEqual(app.querySelector("#calls"), calls);
@@ -178,7 +184,33 @@ function parts(app, last) {
   assert.deepStrictEqual([slider.attrs.type, slider.attrs.min, slider.attrs.max], ["range", "0", String(last)]);
   assert.strictEqual(stepbox.attrs.type, "text");
   return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, source,
-    calls, values, chart, sel: null, most: 0 };
+    calls, values, chart, cond, output, failure, sel: null, most: 0 };
+}
+
+// The condition panel: the text, each value as `name = value`, then yes or no; empty with none.
+function condText(el) {
+  if (el.children.length === 0) return "";
+  const [text, ...rest] = el.children;
+  assert.strictEqual(text.attrs.class, "text");
+  const result = rest.pop();
+  assert.strictEqual(result.attrs.class, "result");
+  const vars = rest.map((one) => {
+    assert.deepStrictEqual([one.attrs.class, one.children.length, one.children[0].attrs.class],
+      ["var", 2, "key"]);
+    return one.children[0].textContent + " " + read(one.children[1]);
+  });
+  return [text.textContent, vars, result.textContent];
+}
+const condWant = (c) => (c === null ? "" :
+  [c[1], c[2].map(([n, v]) => n + " = " + say(v, [["c", 0], n, []], [])), c[3] ? "yes" : "no"]);
+
+// The output panel's lines, each a span; answers are class `answer`. The failure box.
+function outputCheck(p0, state) {
+  assert.deepStrictEqual(p0.output.children.map((s) => [s.tag, s.attrs.class, s.children.length, s.textContent]),
+    state.out.map(([t, a]) => ["span", a ? "answer" : "line", 0, t]), "the output lines");
+  const f = state.fail;
+  assert.strictEqual(p0.failure.textContent, f === null ? "" : "failure " + f[0] + ": " + f[1], "failure text");
+  assert.strictEqual(p0.failure.classList.contains("hidden"), f === null, "failure hidden");
 }
 
 // The one shown chart is `feature`'s; the lit shapes are those `light` (a cursor) names, by identity.
@@ -281,6 +313,8 @@ function panels(p0, state) {
     "the shown frame's variables");
   assert.deepStrictEqual(tables.map((e) => pair(e, "box table")),
     state.tables.map(([n, v], i) => [n, say(v, [["t", i], n, []], state.marks)]), "the tables");
+  assert.deepStrictEqual(condText(p0.cond), condWant(state.cond), "the condition");
+  outputCheck(p0, state);
   const cur = state.cursor;
   if (sel === null) chartCheck(p0, cur[1], cur, "chart");
   else chartCheck(p0, frames[sel].f, sel === frames.length - 1 ? [cur[0], cur[1], 0] : null, "chart of frame " + sel);
@@ -714,6 +748,56 @@ function chartPanelCheck(GlossModel, GlossView) {
   assert.deepStrictEqual(see(), ["g", "5e"], "a move puts the selection back");
 }
 
+// The condition shows its values and result, the output its lines (answers apart), a failure its
+// box; going back takes each away again.
+function textPanelsCheck(GlossModel, GlossView) {
+  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const xs = { list: [{ number: "1" }, { text: 'a"b' }] };
+  const cond = (old, vars, yes) => ["cond", old, [3, "n is less than 2", vars, yes]];
+  const first = [3, "n is less than 2", [["n", { number: "0" }], ["xs", xs]], 1];
+  const data = { title: "t", source: ["a", "b", "c"], features: [{ name: "start", line: 1 }], tables: [],
+    steps: [mk(cond(null, first[2], 1)), mk(cond(first, [["n", { number: "2" }]], 0)),
+      mk(["out", ["Name?", 0]]), mk(["out", ["Bo", 1]]), mk(["fail", [2, "no item 7"]])] };
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  const p0 = parts(app, 5);
+  const go = (p) => { p0.slider.value = String(p); p0.slider.dispatch("input"); };
+  const lines = () => p0.output.children.map((s) => [s.attrs.class, s.textContent]);
+  const failing = () => [p0.failure.textContent, p0.failure.classList.contains("hidden")];
+  const one = ["n is less than 2", ["n = 0", 'xs = [1, "a""b"]'], "yes"];
+  go(0);
+  assert.deepStrictEqual([condText(p0.cond), lines(), failing()], ["", [], ["", true]]);
+  go(1);
+  assert.deepStrictEqual(condText(p0.cond), one);
+  go(2);
+  assert.deepStrictEqual(condText(p0.cond), ["n is less than 2", ["n = 2"], "no"]);
+  go(4);
+  assert.deepStrictEqual([lines(), failing()], [[["line", "Name?"], ["answer", "Bo"]], ["", true]]);
+  go(5);
+  assert.deepStrictEqual(failing(), ["failure 2: no item 7", false]);
+  go(3);
+  assert.deepStrictEqual([lines(), failing()], [[["line", "Name?"]], ["", true]]);
+  go(1);
+  assert.deepStrictEqual([condText(p0.cond), lines()], [one, []]);
+}
+
+// Markup in the output or failure is text: no element is made from it.
+function markupCheck(GlossModel, GlossView) {
+  const hostile = "</script><b>x";
+  const data = { title: "t", source: ["a"], features: [{ name: "start", line: 1 }], tables: [],
+    steps: [{ c: "", l: 1, d: 0, ch: [["out", [hostile, 0]], ["fail", [1, "<b>y</b>"]]] }] };
+  const { app, doc } = fakeDocument("");
+  const made = [], create = doc.createElement;
+  doc.createElement = (tag) => { made.push(tag); return create(tag); };
+  GlossView.mount(doc, GlossModel, data);
+  const p0 = parts(app, 1);
+  p0.next.dispatch("click");
+  assert.strictEqual(p0.output.textContent, hostile, "the output is the text");
+  assert.strictEqual(p0.failure.textContent, "failure 1: <b>y</b>");
+  assert.ok(!made.includes("b"), "no element b was created: " + made);
+  assert.deepStrictEqual(made.filter((t) => !["p", "div", "button", "input", "ol", "li", "span", "pre"].includes(t)), []);
+}
+
 // The fake document behaves as a browser's does where a later task will rely on it.
 function fakeCheck() {
   const { app, doc } = fakeDocument("");
@@ -767,6 +851,8 @@ function main() {
   const most = walk(app, doc, data, states);
   pageWalk(page, data, states);
   chartPanelCheck(GlossModel, GlossView);
+  textPanelsCheck(GlossModel, GlossView);
+  markupCheck(GlossModel, GlossView);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);

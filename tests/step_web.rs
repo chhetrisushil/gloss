@@ -596,3 +596,47 @@ fn the_end_box_is_lit_on_a_leave_even_when_it_shares_a_line() {
     let to = "var query = '[data-line=\"' + at[0] + '\"]';";
     view_fails("call_recursion", CHART_QUERY, to, "lit boxes");
 }
+
+#[test]
+fn the_condition_shows_its_values_and_result() {
+    if !node_runs() {
+        return;
+    }
+    checked_view("check_repeat_while");
+    let case = "check_repeat_while";
+    view_fails(case, "c[3] ? \"yes\" : \"no\"", "\"yes\"", "the condition");
+    view_fails(case, "p[0] + \" =\"", "p[0]", "the condition");
+}
+
+#[test]
+fn the_output_shows_answers_apart() {
+    if !node_runs() {
+        return;
+    }
+    checked_view("ask_then_set");
+    let from = "o[1] ? \"answer\" : \"line\"";
+    view_fails("ask_then_set", from, "\"line\"", "the output lines");
+}
+
+#[test]
+fn the_failure_is_shown() {
+    if !node_runs() {
+        return;
+    }
+    checked_view("fail_item");
+    let from = "\"failure \" + f[0]";
+    view_fails("fail_item", from, "\"fail \" + f[0]", "failure text");
+}
+
+#[test]
+fn markup_in_output_is_text() {
+    if !node_runs() {
+        return;
+    }
+    checked_view("show_markup");
+    // Output split at `<b>` into elements, as a markup parser would, is caught.
+    let from = "make(output, \"span\", o[1] ? \"answer\" : \"line\", o[0]);";
+    let to = "o[0].split(\"<b>\").forEach(function (t, i) { \
+        make(output, i > 0 ? \"b\" : \"span\", \"line\", t); });";
+    view_fails("show_markup", from, to, "the output lines");
+}
