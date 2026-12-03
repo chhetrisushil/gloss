@@ -1564,4 +1564,78 @@ mod tests {
         assert!(matches!(kinds[1], Change::Forget { index: 1, .. }));
         assert!(matches!(kinds[2], Change::Line { .. }));
     }
+
+    #[test]
+    fn a_nested_loop_clears_the_inner_mark_each_outer_turn() {
+        let t = positions_timeline();
+        let items =
+            |p: usize| -> Vec<usize> { replay_to(&t, p).marks.iter().map(|m| m.item).collect() };
+        assert_eq!(
+            (items(9), items(10), items(12)),
+            (vec![2, 1], vec![2], vec![1, 2])
+        );
+        assert_eq!(var_names(&t, 10), ["grid", "xs", "i", "x"]);
+        assert!(matches!(
+            t.steps[9].changes[0],
+            Change::Marker { new: None, .. }
+        ));
+        assert!(matches!(t.steps[9].changes[1], Change::Forget { .. }));
+    }
+
+    #[test]
+    fn a_call_inside_a_loop_keeps_the_mark() {
+        let program = "feature one\n  show \"hi\"\n  give 1\n\nfeature start\n  set xs to list of 7, 8\n  for each x in xs\n    set y to one\n";
+        let xs = num_list(&["7", "8"]);
+        let trace = [
+            format!(r#"{{"line":6,"event":"set","name":"xs","to":{{{xs}}}}}"#),
+            lp(7, "x", 1, "", 7),
+            r#"{"line":8,"event":"enter","feature":"one","inputs":{}}"#.to_string(),
+            r#"{"line":2,"event":"show","text":"hi"}"#.to_string(),
+            r#"{"line":8,"event":"leave","feature":"one","result":{"number":"1"}}"#.to_string(),
+            put(8, "y", 1),
+            lp(7, "x", 2, "", 8),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        for p in [3, 4, 5, 6, 7] {
+            let m = replay_to(&t, p);
+            assert_eq!(m.marks.len(), 1, "after step {p}");
+            assert!(m.frames[0].vars.iter().any(|(k, _)| k == "x"));
+        }
+        assert!(
+            t.steps[3]
+                .changes
+                .iter()
+                .all(|c| !matches!(c, Change::Marker { .. }))
+        );
+    }
+
+    #[test]
+    fn a_leave_closes_open_loops_before_it_pops() {
+        let program = "feature walk\n  needs xs as list of number\n  for each x in xs\n    show x\n\nfeature start\n  run walk with (list of 4, 5)\n";
+        let xs = num_list(&["4", "5"]);
+        let enter =
+            format!(r#"{{"line":7,"event":"enter","feature":"walk","inputs":{{"xs":{{{xs}}}}}}}"#);
+        let show = |x: i64| format!(r#"{{"line":4,"event":"show","text":"{x}"}}"#);
+        let trace = [
+            enter,
+            lp(3, "x", 1, "", 4),
+            show(4),
+            lp(3, "x", 2, "", 5),
+            show(5),
+            r#"{"line":7,"event":"leave","feature":"walk"}"#.to_string(),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        // The leave is the last step; its loop was still open.
+        assert_eq!(replay_to(&t, 5).marks, vec![mark(1, "xs", vec![], 2)]);
+        let changes = &t.steps[5].changes;
+        assert!(matches!(changes[1], Change::Marker { new: None, .. }));
+        assert!(matches!(changes[2], Change::Forget { frame: 1, .. }));
+        assert!(matches!(changes[3], Change::Pop(_)));
+        assert!(replay_to(&t, 6).marks.is_empty());
+        // Undoing the leave brings the mark and the variable back.
+        let mut m = replay_to(&t, 6);
+        changes.iter().rev().for_each(|c| m.undo(c).unwrap());
+        assert_eq!(m, replay_to(&t, 5));
+        assert_eq!(m.marks.len(), 1);
+    }
 }
