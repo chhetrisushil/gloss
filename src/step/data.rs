@@ -177,6 +177,14 @@ mod tests {
         Value::Number(x.into())
     }
 
+    fn cur(line: u32) -> Cursor {
+        Cursor {
+            line,
+            feature: "start".into(),
+            end: false,
+        }
+    }
+
     fn at() -> Loc {
         Loc {
             root: Root::Table(1),
@@ -198,20 +206,13 @@ mod tests {
             values: vec![],
             result: true,
         };
-        let (text, message) = ("hi".to_string(), "bad".to_string());
         let out = OutLine {
-            text,
+            text: "hi".into(),
             answer: false,
         };
         let fail = Failure {
             failure: 2,
-            message,
-        };
-        let feature = "start".to_string();
-        let cur = |line| Cursor {
-            line,
-            feature: feature.clone(),
-            end: false,
+            message: "bad".into(),
         };
         let cases = [
             (
@@ -272,6 +273,7 @@ mod tests {
         }
     }
 
+    /// The value at `path`: a key for an object, a number for an array index.
     fn dig<'a>(j: &'a Json, path: &[&str]) -> &'a Json {
         path.iter().fold(j, |j, k| match j {
             Json::Object(o) => &o.iter().find(|(x, _)| x == k).unwrap().1,
@@ -284,6 +286,7 @@ mod tests {
         Json::Str(s.into())
     }
 
+    /// No raw markup anywhere, and the text parses back to the original.
     fn safe(data: &str) -> Json {
         assert!(!data.contains(['<', '>', '&']), "raw markup in {data}");
         parse(data).expect("the data parses")
@@ -292,6 +295,7 @@ mod tests {
     #[test]
     fn hostile_text_never_leaves_a_raw_angle_bracket() {
         let hostile = "</script><b>x";
+        // The show_markup case: the caption and the output both hold the text.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/step_cases");
         let read = |e: &str| std::fs::read_to_string(dir.join(format!("show_markup.{e}"))).unwrap();
         let t = timeline(&read("gloss"), &read("trace"));
@@ -302,6 +306,7 @@ mod tests {
             dig(&j, &["steps", "0", "ch", "1", "1", "0"]),
             &text(hostile)
         );
+        // A source line with a script end and a comment start in a text literal.
         let nasty = "</script><!-- & -->";
         let program = format!("feature start\n  show \"{nasty}\"\n");
         let trace = format!(r#"{{"line":2,"event":"show","text":"{nasty}"}}"#);
@@ -316,6 +321,7 @@ mod tests {
     #[test]
     fn the_data_parses_for_every_step_case() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/step_cases");
+        let mut seen = 0;
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "gloss") {
@@ -327,8 +333,30 @@ mod tests {
                     panic!("steps is not an array");
                 };
                 assert_eq!(steps.len(), t.steps.len(), "{path:?}");
+                for (i, s) in t.steps.iter().enumerate() {
+                    let at = |key: &str| dig(&j, &["steps", &i.to_string(), key]).clone();
+                    assert_eq!(at("c"), self::text(&s.caption), "{path:?} step {i}");
+                    assert_eq!(at("l"), Json::Int(s.line.into()), "{path:?} step {i}");
+                    assert_eq!(at("d"), Json::Int(s.depth as i64), "{path:?} step {i}");
+                }
+                seen += 1;
             }
         }
+        assert!(seen >= 11, "only {seen} step cases");
+    }
+
+    #[test]
+    fn two_tables_are_separated_by_a_comma() {
+        let (features, source) = (vec![], vec![]);
+        let tables = vec!["a".to_string(), "b".to_string()];
+        let steps = vec![];
+        let t = Timeline {
+            steps,
+            features,
+            tables,
+            source,
+        };
+        assert!(t.data_json("x").contains(r#""tables":["a","b"]"#));
     }
 
     fn growing() -> Timeline {
@@ -339,20 +367,23 @@ mod tests {
             depth: 0,
             changes: vec![Change::Set {
                 at: Loc {
-                    path: (i > 0).then(|| Seg::Item(2000 + i)).into_iter().collect(),
-                    ..at()
+                    root: Root::Frame(0),
+                    name: "xs".into(),
+                    path: if i == 0 {
+                        vec![]
+                    } else {
+                        vec![Seg::Item(2000 + i)]
+                    },
                 },
                 old: None,
                 new: if i == 0 { big.clone() } else { n("7") },
             }],
         };
-        let (features, tables, source) = (vec![], vec![], vec![]);
-        let steps = (0..=100).map(step).collect();
         Timeline {
-            steps,
-            features,
-            tables,
-            source,
+            steps: (0..=100).map(step).collect(),
+            features: vec![],
+            tables: vec![],
+            source: vec![],
         }
     }
 
@@ -363,8 +394,9 @@ mod tests {
         let items = (0..2100).map(|i| n(&i.to_string())).collect();
         value(&mut list, &Value::List(items));
         let data = t.data_json("g");
+        // The list once, plus a small record per step; a snapshot per step is about 50 times.
         assert!(
-            data.len() < 4 * (list.len() + 100 * 100),
+            data.len() < 2 * (list.len() + 100 * 100),
             "{} bytes for a {} byte list",
             data.len(),
             list.len()
