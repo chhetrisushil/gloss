@@ -6,6 +6,8 @@ mod dump;
 mod json;
 pub mod model;
 mod nav;
+#[allow(dead_code)] // `Checked::step_page` uses it in the next branch
+pub(crate) mod page;
 
 use crate::ast::program::Program;
 use crate::source::Source;
