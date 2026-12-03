@@ -1,0 +1,6 @@
+line 5: calling rows
+line 5: rows gives list of (list of 1, 2), (list of 3)
+line 5: c is 1
+1
+line 5: c is 2
+2

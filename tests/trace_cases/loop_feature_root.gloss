@@ -1,0 +1,6 @@
+feature rows
+  give list of (list of 1, 2), (list of 3)
+
+feature start
+  for each c in item 1 of rows
+    show c
