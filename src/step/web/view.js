@@ -77,6 +77,7 @@ var GlossView = (function () {
       setPlaying(true);
     }
     function setSpeed(to) {
+      if (isNaN(to)) return;
       var next = Math.max(1, Math.min(10, to));
       if (next === speed) return;
       speed = next;
@@ -356,6 +357,7 @@ var GlossView = (function () {
         // A focused button is clicked by the browser: toggling here too would toggle twice.
         if (t && t.tagName === "BUTTON") return;
         e.preventDefault();
+        if (e.repeat) return;
         toggle();
         return;
       }
@@ -364,7 +366,7 @@ var GlossView = (function () {
       act(KEYS[e.key]);
     });
     slider.addEventListener("input", function () { show(Number(slider.value)); });
-    speedBox.addEventListener("input", function () { setSpeed(Number(speedBox.value)); });
+    speedBox.addEventListener("input", function () { setSpeed(parseFloat(speedBox.value)); });
     // Enter jumps to the number in the box, spaces around it ignored; anything else is rewritten.
     stepbox.addEventListener("keydown", function (e) {
       if (e.key !== "Enter") return;
@@ -378,7 +380,7 @@ var GlossView = (function () {
   return { mount: mount };
 })();
 if (typeof document !== "undefined") {
-  GlossView.mount(document, GlossModel, JSON.parse(document.getElementById("gloss-data").textContent), typeof setInterval === "function" ? { setTimer: setInterval, clearTimer: clearInterval } : undefined);
+  GlossView.mount(document, GlossModel, JSON.parse(document.getElementById("gloss-data").textContent), typeof setInterval === "function" ? { setTimer: function (f, ms) { return setInterval(f, ms); }, clearTimer: function (id) { clearInterval(id); } } : undefined);
 } else {
   module.exports = GlossView;
 }

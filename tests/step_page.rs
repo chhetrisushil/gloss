@@ -181,4 +181,19 @@ fn the_css_has_a_dark_scheme_and_a_sticky_toolbar() {
     };
     assert!(rule(".toolbar {").contains("position: sticky"));
     assert!(rule(".chartpanel {").contains("overflow: auto"));
+    assert!(rule(".toolbar {").contains("flex-wrap: wrap"));
+    assert!(rule(":root {").contains("color-scheme: light dark"));
+    // The dark block holds real declarations: a page colour, a current row and a lit chart frame.
+    let dark = &css[css.find("@media (prefers-color-scheme: dark)").unwrap()..];
+    let decl = |sel: &str, prop: &str| {
+        let at = dark
+            .find(sel)
+            .unwrap_or_else(|| panic!("dark has no {sel}"));
+        let body = &dark[at..at + dark[at..].find('}').unwrap()];
+        assert!(body.contains(prop), "{sel} lacks {prop}: {body}");
+    };
+    decl("body {", "background:");
+    decl("body {", " color:");
+    decl(".source .row.current {", "background:");
+    decl(".chartpanel {", "background: #fff");
 }
