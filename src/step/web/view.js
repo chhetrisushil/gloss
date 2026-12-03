@@ -60,13 +60,49 @@ var GlossView = (function () {
     var calls = make(app, "ol", "calls");
     calls.setAttribute("id", "calls");
     var selected = null;
+    // The values: the selected frame (the top one when none is), then the tables.
+    var values = make(app, "div", "values");
+    values.setAttribute("id", "values");
+    // A value as nested boxes; text is written as `show` writes it, with each quote doubled.
+    function draw(parent, v) {
+      if (v.number !== undefined) return make(parent, "span", "num", v.number);
+      if (v.text !== undefined) return make(parent, "span", "text", '"' + v.text.replace(/"/g, '""') + '"');
+      if (v.truth !== undefined) return make(parent, "span", "truth", v.truth);
+      if (v.nothing !== undefined) return make(parent, "span", "nothing", "nothing");
+      if (v.list !== undefined) {
+        var box = make(parent, "div", "list");
+        v.list.forEach(function (item) { draw(make(box, "div", "cell"), item); });
+        return box;
+      }
+      if (v.fields !== undefined) {
+        var rec = make(parent, "div", "record");
+        make(rec, "span", "name", v.record);
+        Object.keys(v.fields).forEach(function (k) {
+          var row = make(rec, "div", "field");
+          make(row, "span", "key", k + ":");
+          draw(row, v.fields[k]);
+        });
+        return rec;
+      }
+      throw new Error("unknown value");
+    }
     function panels() {
+      var frames = m.state.frames;
+      var shown = selected === null ? frames.length - 1 : selected;
       calls.textContent = "";
+      values.textContent = "";
       m.state.frames.forEach(function (f, i) {
         var row = make(calls, "li", i === selected ? "frame selected" : "frame");
         make(row, "span", "name", f.f);
         if (i > 0) make(row, "span", "at", "line " + f.c);
         row.addEventListener("click", function () { selected = i; panels(); });
+      });
+      var box = make(values, "div", "box frame");
+      make(box, "span", "title", frames[shown].f);
+      frames[shown].v.concat(m.state.tables).forEach(function (p, i) {
+        var one = i < frames[shown].v.length ? make(box, "div", "var") : make(values, "div", "box table");
+        make(one, "span", "key", p[0]);
+        draw(one, p[1]);
       });
     }
     // The cursor's line is current; every open frame but start waits on its call line (P4).
