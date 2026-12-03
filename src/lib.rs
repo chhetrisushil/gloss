@@ -134,6 +134,12 @@ impl Checked {
         flowchart::charts(&self.program, &self.written, &self.types, name)
     }
 
+    /// The flowcharts of the step page, named `name`: one per feature, in source order, each box
+    /// tagged with its source line.
+    pub fn step_charts(&self, name: &str) -> Vec<flowchart::StepChart> {
+        flowchart::step_charts(&self.program, &self.written, &self.types, name)
+    }
+
     /// The steps of a trace of this program.
     pub fn timeline(&self, trace: &str) -> Result<step::Timeline, step::StepError> {
         step::Timeline::build(&self.program, &self.written, trace)
