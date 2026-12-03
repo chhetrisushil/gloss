@@ -7,7 +7,7 @@ use crate::diag::Diagnostic;
 use crate::source::Source;
 use crate::{format_source, parse_source};
 
-const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart\noptions: --allow <file> (build, trace)\n";
+const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step)\n";
 
 /// Where questions to the person at the terminal go, and where their answers come from.
 pub trait Prompt {
@@ -25,29 +25,57 @@ pub struct BuildOptions {
     pub command: &'static str,
 }
 
-/// Every command `run` dispatches (the USAGE text names the same six).
-const COMMANDS: [&str; 6] = ["build", "format", "test", "trace", "explain", "flowchart"];
+/// Every command `run` dispatches (the USAGE text names the same seven).
+const COMMANDS: [&str; 7] = [
+    "build",
+    "format",
+    "test",
+    "trace",
+    "explain",
+    "flowchart",
+    "step",
+];
 
 /// The commands that take `--allow` (the USAGE text names the same two).
 const ALLOW_COMMANDS: [&str; 2] = ["build", "trace"];
 
-/// The arguments after the command: the file, then any number of `--allow <file>`.
-/// A name that is empty or starts with `-` is not a file name.
-fn parse_args(args: &[String]) -> Option<(&str, &str, Vec<String>)> {
+/// The arguments of one command line.
+#[derive(Debug, PartialEq)]
+struct Args<'a> {
+    command: &'a str,
+    file: &'a str,
+    allow: Vec<String>,
+    /// The value of `--view`, which only `step` takes (P14).
+    view: Option<String>,
+}
+
+/// The arguments after the command: the file, then any number of `--allow <file>`, or for
+/// `step` one `--view <name>`. A value that is empty or starts with `-` is not a value.
+fn parse_args(args: &[String]) -> Option<Args<'_>> {
     let (command, file) = (args.first()?, args.get(1)?);
-    let mut allow = Vec::new();
+    let (mut allow, mut view) = (Vec::new(), None);
     let mut rest = args[2..].iter();
     while let Some(arg) = rest.next() {
-        if arg != "--allow" || !ALLOW_COMMANDS.contains(&command.as_str()) {
+        let is_view = arg == "--view" && command == "step" && view.is_none();
+        if !is_view && (arg != "--allow" || !ALLOW_COMMANDS.contains(&command.as_str())) {
             return None;
         }
-        let name = rest.next()?;
-        if name.is_empty() || name.starts_with('-') {
+        let value = rest.next()?;
+        if value.is_empty() || value.starts_with('-') {
             return None;
         }
-        allow.push(name.clone());
+        if is_view {
+            view = Some(value.clone());
+        } else {
+            allow.push(value.clone());
+        }
     }
-    Some((command, file, allow))
+    Some(Args {
+        command,
+        file,
+        allow,
+        view,
+    })
 }
 
 /// Runs one command; returns the exit status (0 success, 3 anything else).
@@ -57,13 +85,25 @@ pub fn run(
     err: &mut dyn Write,
     prompt: &mut dyn Prompt,
 ) -> i32 {
-    let Some((command, file, allow)) = parse_args(args) else {
+    let Some(Args {
+        command,
+        file,
+        allow,
+        view,
+    }) = parse_args(args)
+    else {
         let _ = err.write_all(USAGE.as_bytes());
         return 3;
     };
     if !COMMANDS.contains(&command) {
         let _ = err.write_all(USAGE.as_bytes());
         return 3;
+    }
+    // The view is checked before the file is looked at (P14, X22).
+    if command == "step" {
+        if let Err(code) = check_view(view.as_deref(), err) {
+            return code;
+        }
     }
     let name = Path::new(file)
         .file_name()
@@ -99,8 +139,40 @@ pub fn run(
             trace(Path::new(file), &name, &text, &options, prompt, out, err)
         }
         "format" => format(file, &name, &text, out, err),
+        "step" => step(view.as_deref(), &name, &text, out, err),
         _ => unreachable!("checked against COMMANDS"),
     }
+}
+
+/// Refuses a missing or unknown `--view` with status 3 (P14); `Ok` for `terminal` or `web`.
+fn check_view(view: Option<&str>, err: &mut dyn Write) -> Result<(), i32> {
+    match view {
+        Some("terminal" | "web") => Ok(()),
+        None => {
+            let _ = writeln!(err, "gloss step needs --view terminal or --view web");
+            Err(3)
+        }
+        Some(other) => {
+            let _ = writeln!(
+                err,
+                "unknown view \"{other}\"; use --view terminal or --view web"
+            );
+            Err(3)
+        }
+    }
+}
+
+/// `gloss step`, once the view is valid and the file is read. Task 20 calls the web view here.
+fn step(
+    view: Option<&str>,
+    _name: &str,
+    _text: &str,
+    _out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let view = view.unwrap_or("terminal");
+    let _ = writeln!(err, "gloss step --view {view} is not built yet");
+    3
 }
 
 /// Checks the program and prints its diagnostics, sorted, on `err`. `Err(3)` if any is an
@@ -599,6 +671,80 @@ mod tests {
     #[test]
     fn a_stray_word_is_a_usage_error() {
         usage_error(&["build", "x.gloss", "a.csv"]);
+    }
+
+    fn words(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn args<'a>(command: &'a str, allow: &[&str], view: Option<&str>) -> Args<'a> {
+        Args {
+            command,
+            file: "x.gloss",
+            allow: words(allow),
+            view: view.map(String::from),
+        }
+    }
+
+    #[test]
+    fn parse_args_reads_each_shape() {
+        let a = words(&["build", "x.gloss"]);
+        assert_eq!(parse_args(&a), Some(args("build", &[], None)));
+        let a = words(&["trace", "x.gloss", "--allow", "a.csv", "--allow", "b.csv"]);
+        assert_eq!(
+            parse_args(&a),
+            Some(args("trace", &["a.csv", "b.csv"], None))
+        );
+        let a = words(&["step", "x.gloss", "--view", "web"]);
+        assert_eq!(parse_args(&a), Some(args("step", &[], Some("web"))));
+        let a = words(&["step", "x.gloss"]);
+        assert_eq!(parse_args(&a), Some(args("step", &[], None)));
+    }
+
+    #[test]
+    fn parse_args_refuses_a_bad_view() {
+        for bad in [
+            &["step", "x.gloss", "--view", "web", "--view", "terminal"][..],
+            &["step", "x.gloss", "--view"],
+            &["step", "x.gloss", "--view", "-web"],
+            &["step", "x.gloss", "--view", ""],
+            &["step", "x.gloss", "--allow", "a.csv"],
+            &["build", "x.gloss", "--view", "web"],
+        ] {
+            assert_eq!(parse_args(&words(bad)), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn step_checks_the_view_before_the_file() {
+        let view = "gloss step needs --view terminal or --view web\n";
+        for file in ["nothere.gloss", "nothere.txt"] {
+            assert_eq!(run_with(&["step", file]), (3, view.to_string()), "{file}");
+        }
+        let unknown = "unknown view \"pdf\"; use --view terminal or --view web\n";
+        assert_eq!(
+            run_with(&["step", "nothere.txt", "--view", "pdf"]),
+            (3, unknown.to_string())
+        );
+    }
+
+    #[test]
+    fn a_valid_view_then_reads_the_file() {
+        for view in ["terminal", "web"] {
+            let (code, err) = run_with(&["step", "nothere.txt", "--view", view]);
+            assert_eq!(code, 3);
+            assert!(err.contains("the source file must end in .gloss"), "{err}");
+            let (code, err) = run_with(&["step", "nothere.gloss", "--view", view]);
+            assert_eq!(code, 3);
+            assert!(err.starts_with("cannot read nothere.gloss: "), "{err}");
+        }
+    }
+
+    #[test]
+    fn step_with_allow_and_view_on_build_are_usage_errors() {
+        usage_error(&["step", "x.gloss", "--allow", "a.csv"]);
+        usage_error(&["build", "x.gloss", "--view", "web"]);
+        usage_error(&["step", "x.gloss", "--view", "web", "--view", "web"]);
     }
 
     #[test]
