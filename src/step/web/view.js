@@ -1,6 +1,8 @@
 "use strict";
 // The step page's view. It writes the page only with createElement, textContent and setAttribute
 // on fixed names, so nothing the traced program printed is ever read as markup.
+const SHOWN_ENDS = 5;
+const SHOWN_MAX = 12;
 var GlossView = (function () {
   function mount(doc, model, data) {
     var app = doc.getElementById("app");
@@ -63,15 +65,48 @@ var GlossView = (function () {
     // The values: the selected frame (the top one when none is), then the tables.
     var values = make(app, "div", "values");
     values.setAttribute("id", "values");
+    // The item a loop is on in the list at `loc`, or 0: a mark belongs to a list by its exact Loc,
+    // path included (P8). A frame's mark is found only while that frame is the one shown.
+    function markedItem(key) {
+      var found = m.state.marks.filter(function (k) { return JSON.stringify(k[1]) === key; });
+      return found.length === 0 ? 0 : found[0][2];
+    }
+    // Lists the reader opened, by Loc: it holds the frame's index for a frame's list.
+    var expanded = {}, frameSet = "";
+    function redraw(root) {
+      if (root[0] === "f") frameValues(); else tableValues(root[1]);
+    }
     // A value as nested boxes; text is written as `show` writes it, with each quote doubled.
-    function draw(parent, v) {
+    // `loc` is where the value is, as the model writes it: [root, name, path].
+    function draw(parent, v, loc) {
       if (v.number !== undefined) return make(parent, "span", "num", v.number);
       if (v.text !== undefined) return make(parent, "span", "text", '"' + v.text.replace(/"/g, '""') + '"');
       if (v.truth !== undefined) return make(parent, "span", "truth", v.truth);
       if (v.nothing !== undefined) return make(parent, "span", "nothing", "nothing");
       if (v.list !== undefined) {
         var box = make(parent, "div", "list");
-        v.list.forEach(function (item) { draw(make(box, "div", "cell"), item); });
+        var key = JSON.stringify(loc), n = v.list.length, at = markedItem(key);
+        var cut = n > SHOWN_MAX && expanded[key] !== true;
+        // The plan: item numbers, and a negative number for a `more` cell hiding that many. The
+        // marked item in the hidden middle stays, with a `more` cell on each side that hides any.
+        var plan = [], lo = SHOWN_ENDS, hi = n - SHOWN_ENDS;
+        var span = function (a, b) { for (var k = a; k <= b; k++) plan.push(k); };
+        var gap = function (c) { if (c > 0) plan.push(-c); };
+        if (!cut) span(1, n);
+        else {
+          span(1, lo);
+          if (at > lo && at <= hi) { gap(at - 1 - lo); plan.push(at); gap(hi - at); } else gap(hi - lo);
+          span(hi + 1, n);
+        }
+        plan.forEach(function (k) {
+          if (k < 0) {
+            var more = make(box, "div", "more", "… " + -k + " more");
+            more.addEventListener("click", function () { expanded[key] = true; redraw(loc[0]); });
+            return;
+          }
+          draw(make(box, "div", k === at ? "cell marker" : "cell"), v.list[k - 1],
+            [loc[0], loc[1], loc[2].concat([["i", k]])]);
+        });
         return box;
       }
       if (v.fields !== undefined) {
@@ -80,7 +115,7 @@ var GlossView = (function () {
         Object.keys(v.fields).forEach(function (k) {
           var row = make(rec, "div", "field");
           make(row, "span", "key", k + ":");
-          draw(row, v.fields[k]);
+          draw(row, v.fields[k], [loc[0], loc[1], loc[2].concat([["f", k]])]);
         });
         return rec;
       }
@@ -102,7 +137,7 @@ var GlossView = (function () {
       frames[shown].v.forEach(function (p) {
         var one = make(frameBox, "div", "var");
         make(one, "span", "key", p[0]);
-        draw(one, p[1]);
+        draw(one, p[1], [["f", shown], p[0], []]);
       });
     }
     // Table i is drawn again only when the step crossed a change at it (P19): a table can be large.
@@ -110,7 +145,7 @@ var GlossView = (function () {
       var t = m.state.tables[i];
       tableBoxes[i] = box("box table", tableBoxes[i]);
       make(tableBoxes[i], "span", "key", t[0]);
-      draw(tableBoxes[i], t[1]);
+      draw(tableBoxes[i], t[1], [["t", i], t[0], []]);
     }
     function panels(dirty) {
       calls.textContent = "";
@@ -162,6 +197,14 @@ var GlossView = (function () {
       caption.textContent = m.pos === 0 ? "" : data.steps[m.pos - 1].c;
       slider.value = String(m.pos);
       stepbox.value = String(m.pos);
+      // A push or a pop (or a jump, which may do either) closes every list the reader opened.
+      var set = m.state.frames.map(function (f) { return f.f + ":" + f.c; }).join();
+      if (set !== frameSet || Math.abs(m.pos - from) !== 1) {
+        // A table's box that is not touched is not redrawn, so an opened one must be, to close.
+        if (Object.keys(expanded).length > 0) moved = null;
+        expanded = {};
+      }
+      frameSet = set;
       render();
       panels(moved);
     }

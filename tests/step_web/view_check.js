@@ -150,10 +150,27 @@ function parts(app, last) {
 }
 
 // A value as the text the panel must show, from the state's JSON (`show`'s forms, text whole).
-const say = (v) => v.number !== undefined ? v.number : v.text !== undefined ?
-  '"' + v.text.split('"').join('""') + '"' : v.truth !== undefined ? v.truth :
-  v.nothing !== undefined ? "nothing" : v.list !== undefined ? "[" + v.list.map(say).join(", ") + "]" :
-  v.record + "{" + Object.entries(v.fields).map(([k, x]) => k + ": " + say(x)).join(", ") + "}";
+// A list of more than 12 cells is cut to 5 + 5 around `… N more`; the marked cell (`marks` has
+// one for this exact Loc) is written `*cell` and kept, with a `more` on each side that hides any.
+const say = (v, loc, marks) => {
+  const sub = (seg) => [loc[0], loc[1], loc[2].concat([seg])];
+  if (v.number !== undefined) return v.number;
+  if (v.text !== undefined) return '"' + v.text.split('"').join('""') + '"';
+  if (v.truth !== undefined) return v.truth;
+  if (v.nothing !== undefined) return "nothing";
+  if (v.list !== undefined) {
+    const n = v.list.length, hit = marks.find((k) => JSON.stringify(k[1]) === JSON.stringify(loc));
+    const at = hit ? hit[2] : 0;
+    const cell = (i) => (i === at ? "*" : "") + say(v.list[i - 1], sub(["i", i]), marks);
+    const nums = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
+    const gap = (c) => (c > 0 ? ["… " + c + " more"] : []);
+    const mid = at > 5 && at <= n - 5;
+    const cells = n <= 12 ? nums(1, n).map(cell) : nums(1, 5).map(cell)
+      .concat(mid ? gap(at - 6).concat([cell(at)], gap(n - 5 - at)) : gap(n - 10), nums(n - 4, n).map(cell));
+    return "[" + cells.join(", ") + "]";
+  }
+  return v.record + "{" + Object.entries(v.fields).map(([k, x]) => k + ": " + say(x, sub(["f", k]), marks)).join(", ") + "}";
+};
 
 // The same text read back from the boxes, checking the boxes' classes and nesting on the way.
 function read(el) {
@@ -164,9 +181,13 @@ function read(el) {
   }
   if (cls === "list") {
     return "[" + el.children.map((cell) => {
-      assert.strictEqual(cell.attrs.class, "cell");
+      if (cell.attrs.class === "more") {
+        assert.strictEqual(cell.children.length, 0, "a more cell is text");
+        return cell.textContent;
+      }
+      assert.ok(["cell", "cell marker"].includes(cell.attrs.class), "a cell: " + cell.attrs.class);
       assert.strictEqual(cell.children.length, 1, "a cell holds one value");
-      return read(cell.children[0]);
+      return (cell.attrs.class === "cell marker" ? "*" : "") + read(cell.children[0]);
     }).join(", ") + "]";
   }
   assert.strictEqual(cls, "record", "a value's box");
@@ -206,9 +227,10 @@ function panels(p0, state) {
   assert.deepStrictEqual(box.children[0].attrs, { class: "title" });
   assert.strictEqual(box.children[0].textContent, shown.f, "the shown frame's name");
   assert.deepStrictEqual(box.children.slice(1).map((e) => pair(e, "var")),
-    shown.v.map(([n, v]) => [n, say(v)]), "the shown frame's variables");
+    shown.v.map(([n, v]) => [n, say(v, [["f", sel === null ? frames.length - 1 : sel], n, []], state.marks)]),
+    "the shown frame's variables");
   assert.deepStrictEqual(tables.map((e) => pair(e, "box table")),
-    state.tables.map(([n, v]) => [n, say(v)]), "the tables");
+    state.tables.map(([n, v], i) => [n, say(v, [["t", i], n, []], state.marks)]), "the tables");
 }
 
 // Checks the rendered text at position p; `states` is the Rust model's dump per position.
@@ -455,6 +477,64 @@ function tableCheck(GlossModel, GlossView) {
   shows("[1]", "[2]");
 }
 
+// Long lists: cut to their ends with `… N more`, a click opens one, the loop's cell is kept and
+// marked, the open state survives a table's redraw and ends on a push or a pop.
+function listCheck(GlossModel, GlossView) {
+  const nums = (n) => ({ list: Array.from({ length: n }, (_, i) => ({ number: String(i + 1) })) });
+  const full = (n, at) => "[" + nums(n).list.map((c, i) => (i + 1 === at ? "*" : "") + c.number).join(", ") + "]";
+  const set = (f, name, v) => ["set", [f, name, []], f[0] === "t" ? { list: [] } : null, v];
+  const mark = (at, was, now) => ["mark", at[0][0] === "f" ? at[0][1] : 0, at, was, now];
+  const [x, grid, T, y] = [[["f", 0], "x", []], [["f", 0], "grid", [["i", 2]]], [["t", 0], "T", []],
+    [["f", 1], "y", []]];
+  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+    tables: ["T"], steps: [
+      mk(set(["f", 0], "x", nums(40)), set(["f", 0], "grid", { list: [nums(20), nums(20)] }),
+        set(["f", 0], "small", nums(12)), set(["t", 0], "T", nums(40))),
+      mk(mark(x, null, 20)), mk(mark(grid, null, 15)), mk(mark(T, null, 20)), mk(mark(x, 20, 2)),
+      mk(["push", { f: "g", c: 1, v: [] }]), mk(set(["f", 1], "y", nums(40))), mk(mark(y, null, 20))] };
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  const p0 = parts(app, 8);
+  const go = (p) => { p0.slider.value = String(p); p0.slider.dispatch("input"); };
+  const vars = () => Object.fromEntries(p0.values.children[0].children.slice(1).map((e) => pair(e, "var")));
+  const table = () => pair(p0.values.children[1], "box table")[1];
+  const tail = ", 36, 37, 38, 39, 40]";
+  go(1);
+  assert.strictEqual(vars().x, "[1, 2, 3, 4, 5, … 30 more" + tail, "a long list: its ends and the count");
+  assert.strictEqual(vars().small, full(12), "twelve cells are all shown");
+  const inner = "[1, 2, 3, 4, 5, … 10 more, 16, 17, 18, 19, 20]";
+  assert.strictEqual(vars().grid, "[" + inner + ", " + inner + "]");
+  go(2);
+  assert.strictEqual(vars().x, "[1, 2, 3, 4, 5, … 14 more, *20, … 15 more" + tail, "the marked cell is drawn");
+  const cells = p0.values.children[0].querySelector(".marker");
+  assert.strictEqual(cells.textContent, "20");
+  go(3);
+  const grids = vars().grid;
+  assert.ok(grids.includes("[1, 2, 3, 4, 5, … 9 more, *15, 16, 17, 18, 19, 20]"), "inner list 2: " + grids);
+  assert.strictEqual(grids.split("*").length, 2, "only the inner list the mark's path names");
+  assert.strictEqual(vars().x, "[1, 2, 3, 4, 5, … 14 more, *20, … 15 more" + tail);
+  const tableMore = () => p0.values.children[1].querySelector(".more");
+  tableMore().dispatch("click");
+  assert.strictEqual(table(), full(40), "a click opens the table's list");
+  p0.next.dispatch("click");
+  assert.strictEqual(table(), full(40, 20), "an opened table survives its own redraw");
+  assert.strictEqual(vars().x.startsWith("[1, 2, 3, 4, 5, … 14 more, *20"), true, "x stays cut");
+  p0.values.children[0].querySelector(".more").dispatch("click");
+  assert.strictEqual(vars().x, full(40, 20));
+  p0.next.dispatch("click");
+  assert.strictEqual(vars().x, full(40, 2), "an opened list stays open through a mark's move");
+  assert.strictEqual(table(), full(40, 20));
+  p0.next.dispatch("click");
+  assert.strictEqual(table(), "[1, 2, 3, 4, 5, … 14 more, *20, … 15 more" + tail, "a push closes it");
+  p0.back.dispatch("click");
+  assert.strictEqual(vars().x, "[1, *2, 3, 4, 5, … 30 more" + tail, "and a pop does not reopen it");
+  go(8);
+  assert.deepStrictEqual(vars(), { y: "[1, 2, 3, 4, 5, … 14 more, *20, … 15 more" + tail });
+  p0.calls.children[0].dispatch("click");
+  assert.strictEqual(vars().x, "[1, *2, 3, 4, 5, … 30 more" + tail, "another frame's mark is ignored");
+}
+
 // The fake document behaves as a browser's does where a later task will rely on it.
 function fakeCheck() {
   const { app, doc } = fakeDocument("");
@@ -507,6 +587,7 @@ function main() {
   GlossView.mount(doc, GlossModel, data);
   const most = walk(app, doc, data, states);
   pageWalk(page, data, states);
+  listCheck(GlossModel, GlossView);
   console.log("frames most " + most);
   console.log("view ok");
 }

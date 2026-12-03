@@ -467,13 +467,10 @@ fn values_are_text_in_nested_boxes() {
     // A list drawn without its cells is not nested boxes.
     let msg = mutated_view(
         "nested_grid",
-        "draw(make(box, \"div\", \"cell\"), item)",
-        "draw(box, item)",
+        "draw(make(box, \"div\", k === at ? \"cell marker\" : \"cell\"), v.list[k - 1],",
+        "draw(box, v.list[k - 1],",
     );
-    assert!(
-        msg.contains("Expected values to be strictly equal:\n\n'text' !== 'cell'"),
-        "{msg}"
-    );
+    assert!(msg.contains("a cell: text"), "{msg}");
 }
 
 #[test]
@@ -512,4 +509,30 @@ fn a_table_is_redrawn_only_when_a_step_touches_it() {
     // A view that misses a touched table leaves a stale box.
     let msg = mutated_view("file_load_rows", "touched(Math.min(from, m.pos))", "[]");
     assert!(msg.contains("setting A redraws only A, table 0"), "{msg}");
+}
+
+#[test]
+fn long_lists_are_cut_and_the_marked_cell_is_kept() {
+    if !node_runs() {
+        return;
+    }
+    // The real view passes the generated lists.
+    checked_view("show_markup");
+    // A cut that drops the marked cell from the hidden middle.
+    let from = "if (at > lo && at <= hi) { gap(at - 1 - lo); plan.push(at); gap(hi - at); } else gap(hi - lo);";
+    let msg = mutated_view("show_markup", from, "gap(hi - lo);");
+    assert!(msg.contains("the marked cell is drawn"), "{msg}");
+    // N counted as the length minus 5, not minus 10.
+    let msg = mutated_view("show_markup", "else gap(hi - lo);", "else gap(n - 5);");
+    assert!(msg.contains("a long list: its ends and the count"), "{msg}");
+    // A marker matched by the list's name alone marks every list of that name.
+    let msg = mutated_view(
+        "show_markup",
+        "JSON.stringify(k[1]) === key",
+        "k[1][1] === JSON.parse(key)[1]",
+    );
+    assert!(
+        msg.contains("only the inner list the mark's path names"),
+        "{msg}"
+    );
 }
