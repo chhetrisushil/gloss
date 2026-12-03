@@ -98,11 +98,14 @@ fn parse_target(
     Ok(path)
 }
 
-/// Splits at ` of ` outside parentheses.
+/// Splits at ` of ` outside parentheses and text. Text is in double quotes and a quote inside
+/// it is written twice (spec §3), so toggling on every quote also skips the escape.
 fn split_top(text: &str) -> Vec<&str> {
-    let (mut parts, mut depth, mut from) = (vec![], 0usize, 0);
+    let (mut parts, mut depth, mut from, mut quoted) = (vec![], 0usize, 0, false);
     for (i, c) in text.char_indices() {
         match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             ' ' if depth == 0 && text[i..].starts_with(" of ") => {
@@ -891,6 +894,12 @@ mod tests {
             Ok(vec![Seg::Item(3), Seg::Field("x".to_string())])
         );
         assert_eq!(split_top("item (a of b) of g"), ["item (a of b)", "g"]);
+        assert_eq!(
+            split_top(r#"item (find "a) of" in xs) of g"#),
+            [r#"item (find "a) of" in xs)"#, "g"]
+        );
+        let escaped = r#"item (find "say ""hi) of"" x" in xs) of g"#;
+        assert_eq!(split_top(escaped).len(), 2);
         assert_eq!(shape("item 1 of g", &[0]).unwrap_err().0, ErrorKind::NoFit);
         assert_eq!(shape("item 1 of g", &[-2]).unwrap_err().0, ErrorKind::NoFit);
     }
