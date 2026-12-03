@@ -211,6 +211,29 @@ var GlossModel = (function () {
     return copy(state);
   }
 
-  return { load: load, apply: apply, undo: undo, step: step, dump: dump };
+  // P3: each step carries the depth `d` of its event; position p has the depth of step p.
+  function depthAt(data, pos) {
+    var n = data.steps.length;
+    return pos <= 0 ? 0 : data.steps[Math.min(pos, n) - 1].d;
+  }
+  // The first position after `from` whose depth passes `ok` against the depth at `from`, else the end.
+  function nextWhere(data, from, ok) {
+    var n = data.steps.length, here = depthAt(data, from);
+    for (var q = Math.min(Math.max(from, 0), n) + 1; q <= n; q++) {
+      if (ok(depthAt(data, q), here)) return q;
+    }
+    return n;
+  }
+  function over(data, pos) {
+    return nextWhere(data, pos, function (d, here) { return d <= here; });
+  }
+  function out(data, pos) {
+    return nextWhere(data, pos, function (d, here) { return d < here; });
+  }
+
+  return {
+    load: load, apply: apply, undo: undo, step: step, dump: dump,
+    depthAt: depthAt, over: over, out: out
+  };
 })();
 if (typeof module !== "undefined") module.exports = GlossModel;

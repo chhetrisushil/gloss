@@ -1,8 +1,12 @@
 "use strict";
 // Checks the step page's model (src/step/web/model.js). `--self-test` runs a built-in example.
 const assert = require("assert");
+const fs = require("fs");
 const path = require("path");
-const GlossModel = require(path.join(__dirname, "..", "..", "src", "step", "web", "model.js"));
+const util = require("util");
+// The optional third argument is another model.js, so a test can show a changed one is caught.
+const GlossModel = require(process.argv[4] ? path.resolve(process.argv[4]) :
+  path.join(__dirname, "..", "..", "src", "step", "web", "model.js"));
 
 const n = (x) => ({ number: String(x) });
 const rec = (x) => ({ record: "P", fields: { x: n(x) } });
@@ -142,9 +146,42 @@ function selfTest() {
   console.log("self-test ok");
 }
 
+// Walks the case forwards then back, and compares every position with Rust's states, depth,
+// over and out.
+function compare(dataFile, statesFile) {
+  const data = JSON.parse(fs.readFileSync(dataFile, "utf8"));
+  const want = JSON.parse(fs.readFileSync(statesFile, "utf8"));
+  const n = data.steps.length;
+  for (const k of ["states", "depth", "over", "out"]) {
+    assert.strictEqual(want[k].length, n + 1, k + " has one entry per position 0.." + n);
+  }
+  const m = GlossModel.load(data);
+  const differs = (p, way, got, exp) => {
+    if (!util.isDeepStrictEqual(got, exp)) {
+      throw new Error("case differs at position " + p + " (" + way + ")\njs:   " +
+        JSON.stringify(got) + "\nrust: " + JSON.stringify(exp));
+    }
+  };
+  for (let p = 0; p <= n; p++) {
+    GlossModel.step(m, p);
+    differs(p, "forward", GlossModel.dump(m.state), want.states[p]);
+  }
+  for (let p = n; p >= 0; p--) {
+    GlossModel.step(m, p);
+    differs(p, "back", GlossModel.dump(m.state), want.states[p]);
+  }
+  for (let p = 0; p <= n; p++) {
+    differs(p, "depth", GlossModel.depthAt(data, p), want.depth[p]);
+    differs(p, "over", GlossModel.over(data, p), want.over[p]);
+    differs(p, "out", GlossModel.out(data, p), want.out[p]);
+  }
+  console.log("case ok");
+}
+
 try {
   if (process.argv[2] === "--self-test") selfTest();
-  else throw new Error("usage: check.js --self-test");
+  else if (process.argv.length === 4 || process.argv.length === 5) compare(process.argv[2], process.argv[3]);
+  else throw new Error("usage: check.js --self-test | check.js <data.json> <states.json> [model.js]");
 } catch (e) {
   console.error(e.message);
   process.exit(1);
