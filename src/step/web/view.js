@@ -126,11 +126,13 @@ var GlossView = (function () {
         wait(f.c, 1);
       }
       row.addEventListener("click", function () {
-        if (selected !== null && callRows[selected] !== undefined) callRows[selected].classList.remove("selected");
-        selected = i;
-        row.classList.add("selected");
-        frameValues();
-        chart();
+        guarded(function () {
+          if (selected !== null && callRows[selected] !== undefined) callRows[selected].classList.remove("selected");
+          selected = i;
+          row.classList.add("selected");
+          frameValues();
+          chart();
+        });
       });
       callRows.push(row);
       callLines.push(f.c);
