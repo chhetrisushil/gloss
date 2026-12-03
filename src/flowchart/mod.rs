@@ -36,7 +36,7 @@ pub(crate) fn charts(
 
 /// One feature's chart for the step page: `data-line` on every box, its own marker id.
 pub struct StepChart {
-    /// The feature's name.
+    /// The feature's name, raw: escape it before writing it into HTML.
     pub feature: String,
     /// The SVG text, already escaped.
     pub svg: String,

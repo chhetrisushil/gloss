@@ -169,6 +169,13 @@ mod tests {
             ("run helper", 6),
             ("end", 6),
         ];
+        assert_eq!(s.matches(" data-line=\"").count(), shapes.len(), "{s}");
+        let all: Vec<&str> = s.lines().collect();
+        for (shape, (label, _)) in shapes.iter().zip(&want) {
+            let at = all.iter().position(|l| l == shape).unwrap();
+            let text = all[at..].iter().find(|l| l.starts_with("<text")).unwrap();
+            assert!(text.contains(&format!(">{label}")), "{label}: {text}");
+        }
         let lines: Vec<u32> = shapes
             .iter()
             .map(|l| {
