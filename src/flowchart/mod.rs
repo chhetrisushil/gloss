@@ -34,8 +34,49 @@ pub(crate) fn charts(
         .collect()
 }
 
+/// One feature's chart for the step page: `data-line` on every box, its own marker id.
+pub struct StepChart {
+    /// The feature's name.
+    pub feature: String,
+    /// The SVG text, already escaped.
+    pub svg: String,
+}
+
+/// One `StepChart` per feature, in source order; feature `n` uses the marker id `arrow-n` (P10).
+pub(crate) fn step_charts(
+    program: &Program,
+    src: &Source,
+    types: &TypeInfo,
+    name: &str,
+) -> Vec<StepChart> {
+    program
+        .features()
+        .enumerate()
+        .map(|(n, f)| {
+            let g = graph::graph(f, src, types);
+            let title = format!("{name}: feature {}", f.name);
+            let svg = svg::render(&title, &g, &layout::layout(&g), Some(n));
+            StepChart {
+                feature: f.name.to_string(),
+                svg,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn step_charts_follow_source_order_with_their_own_markers() {
+        let text = "feature start\n  show 1\n\nfeature other\n  show 2\n";
+        let (_, checked) = crate::check_program(text);
+        let out = checked.unwrap().step_charts("x.gloss");
+        let names: Vec<&str> = out.iter().map(|c| c.feature.as_str()).collect();
+        assert_eq!(names, ["start", "other"]);
+        assert!(out[0].svg.contains("<marker id=\"arrow-0\""));
+        assert!(out[1].svg.contains("<marker id=\"arrow-1\""));
+    }
+
     #[test]
     fn charts_are_named_by_stem_and_feature_in_source_order() {
         let text = "feature start\n  show 1\n\nfeature other\n  show 2\n";
