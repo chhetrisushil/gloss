@@ -319,11 +319,12 @@ impl Lowerer<'_> {
             offset: 0,
         });
         self.emit(Inst::StoreSlot(rows, Reg::A));
-        let list = self.new_temp();
-        if action == "load" {
+        let list = (action == "load").then(|| {
+            let list = self.new_temp();
             self.load_table(index);
             self.emit(Inst::StoreSlot(list, Reg::A));
-        }
+            list
+        });
         self.ev_open(self.line, "file");
         self.ev_key("table");
         self.ev_fixed_text(&name);
@@ -333,7 +334,7 @@ impl Lowerer<'_> {
         self.ev_fixed_text(action);
         self.ev_key("rows");
         self.ev_int_from_slot(rows);
-        if action == "load" {
+        if let Some(list) = list {
             let ty = Ty::List(Box::new(Ty::Record(record)));
             self.ev_key("values");
             self.ev_value_from_slot(list, &ty);
