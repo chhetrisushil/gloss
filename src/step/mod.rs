@@ -3,6 +3,7 @@
 mod build;
 mod json;
 pub mod model;
+mod nav;
 
 use crate::ast::program::Program;
 use crate::source::Source;
