@@ -7,6 +7,14 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
 .hidden { display: none; }
 .chartpanel { overflow: auto; max-height: 24rem; margin: 0.5rem 0; }
 .chart .running { fill: #cfe8ff; stroke: #1a6fd1; stroke-width: 3; }
+.condition { margin: 0.5rem 0; }
+.condition .text, .condition .var { margin-right: 0.75rem; }
+.condition .key { color: #555; margin-right: 0.25rem; }
+.condition .result { font-weight: bold; }
+.condition .list, .condition .record { display: inline-flex; gap: 0.25rem; border: 1px solid #999; }
+.output span { display: block; }
+.output .answer { color: #1a6fd1; }
+.failure { border: 2px solid #c00; background: #fee; padding: 0.25rem; margin: 0.5rem 0; }
 .source { list-style: none; margin: 0.5rem 0; padding: 0; font-family: ui-monospace, monospace; }
 .source .row { display: flex; white-space: pre; border-left: 0.25rem solid transparent; }
 .source .no { width: 3rem; padding-right: 0.5rem; text-align: right; color: #888; }

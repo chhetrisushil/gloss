@@ -112,10 +112,36 @@ var GlossView = (function () {
       else if (selected === frames.length - 1) showChart(frames[selected].f, [cur[0], cur[1], 0]);
       else showChart(frames[selected].f, null);
     }
+    // The condition, the output and the failure: text only, redrawn on every move.
+    var cond = make(app, "div", "condition");
+    cond.setAttribute("id", "condition");
+    var output = make(app, "pre", "output");
+    output.setAttribute("id", "output");
+    var failure = make(app, "div", "failure hidden");
+    failure.setAttribute("id", "failure");
+    function condition() {
+      cond.textContent = "";
+      var c = m.state.cond;
+      if (c === null) return;
+      make(cond, "span", "text", c[1]);
+      c[2].forEach(function (p) {
+        var one = make(cond, "span", "var");
+        make(one, "span", "key", p[0] + " =");
+        draw(one, p[1], [["c", 0], p[0], []]);
+      });
+      make(cond, "span", "result", c[3] ? "yes" : "no");
+    }
+    function outputs() {
+      output.textContent = "";
+      m.state.out.forEach(function (o) { make(output, "span", o[1] ? "answer" : "line", o[0]); });
+      var f = m.state.fail;
+      failure.textContent = f === null ? "" : "failure " + f[0] + ": " + f[1];
+      if (f === null) failure.classList.add("hidden"); else failure.classList.remove("hidden");
+    }
     // Lists the reader opened, by Loc: it holds the frame's index for a frame's list.
     var expanded = {}, frameSet = "";
     function redraw(root) {
-      if (root[0] === "f") frameValues(); else tableValues(root[1]);
+      if (root[0] === "f") frameValues(); else if (root[0] === "c") condition(); else tableValues(root[1]);
     }
     // A value as nested boxes; text is written as `show` writes it, with each quote doubled.
     // `loc` is where the value is, as the model writes it: [root, name, path].
@@ -256,6 +282,8 @@ var GlossView = (function () {
       frameSet = set;
       render();
       chart();
+      condition();
+      outputs();
       panels(moved);
     }
     // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
