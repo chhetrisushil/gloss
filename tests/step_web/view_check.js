@@ -13,7 +13,7 @@ const web = path.join(__dirname, "..", "..", "src", "step", "web");
 
 // The attribute names the view may set; any other name is a failure.
 const NAMES = new Set(["class", "id", "type", "min", "max", "value", "title", "hidden",
-  "aria-label", "data-line", "data-feature", "data-action", "aria-live"]);
+  "aria-label", "data-line", "data-end", "data-feature", "data-action", "aria-live"]);
 const camel = (name) => name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase());
 
 // Gives `node` addEventListener and dispatch. A dispatched event goes to the node, then up its
@@ -71,7 +71,13 @@ function element(tag) {
       return on;
     },
   };
-  el.appendChild = (c) => { c.parent = el; el.children.push(c); return c; };
+  // As in a browser, a node that has a parent moves out of it.
+  el.appendChild = (c) => {
+    if (c.parent) c.parent.children.splice(c.parent.children.indexOf(c), 1);
+    c.parent = el;
+    el.children.push(c);
+    return c;
+  };
   el.replaceChild = (c, old) => {
     const at = el.children.indexOf(old);
     assert.ok(at >= 0 && !c.parent, "replaceChild: a known child, a new one");
@@ -82,17 +88,18 @@ function element(tag) {
   };
   listen(el);
   el.scrollIntoView = (opts) => { el.scrolled.push(opts); };
-  el.querySelector = (sel) => {
+  // Every descendant that matches, in document order (parents first).
+  el.querySelectorAll = (sel) => {
     const m = /^#(.+)$|^\.(.+)$|^\[(data-[a-z-]+)(?:="?([^"\]]*)"?)?\]$/.exec(sel);
     assert.ok(m, "selector not supported: " + sel);
     const hit = (n) => (m[1] !== undefined ? n.attrs.id === m[1] : m[2] !== undefined ?
       n.classList.contains(m[2]) : m[3] in n.attrs && (m[4] === undefined || n.attrs[m[3]] === m[4]));
-    const find = (n) => {
-      for (const c of n.children) { if (hit(c)) return c; const f = find(c); if (f) return f; }
-      return null;
-    };
-    return find(el);
+    const found = [];
+    const find = (n) => { for (const c of n.children) { if (hit(c)) found.push(c); find(c); } };
+    find(el);
+    return found;
   };
+  el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
   // Markup can only be written through these; the view must never touch them.
   for (const name of ["innerHTML", "outerHTML", "insertAdjacentHTML"]) {
     Object.defineProperty(el, name, { set() { throw new Error("markup written: " + name); },
@@ -101,10 +108,33 @@ function element(tag) {
   return el;
 }
 
-function fakeDocument(dataText) {
+// A strict reader of the page's chart divs (page.rs) and their rect and polygon shapes, in order.
+function loadCharts(html) {
+  const unescape = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) =>
+    ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+  const found = [...html.matchAll(/<div class="chart" data-feature="([^"]*)">([\s\S]*?)<\/div>/g)];
+  assert.ok(found.length > 0, "the page holds no chart");
+  assert.strictEqual(found.length, html.split('<div class="chart"').length - 1, "every chart read");
+  return found.map(([, name, svg]) => {
+    const chart = element("div");
+    chart.setAttribute("class", "chart");
+    chart.setAttribute("data-feature", unescape(name));
+    for (const [, tag, rest] of svg.matchAll(/<(rect|polygon)\b([^>]*)>/g)) {
+      const shape = element(tag);
+      for (const [, k, v] of rest.matchAll(/ (data-line|data-end)="([^"]*)"/g)) shape.setAttribute(k, v);
+      chart.appendChild(shape);
+    }
+    return chart;
+  });
+}
+
+function fakeDocument(dataText, charts = []) {
   const app = element("div");
+  const holder = element("div");
+  charts.forEach((c) => holder.appendChild(c));
   const doc = { createElement: element, getElementById: (id) => {
     if (id === "app") return app;
+    if (id === "charts") return holder;
     if (id === "gloss-data") return { textContent: dataText };
     const found = app.querySelector("#" + id);
     if (!found) throw new Error("unexpected id " + id);
@@ -121,8 +151,10 @@ const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], 
 
 // The elements the view makes, after checking they carry text and only fixed attributes.
 function parts(app, last) {
-  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol", "ol", "div"]);
-  const [label, caption, bar, source, calls, values] = app.children;
+  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol", "ol", "div", "div"]);
+  const [label, caption, bar, source, calls, values, chart] = app.children;
+  assert.deepStrictEqual(chart.attrs, { class: "chartpanel", id: "chart" });
+  assert.strictEqual(app.querySelector("#chart"), chart);
   assert.deepStrictEqual(calls.attrs, { class: "calls", id: "calls" });
   assert.deepStrictEqual(values.attrs, { class: "values", id: "values" });
   assert.strictEqual(app.querySelector("#calls"), calls);
@@ -146,7 +178,21 @@ function parts(app, last) {
   assert.deepStrictEqual([slider.attrs.type, slider.attrs.min, slider.attrs.max], ["range", "0", String(last)]);
   assert.strictEqual(stepbox.attrs.type, "text");
   return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, source,
-    calls, values, sel: null, most: 0 };
+    calls, values, chart, sel: null, most: 0 };
+}
+
+// The one shown chart is `feature`'s; the lit shapes are those `light` (a cursor) names, by identity.
+function chartCheck(p0, feature, light, what) {
+  const all = p0.chart.querySelectorAll(".chart");
+  const shown = all.filter((c) => !c.classList.contains("hidden"));
+  const want = all.filter((c) => c.attrs["data-feature"] === feature);
+  assert.deepStrictEqual(shown.map((c) => c.attrs["data-feature"]), want.map((c) => c.attrs["data-feature"]),
+    what + ": the shown chart");
+  const wantLit = want.length === 0 || !light ? [] : want[0].querySelectorAll("[data-line]").filter((s) =>
+    light[2] ? "data-end" in s.attrs : s.attrs["data-line"] === String(light[0]) && !("data-end" in s.attrs));
+  const got = p0.chart.querySelectorAll(".running");
+  assert.ok(got.length === wantLit.length && got.every((s, i) => s === wantLit[i]),
+    what + ": lit boxes " + got.map((s) => s.attrs["data-line"]) + " want " + wantLit.map((s) => s.attrs["data-line"]));
 }
 
 // A value as the text the panel must show, from the state's JSON (`show`'s forms, text whole).
@@ -235,6 +281,9 @@ function panels(p0, state) {
     "the shown frame's variables");
   assert.deepStrictEqual(tables.map((e) => pair(e, "box table")),
     state.tables.map(([n, v], i) => [n, say(v, [["t", i], n, []], state.marks)]), "the tables");
+  const cur = state.cursor;
+  if (sel === null) chartCheck(p0, cur[1], cur, "chart");
+  else chartCheck(p0, frames[sel].f, sel === frames.length - 1 ? [cur[0], cur[1], 0] : null, "chart of frame " + sel);
 }
 
 // Checks the rendered text at position p; `states` is the Rust model's dump per position.
@@ -624,6 +673,47 @@ function listCheck2(GlossModel, GlossView) {
   assert.strictEqual(s.vars().x, head + "… 30 more" + tail, "it starts cut again");
 }
 
+// Hand-made charts: a leave shows the callee with its end box (it shares a line with the last
+// statement), a selected frame below the top lights nothing; loadCharts refuses no chart.
+function chartPanelCheck(GlossModel, GlossView) {
+  const box = (line, end) => '<rect x="0" data-line="' + line + '"' + (end ? ' data-end="1"' : "") + "/>";
+  const div = (name, ...shapes) => '<div class="chart" data-feature="' + name +
+    '"><svg><rect width="100%" height="100%"/>' + shapes.join("") + "</svg></div>";
+  assert.throws(() => loadCharts("<div></div>"), /no chart/);
+  const charts = loadCharts(div("start", box(1), box(2), box(3), box(3, true)) +
+    div("g", box(4), '<polygon points="0,0" data-line="5"/>', box(5, true)));
+  assert.deepStrictEqual(charts.map((c) => c.children.length), [5, 4]);
+  const line = (a, b) => ["line", a, b], g = (n, e = 0) => [n, "g", e];
+  const fr = (f, c) => ({ f, c, v: [] }), mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const data = { title: "t", source: ["a", "b", "c", "d", "e"], tables: [],
+    features: [{ name: "start", line: 1 }, { name: "g", line: 4 }],
+    steps: [mk(line([1, "start", 0], g(4)), ["push", fr("g", 2)]), mk(line(g(4), g(5))),
+      mk(line(g(5), g(4)), ["push", fr("g", 5)]), mk(line(g(4), g(5))),
+      mk(line(g(5), g(5, 1)), ["pop", fr("g", 5)]), mk(line(g(5, 1), g(2, 1)), ["pop", fr("g", 2)]),
+      mk(line(g(2, 1), [3, "start", 0]))] };
+  const { app, doc } = fakeDocument("", charts);
+  GlossView.mount(doc, GlossModel, data);
+  const p0 = parts(app, 7);
+  const see = () => [p0.chart.querySelectorAll(".chart").filter((c) => !c.classList.contains("hidden"))
+    .map((c) => c.attrs["data-feature"]).join(), p0.chart.querySelectorAll(".running")
+    .map((s) => s.attrs["data-line"] + ("data-end" in s.attrs ? "e" : "")).join()];
+  const go = (p) => { p0.slider.value = String(p); p0.slider.dispatch("input"); };
+  const want = [["start", "1"], ["g", "4"], ["g", "5"], ["g", "4"], ["g", "5"], ["g", "5e"],
+    ["g", "5e"], ["start", "3"]];
+  // Lit on mount: that shape scrolled once, no other shape scrolled.
+  const scrolls = charts.flatMap((c) => c.children).map((s) => s.scrolled.map((o) => JSON.stringify(o)));
+  assert.deepStrictEqual(scrolls.filter((s) => s.length), [['{"block":"nearest"}']], "the lit box scrolls once");
+  want.forEach((w, p) => { go(p); assert.deepStrictEqual(see(), w, "position " + p); });
+  // Frames start, g, g at position 4: only the top frame lights a box.
+  go(4);
+  [["start", ""], ["g", ""], ["g", "5"]].forEach((w, i) => {
+    p0.calls.children[i].dispatch("click");
+    assert.deepStrictEqual(see(), w, "frame " + i + " selected");
+  });
+  p0.next.dispatch("click");
+  assert.deepStrictEqual(see(), ["g", "5e"], "a move puts the selection back");
+}
+
 // The fake document behaves as a browser's does where a later task will rely on it.
 function fakeCheck() {
   const { app, doc } = fakeDocument("");
@@ -652,7 +742,7 @@ function pageWalk(file, data, states) {
   const dataText = html.slice(from, html.indexOf("</script>", from));
   const scripts = html.split("<script>").slice(1).map((s) => s.slice(0, s.indexOf("</script>")));
   assert.strictEqual(scripts.length, 2, "two plain scripts: model.js and view.js");
-  const { app, doc } = fakeDocument(dataText);
+  const { app, doc } = fakeDocument(dataText, loadCharts(html));
   // A browser has structuredClone, which the model needs; a bare vm context does not.
   const context = vm.createContext({ document: doc, structuredClone });
   for (const code of scripts) vm.runInContext(code, context);
@@ -672,10 +762,11 @@ function main() {
   moduleCheck(GlossModel, GlossView);
   valueCheck(GlossModel, GlossView);
   tableCheck(GlossModel, GlossView);
-  const { app, doc } = fakeDocument("");
+  const { app, doc } = fakeDocument("", loadCharts(fs.readFileSync(page, "utf8")));
   GlossView.mount(doc, GlossModel, data);
   const most = walk(app, doc, data, states);
   pageWalk(page, data, states);
+  chartPanelCheck(GlossModel, GlossView);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);

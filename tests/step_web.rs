@@ -552,3 +552,47 @@ fn long_lists_are_cut_and_the_marked_cell_is_kept() {
         "{msg}"
     );
 }
+
+/// A changed view.js must fail the check with `needle` in its message.
+fn view_fails(name: &str, from: &str, to: &str, needle: &str) {
+    let msg = mutated_view(name, from, to);
+    assert!(msg.contains(needle), "{msg}");
+}
+
+const CHART_QUERY: &str = "var query = at[2] ? \"[data-end]\" : '[data-line=\"' + at[0] + '\"]';";
+const END_SKIP: &str = "if (!at[2] && s.getAttribute(\"data-end\") !== null) return;";
+
+#[test]
+fn the_chart_of_the_cursors_feature_is_shown() {
+    if !node_runs() {
+        return;
+    }
+    checked_view("call_recursion");
+    // After a leave the callee's chart shows, not the top frame's (start's).
+    let from = "showChart(cur[1], cur);";
+    let to = "showChart(m.state.frames[m.state.frames.length - 1].f, cur);";
+    view_fails("call_recursion", from, to, "the shown chart");
+}
+
+#[test]
+fn exactly_one_box_is_lit_per_line_step() {
+    if !node_runs() {
+        return;
+    }
+    // A box lit on a line step that is not the cursor's: the end box shares the last line.
+    view_fails("call_recursion", END_SKIP, "", "lit boxes");
+    // A selected frame below the top lights nothing.
+    let from = "else showChart(frames[selected].f, null);";
+    let to = "else showChart(frames[selected].f, cur);";
+    view_fails("call_recursion", from, to, "chart of frame");
+}
+
+#[test]
+fn the_end_box_is_lit_on_a_leave_even_when_it_shares_a_line() {
+    if !node_runs() {
+        return;
+    }
+    // Lighting by data-line alone lights the end box with the last statement.
+    let to = "var query = '[data-line=\"' + at[0] + '\"]';";
+    view_fails("call_recursion", CHART_QUERY, to, "lit boxes");
+}
