@@ -2,32 +2,15 @@
 //! every step case.
 
 mod run_support;
+mod step_support;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use run_support::TempDir;
-
-/// `trace_sweep.inc` is shared with harnesses that use the deep case; this one does not.
-#[allow(dead_code)]
-mod sweep {
-    use std::path::{Path, PathBuf};
-
-    include!("trace_sweep.inc");
-
-    pub const MIN_CASES: usize = MIN_TRACE_CASES;
-
-    pub fn sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
-        trace_sweep(dir)
-    }
-}
-use sweep::{MIN_CASES as MIN_TRACE_CASES, sweep as trace_sweep};
-
-/// Every trace case's program: the JS twin and the view must agree with Rust on all of them (M1).
-fn trace_cases() -> Vec<PathBuf> {
-    trace_sweep(&root().join("tests/trace_cases")).unwrap()
-}
+// Every trace case's program: the JS twin and the view must agree with Rust on all of them (M1).
+use step_support::{MIN_TRACE_CASES, replay, timeline_of, trace_cases};
 
 #[derive(Debug, PartialEq)]
 enum NodePolicy {
@@ -87,24 +70,10 @@ fn text(out: &Output) -> String {
 fn write_case(program: &Path, dir: &Path) {
     let name = program.display();
     let stem = program.file_stem().unwrap().to_string_lossy().into_owned();
-    let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let (diags, checked) = gloss::check_program(&read(program.into()));
-    let checked = checked.unwrap_or_else(|| panic!("{name} does not check: {diags:?}"));
-    let t = checked
-        .timeline(&read(program.with_extension("trace")))
-        .unwrap_or_else(|e| panic!("{name} does not build: {e:?}"));
+    let (checked, t) = timeline_of(program).unwrap_or_else(|e| panic!("{name}: {e}"));
     std::fs::write(dir.join("data.json"), t.data_json()).unwrap();
     std::fs::write(dir.join("page.html"), checked.step_page(&stem, &t)).unwrap();
-    let mut model = t.initial();
-    let mut dumps = vec![model.dump()];
-    for (i, s) in t.steps.iter().enumerate() {
-        for c in &s.changes {
-            model
-                .apply(c)
-                .unwrap_or_else(|e| panic!("{name} step {}: {e}", i + 1));
-        }
-        dumps.push(model.dump());
-    }
+    let (_, dumps) = replay(&t).unwrap_or_else(|e| panic!("{name}: {e}"));
     let list = |f: &dyn Fn(usize) -> usize| {
         let v: Vec<String> = (0..=t.steps.len()).map(|p| f(p).to_string()).collect();
         v.join(",")

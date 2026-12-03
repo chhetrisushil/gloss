@@ -5,10 +5,12 @@
 //! a case without it.
 
 mod run_support;
+mod step_support;
 
 use std::path::{Path, PathBuf};
 
 use run_support::TempDir;
+use step_support::timeline_of;
 
 include!("step_sweep.inc");
 
@@ -22,18 +24,7 @@ fn root() -> PathBuf {
 
 /// The dump of the case `program`, or why it has none.
 fn dumped(program: &Path) -> Result<String, String> {
-    let name = program.display();
-    let read =
-        |p: PathBuf| std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()));
-    let (text, trace) = (
-        read(program.into())?,
-        read(program.with_extension("trace"))?,
-    );
-    let (diags, checked) = gloss::check_program(&text);
-    let checked = checked.ok_or_else(|| format!("{name} does not check: {diags:?}"))?;
-    let t = checked
-        .timeline(&trace)
-        .map_err(|e| format!("{name} does not build: {e:?}"))?;
+    let (_, t) = timeline_of(program).map_err(|e| format!("{}: {e}", program.display()))?;
     Ok(t.steps_dump())
 }
 
