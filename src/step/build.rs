@@ -462,52 +462,74 @@ impl Builder<'_> {
             None if path.is_empty() => Root::Frame(self.open()),
             None => return Err(self.error(ErrorKind::NoFit, format!("no {name}"))),
         };
-        let at = Loc { root, name, path };
+        let at = self.canon(Loc { root, name, path });
         let old = if append {
             None
         } else {
             self.model.value(&at).cloned()
         };
-        let alias = self.alias(&at);
-        let change = Change::Set {
-            at,
-            old,
-            new: new.clone(),
-        };
+        let synced = self.synced(&at, &new);
+        let change = Change::Set { at, old, new };
         self.emit(changes, change)?;
-        if let Some(at) = alias {
+        for (at, new) in synced {
             let old = self.model.value(&at).cloned();
             self.emit(changes, Change::Set { at, old, new })?;
         }
         Ok(())
     }
 
-    /// The other name of what `at` changes (P8): a loop variable stands for the walked list's
-    /// item at the current turn. A change through one is a change through the other, once.
-    fn alias(&self, at: &Loc) -> Option<Loc> {
-        let top = Root::Frame(self.open());
-        self.open[self.open()].iter().rev().find_map(|l| {
-            let list = l.list.as_ref()?;
-            let mut item = list.path.clone();
-            item.push(Seg::Item(l.turn));
-            if at.root == top && at.name == l.var {
-                item.extend(at.path.iter().cloned());
-                let (root, name) = (list.root.clone(), list.name.clone());
-                return Some(Loc {
-                    root,
-                    name,
-                    path: item,
-                });
-            }
-            let inside = at.root == list.root && at.name == list.name;
-            inside
-                .then(|| at.path.strip_prefix(item.as_slice()))?
-                .map(|rest| Loc {
-                    root: top.clone(),
+    /// The real place of `at` (R18): a path through a loop variable is the walked list's item at
+    /// the current turn, and the list is already canonical, so one step reaches the root.
+    fn canon(&self, at: Loc) -> Loc {
+        let top = self.open();
+        let walking = self.open[top].iter().rev().find(|l| l.var == at.name);
+        match (&at.root, walking) {
+            (Root::Frame(f), Some(l)) if *f == top => match &l.list {
+                Some(list) => {
+                    let mut path = list.path.clone();
+                    path.push(Seg::Item(l.turn));
+                    path.extend(at.path);
+                    let (root, name) = (list.root.clone(), list.name.clone());
+                    Loc { root, name, path }
+                }
+                None => at,
+            },
+            _ => at,
+        }
+    }
+
+    /// The loop variables, in any frame, that stand for something the canonical change at `at`
+    /// touches, with their new values (P8, R18): a variable whose item holds the place changes
+    /// at the rest of the path; one whose item lies inside the place takes that part of `new`.
+    /// The second kind is reached by checked programs only through the first (the checker
+    /// forbids changing a walked list inside its loop); it is kept because P8 binds it.
+    fn synced(&self, at: &Loc, new: &Value) -> Vec<(Loc, Value)> {
+        let mut out = vec![];
+        for (frame, loops) in self.open.iter().enumerate() {
+            for l in loops {
+                let Some(list) = l
+                    .list
+                    .as_ref()
+                    .filter(|x| (&x.root, &x.name) == (&at.root, &at.name))
+                else {
+                    continue;
+                };
+                let mut item = list.path.clone();
+                item.push(Seg::Item(l.turn));
+                let var = |path: &[Seg]| Loc {
+                    root: Root::Frame(frame),
                     name: l.var.clone(),
-                    path: rest.to_vec(),
-                })
-        })
+                    path: path.to_vec(),
+                };
+                if let Some(rest) = at.path.strip_prefix(item.as_slice()) {
+                    out.push((var(rest), new.clone()));
+                } else if let Some(rest) = item.strip_prefix(at.path.as_slice()) {
+                    let part = rest.iter().try_fold(new, |v, s| super::model::step(v, s));
+                    out.extend(part.map(|v| (var(&[]), v.clone())));
+                }
+            }
+        }
+        out
     }
 
     fn enter(
@@ -595,7 +617,9 @@ impl Builder<'_> {
             .is_some_and(|l| l.var == var && l.first == line);
         let list = match (again, list) {
             (true, _) => self.open[frame].last().and_then(|l| l.list.clone()),
-            (false, Some(e)) => self.list_loc(e, positions.as_deref())?,
+            (false, Some(e)) => self
+                .list_loc(e, positions.as_deref())?
+                .map(|at| self.canon(at)),
             (false, None) => None,
         };
         let at = Loc {

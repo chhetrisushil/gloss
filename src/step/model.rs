@@ -137,7 +137,7 @@ fn written(at: &Loc, n: usize) -> String {
     out
 }
 
-fn step<'a>(v: &'a Value, seg: &Seg) -> Option<&'a Value> {
+pub(super) fn step<'a>(v: &'a Value, seg: &Seg) -> Option<&'a Value> {
     match (v, seg) {
         (Value::List(l), Seg::Item(n)) => n.checked_sub(1).and_then(|i| l.get(i)),
         (Value::Record { fields, .. }, Seg::Field(f)) => {
