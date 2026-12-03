@@ -293,6 +293,8 @@ Wrote spec_trace.step.html
 4 steps
 ```
 
+Above 100 000 steps it prints a third line, `the page is B bytes`, so a very large page is not a surprise.
+
 Open `spec_trace.step.html` in any browser. It is one self-contained file, with the program, the trace and the flowcharts inside it. It carries a Content-Security-Policy that blocks all network access, so it works offline and fetches nothing.
 
 - **Panels.** At every step the page shows the source with the current line marked (a line that is waiting on a call is marked too), the calls (`start` and each open feature, with the line it was called from), the values of the selected call and of the tables, the flowchart of the feature the cursor is in, the condition just checked with its values and its `yes` or `no`, and the program's output so far, with the failure at the end of a run that failed. The step's narration and `step N of M` are above them. Click a call to see its values and its chart.
@@ -319,7 +321,7 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
 | `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. x86-64 Linux only. | Now |
 | `gloss explain FILE` | Prints each source line beside the machine instructions it became, then the runtime routines. Works on any host. | Now |
 | `gloss flowchart FILE` | Writes one SVG flowchart per feature beside the source and prints `Wrote NAME.FEATURE.svg` for each. Works on any host. | Now |
-| `gloss step FILE --view web` | Replays `NAME.trace` in a page, `NAME.step.html`, that steps forwards and backwards, and prints `Wrote NAME.step.html` and the step count. Runs nothing; works on any host. | Now |
+| `gloss step FILE --view web` | Replays `NAME.trace` in a page, `NAME.step.html`, that steps forwards and backwards, and prints `Wrote NAME.step.html`, the step count and, above 100 000 steps, `the page is B bytes`. Runs nothing; works on any host. | Now |
 
 Exit status is **0** on success, **1** when a test failed, **2** on a run-time failure (also from `gloss trace`), **3** on a compile error, wrong usage, a test or trace run that could not be started or written, an Explain listing that could not be written (`cannot write the explanation`), a flowchart file that could not be written, or a `gloss step` refusal (a missing or unbuilt view, or a trace that is missing, older than the source, unreadable or does not fit, or a page that could not be written), and **4** when file access was not approved. Warnings alone do not fail a build. The full set of statuses (including failed tests and run-time failures) is in section 11 of the spec.
 
@@ -339,7 +341,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 - **Test cases** (`tests/test_cases/*.gloss`, with `.out`, `.err` and `.status`) are programs with test blocks. Each is built with `build_test_executable`, run as a real executable through the runner, and also run under `irsim`; the two must agree. The tests of `gloss test` itself (`src/testrun.rs`, the Linux-only cases of `tests/cli.rs`) need a real x86-64 Linux host; on a Mac, see below.
 - **Explain cases** (`tests/explain_cases/*.gloss`, with `.out`, the exact listing of the program part and the routine names) run on any host; `GLOSS_BLESS=1 cargo test --test explain_cases` rewrites the `.out` files. Section 10 of the spec is pinned to the `spec_explain` case.
 - **Trace cases** (`tests/trace_cases/*.gloss`, with `.trace` (the exact events), `.out` (the narration) and optional `.in`, `.err`, `.status` and `.files/`) are built with `build_trace_executable` and run as real executables and under `irsim`; `tests/trace_narration.rs` turns each `.trace` into its `.out` on any host. Section 10 of the spec is pinned to the `spec_trace` case.
-- **Step cases** (`tests/step_cases/*.gloss`, with `.trace` and `.steps`, the exact dump of each step) are checked by `tests/step_cases.rs`; `GLOSS_BLESS=1` rewrites the `.steps` files. `tests/step_sweep.rs` replays every trace case forwards and back, and checks each caption against the narrator. `tests/step_web.rs` runs the page's JavaScript under `node`. Without `node`, CI fails, and a local run prints `SKIPPED: node not found; the step page's JavaScript was not run` and passes.
+- **Step cases** (`tests/step_cases/*.gloss`, with `.trace` and `.steps`, the exact dump of each step) are checked by `tests/step_cases.rs`; `GLOSS_BLESS=1` rewrites the `.steps` files. `tests/step_sweep.rs` replays every trace case forwards and back, and checks each caption against the narrator (a `show` caption is the shown text and a `fail` caption the message, exactly; the narrator's own sentences are trimmed). `tests/step_web.rs` runs the page's JavaScript, the model and the view, under `node` on every trace case. Without `node`, CI fails, and a local run prints `SKIPPED: node not found; the step page's JavaScript was not run` and passes.
 - **`tests/spec_examples.rs`** compiles every ` ```gloss ` example in `spec/v0.md`, so the spec and the compiler cannot drift apart.
 - **`tests/format_generated.rs`** checks that formatting never changes a program and is idempotent.
 
