@@ -1,0 +1,18 @@
+steps 5
+step 1 depth 0 line 2: "line 2: prices is list of 150, 20"
+  cursor 1 start -> 2 start
+  set f0.prices: none -> {"list":[{"number":"150"},{"number":"20"}]}
+step 2 depth 0 line 3: "line 3: price is 150"
+  cursor 2 start -> 3 start
+  set f0.price: none -> {"number":"150"}
+  marker f0.prices: none -> 1
+step 3 depth 0 line 4: "150"
+  cursor 3 start -> 4 start
+  output "150"
+step 4 depth 0 line 3: "line 3: price is 20"
+  cursor 4 start -> 3 start
+  set f0.price: {"number":"150"} -> {"number":"20"}
+  marker f0.prices: 1 -> 2
+step 5 depth 0 line 4: "20"
+  cursor 3 start -> 4 start
+  output "20"
