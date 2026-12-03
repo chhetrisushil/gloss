@@ -533,11 +533,11 @@ function controls(p0, data, states, at) {
   goTo(0);
 }
 
-const step = (c) => ({ c, l: 1, d: 0, ch: [] });
+const step = (c) => ({ c, d: 0, ch: [] });
 const hostile = "<b>x</b>";
 
 function moduleCheck(GlossModel, GlossView) {
-  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+  const data = { source: ["feature start"], features: [{ name: "start", line: 1 }],
     tables: [], steps: [step("one"), step(hostile)] };
   const { app, doc } = fakeDocument("");
   assert.ok(!("write" in doc));
@@ -566,8 +566,8 @@ function valueCheck(GlossModel, GlossView) {
   const R = { record: "R", fields: { z: { number: "1" }, b: { list: [{ text: "x" }, { nothing: "T" }] },
     c: { record: "Q", fields: {} } } };
   const set = (name, v) => ["set", [["f", 0], name, []], null, v];
-  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
-    tables: ["T"], steps: [{ c: "", l: 1, d: 0, ch: [set("t", { text: hard }), set("y", { truth: "yes" }),
+  const data = { source: ["feature start"], features: [{ name: "start", line: 1 }],
+    tables: ["T"], steps: [{ c: "", d: 0, ch: [set("t", { text: hard }), set("y", { truth: "yes" }),
       set("n", { nothing: "T" }), set("r", R), set("e", { list: [] }),
       set("g", { list: [{ list: [{ number: "1" }] }, { list: [] }] })] }] };
   const { app, doc } = fakeDocument("");
@@ -587,8 +587,8 @@ function tableCheck(GlossModel, GlossView) {
   const num = (n) => ({ list: [{ number: String(n) }] });
   // A table is always there, so its set has an old value; a frame variable's first set has none.
   const set = (at, name, v) => ["set", [at, name, []], at[0] === "t" ? { list: [] } : null, v];
-  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
-  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+  const mk = (...ch) => ({ c: "", d: 0, ch });
+  const data = { source: ["feature start"], features: [{ name: "start", line: 1 }],
     tables: ["A", "B"], steps: [mk(set(["f", 0], "x", { number: "1" })), mk(set(["t", 0], "A", num(1))),
       mk(set(["t", 1], "B", num(2))), mk(set(["f", 0], "x", { number: "3" }))] };
   const { app, doc } = fakeDocument("");
@@ -631,8 +631,8 @@ function listCheck(GlossModel, GlossView) {
   const mark = (at, was, now) => ["mark", at[0][0] === "f" ? at[0][1] : 0, at, was, now];
   const [x, grid, T, y] = [[["f", 0], "x", []], [["f", 0], "grid", [["i", 2]]], [["t", 0], "T", []],
     [["f", 1], "y", []]];
-  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
-  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+  const mk = (...ch) => ({ c: "", d: 0, ch });
+  const data = { source: ["feature start"], features: [{ name: "start", line: 1 }],
     tables: ["T"], steps: [
       mk(set(["f", 0], "x", nums(40)), set(["f", 0], "grid", { list: [nums(20), nums(20)] }),
         set(["f", 0], "small", nums(12)), set(["t", 0], "T", nums(40))),
@@ -685,11 +685,11 @@ function listCheck(GlossModel, GlossView) {
 function listCheck2(GlossModel, GlossView) {
   const nums = (n) => ({ list: Array.from({ length: n }, (_, i) => ({ number: String(i + 1) })) });
   const full = (n, at) => "[" + nums(n).list.map((c, i) => (i + 1 === at ? "*" : "") + c.number).join(", ") + "]";
-  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const mk = (...ch) => ({ c: "", d: 0, ch });
   const set = (f, name, v, was) => ["set", [f, name, []], was || (f[0] === "t" ? { list: [] } : null), v];
   const mark = (frame, at, was, now) => ["mark", frame, at, was, now];
   const mount = (steps) => {
-    const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+    const data = { source: ["feature start"], features: [{ name: "start", line: 1 }],
       tables: ["T"], steps };
     const { app, doc } = fakeDocument("");
     GlossView.mount(doc, GlossModel, data);
@@ -776,8 +776,8 @@ function chartPanelCheck(GlossModel, GlossView) {
     div("g", box(4), '<polygon points="0,0" data-line="5"/>', box(5, true)));
   assert.deepStrictEqual(charts.map((c) => c.children.length), [5, 4]);
   const line = (a, b) => ["line", a, b], g = (n, e = 0) => [n, "g", e];
-  const fr = (f, c) => ({ f, c, v: [] }), mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
-  const data = { title: "t", source: ["a", "b", "c", "d", "e"], tables: [],
+  const fr = (f, c) => ({ f, c, v: [] }), mk = (...ch) => ({ c: "", d: 0, ch });
+  const data = { source: ["a", "b", "c", "d", "e"], tables: [],
     features: [{ name: "start", line: 1 }, { name: "g", line: 4 }],
     steps: [mk(line([1, "start", 0], g(4)), ["push", fr("g", 2)]), mk(line(g(4), g(5))),
       mk(line(g(5), g(4)), ["push", fr("g", 5)]), mk(line(g(4), g(5))),
@@ -813,11 +813,11 @@ function chartPanelCheck(GlossModel, GlossView) {
 // The condition shows its values and result, the output its lines (answers apart), a failure its
 // box; going back takes each away again.
 function textPanelsCheck(GlossModel, GlossView) {
-  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const mk = (...ch) => ({ c: "", d: 0, ch });
   const xs = { list: [{ number: "1" }, { text: 'a"b' }] };
   const cond = (old, vars, yes) => ["cond", old, [3, "n is less than 2", vars, yes]];
   const first = [3, "n is less than 2", [["n", { number: "0" }], ["xs", xs]], 1];
-  const data = { title: "t", source: ["a", "b", "c"], features: [{ name: "start", line: 1 }], tables: [],
+  const data = { source: ["a", "b", "c"], features: [{ name: "start", line: 1 }], tables: [],
     steps: [mk(cond(null, first[2], 1)), mk(cond(first, [["n", { number: "2" }]], 0)),
       mk(["out", ["Name?", 0]]), mk(["out", ["Bo", 1]]), mk(["fail", [2, "no item 7"]])] };
   const { app, doc } = fakeDocument("");
@@ -846,8 +846,8 @@ function textPanelsCheck(GlossModel, GlossView) {
 // Markup in the output or failure is text: no element is made from it.
 function markupCheck(GlossModel, GlossView) {
   const hostile = "</script><b>x";
-  const data = { title: "t", source: ["a"], features: [{ name: "start", line: 1 }], tables: [],
-    steps: [{ c: "", l: 1, d: 0, ch: [["out", [hostile, 0]], ["fail", [1, "<b>y</b>"]]] }] };
+  const data = { source: ["a"], features: [{ name: "start", line: 1 }], tables: [],
+    steps: [{ c: "", d: 0, ch: [["out", [hostile, 0]], ["fail", [1, "<b>y</b>"]]] }] };
   const { app, doc } = fakeDocument("");
   const made = [], create = doc.createElement;
   doc.createElement = (tag) => { made.push(tag); return create(tag); };
@@ -883,7 +883,7 @@ function press(target, key, init = {}) {
 }
 
 function playCheck(GlossModel, GlossView) {
-  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+  const data = { source: ["feature start"], features: [{ name: "start", line: 1 }],
     tables: [], steps: [step("one"), step("two"), step("three")] };
   const make = () => {
     const sched = fakeScheduler();
@@ -971,7 +971,7 @@ function playCheck(GlossModel, GlossView) {
   // Ticks over tables redraw exactly what `next` does: the same text, the same boxes replaced.
   const num = (n) => ({ list: [{ number: String(n) }] });
   const set = (at, name, v) => ["set", [at, name, []], at[0] === "t" ? { list: [] } : null, v];
-  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const mk = (...ch) => ({ c: "", d: 0, ch });
   const tdata = { ...data, tables: ["A", "B"], steps: [mk(set(["f", 0], "x", { number: "1" })),
     mk(set(["t", 0], "A", num(1))), mk(set(["t", 1], "B", num(2))), mk(set(["f", 0], "x", { number: "3" }))] };
   const run = (move) => {

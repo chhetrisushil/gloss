@@ -1,0 +1,11 @@
+record Row
+  name as text
+  n as number
+
+table rows of Row in "rows.csv"
+
+feature start
+  append Row with name "  a", n 1 to rows
+  append Row with name "b", n 2 to rows
+  for each r in rows
+    show name of r

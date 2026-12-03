@@ -345,7 +345,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 12, "only {seen} step cases");
+        assert!(seen >= 13, "only {seen} step cases");
     }
 
     #[test]
