@@ -57,10 +57,29 @@ mod tests {
     }
 
     #[test]
-    fn over_runs_to_the_leave_and_out_stops_on_it() {
+    fn over_an_enter_runs_to_the_last_leave_of_the_call() {
         let t = timeline();
-        assert_eq!((t.over(1), t.over(3), t.over(5)), (9, 8, 7));
-        assert_eq!((t.out(4), t.out(6), t.out(1)), (8, 7, 10));
+        assert_eq!(t.over(1), 9);
+        assert_eq!(t.over(3), 8);
+        assert_eq!(t.over(5), 7);
+    }
+
+    #[test]
+    fn out_from_inside_a_call_stops_on_its_leave() {
+        let t = timeline();
+        assert_eq!(t.out(4), 8);
+        assert_eq!(t.out(6), 7);
+        assert_eq!(t.out(1), 10);
+    }
+
+    // Depths by position: 0:0 1:0 2:1 3:1 4:2 5:2 6:3 7:2 8:1 9:0 10:0.
+    #[test]
+    fn over_and_out_from_the_start_and_the_first_call() {
+        let t = timeline();
+        assert_eq!((t.over(0), t.out(0)), (1, 10));
+        assert_eq!((t.over(2), t.out(2)), (3, 9));
+        assert_eq!((t.over(7), t.out(7)), (8, 8));
+        assert_eq!((t.over(8), t.out(8)), (9, 9));
     }
 
     #[test]

@@ -28,8 +28,9 @@ fn cases() -> Vec<PathBuf> {
 
 /// One case, checked; the first thing wrong is the error, naming the position.
 fn check(case: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(case).unwrap();
-    let trace = std::fs::read_to_string(case.with_extension("trace")).unwrap();
+    let text = std::fs::read_to_string(case).map_err(|e| format!("read: {e}"))?;
+    let trace = std::fs::read_to_string(case.with_extension("trace"))
+        .map_err(|e| format!("read trace: {e}"))?;
     let (diags, checked) = gloss::check_program(&text);
     let checked = checked.ok_or_else(|| format!("does not check: {diags:?}"))?;
     let t = checked
@@ -66,10 +67,30 @@ fn check(case: &Path) -> Result<(), String> {
     if raws.len() != n {
         return Err(format!("{} trace lines, {n} steps", raws.len()));
     }
+    // Depth, derived on its own from the raw events (X3): an enter carries the calls open before
+    // it, a leave the calls left once it closes, anything else the calls open.
+    let mut open = 0usize;
     for (i, raw) in raws.iter().enumerate() {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        narrator.line(raw, &mut out, &mut err).unwrap()?;
+        narrator
+            .line(raw, &mut out, &mut err)
+            .map_err(|e| format!("narrator io, step {}: {e}", i + 1))??;
         let event = decode(raw)?;
+        let depth = match &event {
+            Event::Enter { .. } => {
+                open += 1;
+                open - 1
+            }
+            Event::Leave { .. } => {
+                open = open.checked_sub(1).ok_or("a leave with no call open")?;
+                open
+            }
+            _ => open,
+        };
+        if t.steps[i].depth != depth {
+            let got = t.steps[i].depth;
+            return Err(format!("step {}: depth {got}, events say {depth}", i + 1));
+        }
         let (want, line) = match &event {
             Event::Fail { line, message, .. } => (message.trim().to_string(), *line),
             Event::Set { line, .. }
@@ -80,7 +101,8 @@ fn check(case: &Path) -> Result<(), String> {
             | Event::Show { line, .. }
             | Event::Ask { line, .. }
             | Event::File { line, .. } => {
-                (String::from_utf8(out).unwrap().trim().to_string(), *line)
+                let said = String::from_utf8(out).map_err(|e| format!("narrator text: {e}"))?;
+                (said.trim().to_string(), *line)
             }
         };
         let step = &t.steps[i];

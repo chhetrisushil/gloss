@@ -1040,11 +1040,30 @@ mod tests {
 
     #[test]
     fn removing_the_wrong_frame_is_refused() {
+        let mut none = base();
+        none.frames.clear();
+        refused(none.clone(), Change::Push(frame("f")), true);
+        refused(none, Change::Pop(frame("f")), false);
         refused(base(), Change::Push(frame("f")), true);
         refused(base(), Change::Pop(frame("f")), false);
         let mut m = base();
         m.frames.push(frame("g"));
         refused(m, Change::Push(frame("f")), true);
+        // Same feature, another call line or other variables: still not that frame.
+        let mut m = base();
+        m.frames.push(frame("f"));
+        let other_line = Frame {
+            call_line: Some(5),
+            ..frame("f")
+        };
+        let other_vars = Frame {
+            vars: vec![("x".into(), num("1"))],
+            ..frame("f")
+        };
+        refused(m.clone(), Change::Push(other_line.clone()), true);
+        refused(m.clone(), Change::Pop(other_vars.clone()), false);
+        refused(m.clone(), Change::Push(other_vars), true);
+        refused(m, Change::Pop(other_line), false);
     }
 
     #[test]
@@ -1053,17 +1072,29 @@ mod tests {
         let mut m = base();
         m.output.push(line("b"));
         refused(m, Change::Output(line("a")), true);
+        // The same text, but an answer rather than a show.
+        let mut m = base();
+        m.output.push(line("a"));
+        let answer = OutLine {
+            answer: true,
+            ..line("a")
+        };
+        refused(m, Change::Output(answer), true);
     }
 
     #[test]
     fn clearing_the_wrong_failure_is_refused() {
-        let f = |message: &str| Failure {
-            failure: 1,
+        let f = |failure: i64, message: &str| Failure {
+            failure,
             message: message.into(),
         };
-        refused(base(), Change::Fail(f("a")), true);
+        refused(base(), Change::Fail(f(1, "a")), true);
         let mut m = base();
-        m.fail = Some(f("b"));
-        refused(m, Change::Fail(f("a")), true);
+        m.fail = Some(f(1, "b"));
+        refused(m, Change::Fail(f(1, "a")), true);
+        // The same message, another failure number.
+        let mut m = base();
+        m.fail = Some(f(1, "a"));
+        refused(m, Change::Fail(f(2, "a")), true);
     }
 }
