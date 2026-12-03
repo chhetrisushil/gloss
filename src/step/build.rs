@@ -55,23 +55,73 @@ pub(super) fn build(
 }
 
 /// `item 2 of item 1 of grid` with `name = "grid"` is `[Item(1), Item(2)]`: outermost first.
-fn parse_target(target: &str, name: &str) -> Result<Vec<Seg>, String> {
-    let mut words: Vec<&str> = target.split(" of ").collect();
+/// The text gives only the shape (R15): which steps are items and which are fields. Each item
+/// step takes its number from `positions`, in order, never from the text.
+fn parse_target(
+    target: &str,
+    name: &str,
+    positions: Option<&[i64]>,
+) -> Result<Vec<Seg>, (ErrorKind, String)> {
+    let mut words = split_top(target);
     if words.pop() != Some(name) {
-        return Err("the target does not end in its name".to_string());
+        let why = "the target does not end in its name".to_string();
+        return Err((ErrorKind::NoFit, why));
     }
-    words.iter().rev().map(|w| seg(w)).collect()
+    let items = words.iter().filter(|w| w.starts_with("item ")).count();
+    let given = positions.unwrap_or(&[]);
+    if items != given.len() {
+        let why = format!(
+            "the target {target} has {items} item steps but the event gives {} positions",
+            given.len()
+        );
+        return Err((ErrorKind::Unreadable, why));
+    }
+    let mut next = given.iter();
+    let mut path = vec![];
+    for word in words.iter().rev() {
+        path.push(
+            match next.clone().next().filter(|_| word.starts_with("item ")) {
+                Some(&p) => {
+                    next.next();
+                    let at = usize::try_from(p).ok().filter(|&p| p >= 1);
+                    Seg::Item(at.ok_or_else(|| {
+                        (
+                            ErrorKind::NoFit,
+                            format!("position {p} is below 1 in {target}"),
+                        )
+                    })?)
+                }
+                None => Seg::Field(word.to_string()),
+            },
+        );
+    }
+    Ok(path)
 }
 
-fn seg(word: &str) -> Result<Seg, String> {
-    match word.strip_prefix("item ") {
-        Some(n) => n
-            .parse()
-            .map(Seg::Item)
-            .map_err(|_| format!("{word} is not a position")),
-        None => Ok(Seg::Field(word.to_string())),
+/// Splits at ` of ` outside parentheses.
+fn split_top(text: &str) -> Vec<&str> {
+    let (mut parts, mut depth, mut from) = (vec![], 0usize, 0);
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ' ' if depth == 0 && text[i..].starts_with(" of ") => {
+                parts.push(&text[from..i]);
+                from = i + 4;
+            }
+            _ => {}
+        }
     }
+    parts.push(&text[from..]);
+    parts
 }
+
+/// A set event's `(item, field, (target, positions))`.
+type Path = (
+    Option<i64>,
+    Option<String>,
+    (Option<String>, Option<Vec<i64>>),
+);
 
 /// The working model, and what is needed to read one trace line.
 struct Builder<'p> {
@@ -244,6 +294,7 @@ impl Builder<'_> {
                 item,
                 field,
                 target,
+                positions,
                 from,
                 to,
                 ..
@@ -252,7 +303,7 @@ impl Builder<'_> {
                 self.set(
                     &mut changes,
                     name,
-                    (item, field, target),
+                    (item, field, (target, positions)),
                     from.is_some(),
                     to,
                 )?;
@@ -269,7 +320,8 @@ impl Builder<'_> {
         })
     }
 
-    /// The top frame's variable of that name, else a table (P5).
+    /// The top frame's variable of that name, else a table (P5). Spec §3 forbids a variable
+    /// that reuses a table's name, so for a valid program the order cannot matter.
     fn resolve(&self, name: &str) -> Option<Root> {
         let top = self.open();
         if self.model.frames[top].vars.iter().any(|(k, _)| k == name) {
@@ -284,26 +336,28 @@ impl Builder<'_> {
         &mut self,
         changes: &mut Vec<Change>,
         name: String,
-        (item, field, target): (Option<i64>, Option<String>, Option<String>),
+        (item, field, (target, positions)): Path,
         had_from: bool,
         new: Value,
     ) -> Result<(), StepError> {
         // An append has an item and neither a field nor a from (X14).
         let append = item.is_some() && field.is_none() && !had_from;
-        let item = item
-            .map(|n| usize::try_from(n).map_err(|_| format!("item {n} is not a position")))
-            .transpose()
-            .map_err(|why| self.error(ErrorKind::NoFit, why))?;
+        let position = |n: i64| {
+            usize::try_from(n)
+                .map_err(|_| self.error(ErrorKind::NoFit, format!("item {n} is not a position")))
+        };
         let mut path = match &target {
-            Some(t) => parse_target(t, &name),
-            None => Ok(vec![]),
-        }
-        .map_err(|why| self.error(ErrorKind::NoFit, why))?;
+            Some(t) => parse_target(t, &name, positions.as_deref())
+                .map_err(|(kind, why)| self.error(kind, why))?,
+            None => vec![],
+        };
         match (&target, item, field) {
-            (Some(_), Some(n), _) if append => path.push(Seg::Item(n)),
+            (Some(_), Some(n), _) if append => path.push(Seg::Item(position(n)?)),
             (Some(_), ..) => {}
             (None, item, field) => {
-                path.extend(item.map(Seg::Item));
+                if let Some(n) = item {
+                    path.push(Seg::Item(position(n)?));
+                }
                 path.extend(field.map(Seg::Field));
             }
         }
@@ -768,10 +822,9 @@ mod tests {
         let (a, b) = (set("a", "", &n("1")), set("b", "", &n("2")));
         let t = timeline(&[&a, &b, &set("a", "", &n("3"))]).unwrap();
         let names = |p| -> Vec<String> { vars(&t, p).into_iter().map(|v| v.0).collect() };
-        assert_eq!(
-            (names(2), names(3)),
-            (["a", "b"].map(String::from).to_vec(), names(2))
-        );
+        let ab = ["a", "b"].map(String::from).to_vec();
+        assert_eq!((names(0), names(1)), (vec![], vec!["a".to_string()]));
+        assert_eq!((names(2), names(3)), (ab.clone(), ab));
         assert_eq!(vars(&t, 3)[0].1, Value::Number("3".into()));
         assert_eq!(t.steps[0].caption, "line 7: a is 1");
     }
@@ -826,18 +879,20 @@ mod tests {
         };
         assert_eq!(grid[0], numbers(&["1", "9", "3"]));
         assert_eq!(grid[1], numbers(&["4", "5", "6", "7"]));
+        let shape = |t: &str, p: &[i64]| parse_target(t, "g", Some(p));
+        assert_eq!(shape("item 2 of item 1 of g", &[1, 2]).unwrap().len(), 2);
+        let (kind, why) = parse_target("item 1 of rows", "grid", Some(&[1])).unwrap_err();
         assert_eq!(
-            parse_target("item 2 of item 1 of grid", "grid")
-                .unwrap()
-                .len(),
-            2
+            (kind, why.as_str()),
+            (ErrorKind::NoFit, "the target does not end in its name")
         );
-        let why = parse_target("item 1 of rows", "grid").unwrap_err();
-        assert_eq!(why, "the target does not end in its name");
         assert_eq!(
-            parse_target("x of item 3 of g", "g"),
+            shape("x of item i of g", &[3]),
             Ok(vec![Seg::Item(3), Seg::Field("x".to_string())])
         );
+        assert_eq!(split_top("item (a of b) of g"), ["item (a of b)", "g"]);
+        assert_eq!(shape("item 1 of g", &[0]).unwrap_err().0, ErrorKind::NoFit);
+        assert_eq!(shape("item 1 of g", &[-2]).unwrap_err().0, ErrorKind::NoFit);
     }
 
     #[test]
@@ -856,7 +911,11 @@ mod tests {
         ));
         let nested = [
             set("g", "", &format!(r#""list":[{{{}}}]"#, num_list(&["1"]))),
-            set("g", r#","target":"item 1 of g","item":2"#, &n("2")),
+            set(
+                "g",
+                r#","target":"item 1 of g","positions":[1],"item":2"#,
+                &n("2"),
+            ),
         ];
         let t = timeline(&[&nested[0], &nested[1]]).unwrap();
         let Value::List(g) = &vars(&t, 2)[0].1 else {
@@ -889,7 +948,7 @@ mod tests {
         assert_eq!(vars(&t, 2)[0].1, numbers(&["8"]));
         assert!(matches!(&t.steps[1].changes[1],
             Change::Set { old: Some(old), .. } if *old == Value::Number("1".into())));
-        let both = r#","target":"item 1 of g","item":1,"from":{"number":"1"}"#;
+        let both = r#","target":"item 1 of g","positions":[1],"item":1,"from":{"number":"1"}"#;
         let g = set("g", "", &format!(r#""list":[{{{}}}]"#, num_list(&["1"])));
         let t = timeline(&[&g, &set("g", both, &n("4"))]).unwrap();
         let Change::Set { at, .. } = &t.steps[1].changes[1] else {
@@ -907,14 +966,18 @@ mod tests {
         );
         let why = fails_in(PROGRAM, &trace, 2, ErrorKind::NoFit);
         assert_eq!(why, "no item 5 of grid");
-        let target = r#","target":"item 5 of grid","from":{"number":"1"}"#;
+        let target = r#","target":"item 5 of grid","positions":[5],"from":{"number":"1"}"#;
         let trace = format!(
             "{}\n{}",
             set("grid", "", &num_list(&["1"])),
             set("grid", target, &n("3"))
         );
         fails_in(PROGRAM, &trace, 2, ErrorKind::NoFit);
-        let bad = set("grid", r#","target":"item 1 of other""#, &n("3"));
+        let bad = set(
+            "grid",
+            r#","target":"item 1 of other","positions":[1]"#,
+            &n("3"),
+        );
         fails_in(PROGRAM, &bad, 1, ErrorKind::NoFit);
     }
 
