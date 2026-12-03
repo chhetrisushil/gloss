@@ -1,0 +1,11 @@
+steps 3
+step 1 depth 0 line 2: "Name?"
+  cursor 1 start -> 2 start
+  output "Name?"
+step 2 depth 0 line 2: "line 2: the answer \"Bo\" goes into who"
+  cursor 2 start -> 2 start
+  set f0.who: none -> {"text":"Bo"}
+  answer "Bo"
+step 3 depth 0 line 3: "line 3: who becomes \"Ann\""
+  cursor 2 start -> 3 start
+  set f0.who: {"text":"Bo"} -> {"text":"Ann"}

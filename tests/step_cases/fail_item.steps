@@ -1,0 +1,10 @@
+steps 3
+step 1 depth 0 line 2: "line 2: xs is list of 4, 9, 2"
+  cursor 1 start -> 2 start
+  set f0.xs: none -> {"list":[{"number":"4"},{"number":"9"},{"number":"2"}]}
+step 2 depth 0 line 3: "have xs"
+  cursor 2 start -> 3 start
+  output "have xs"
+step 3 depth 0 line 4: "there is no item 7 in xs; it has 3 items"
+  cursor 3 start -> 4 start
+  fail 2: "there is no item 7 in xs; it has 3 items"
