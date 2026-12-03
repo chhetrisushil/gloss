@@ -40,7 +40,7 @@ impl Lowerer<'_> {
             self.emit(Inst::LoadSlot(Reg::A, turn));
             self.emit(Inst::AddImm(Reg::A, 1));
             self.emit(Inst::StoreSlot(turn, Reg::A));
-            self.loop_event(line, var, &Ty::Number, (turn, counter));
+            self.loop_event(line, var, &Ty::Number, (turn, counter), &[]);
         }
         self.loop_body(var, Ty::Number, (next, exit), body)?;
         self.emit(Inst::Line(line));
