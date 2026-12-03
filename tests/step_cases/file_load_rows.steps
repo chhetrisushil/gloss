@@ -1,7 +1,7 @@
 steps 2
-step 1 depth 0 line 8: "line 8: loaded rows from rows.csv (3 rows)"
+step 1 depth 0 line 8: "line 8: loaded rows from rows.csv (4 rows)"
   cursor 7 start -> 8 start
-  set t0.rows: {"list":[]} -> {"list":[{"record":"Expense","fields":{"name":{"text":"a \"b\", c"},"amount":{"number":"1"}}},{"record":"Expense","fields":{"name":{"text":""},"amount":{"number":"2.5"}}},{"record":"Expense","fields":{"name":{"text":"Tea"},"amount":{"number":"3"}}}]}
-step 2 depth 0 line 9: "3"
+  set t0.rows: {"list":[]} -> {"list":[{"record":"Expense","fields":{"name":{"text":"a \"b\", c"},"amount":{"number":"1"}}},{"record":"Expense","fields":{"name":{"text":""},"amount":{"number":"2.5"}}},{"record":"Expense","fields":{"name":{"text":"Tea"},"amount":{"number":"3"}}},{"record":"Expense","fields":{"name":{"text":"a\tb"},"amount":{"number":"4"}}}]}
+step 2 depth 0 line 9: "4"
   cursor 8 start -> 9 start
-  output "3"
+  output "4"
