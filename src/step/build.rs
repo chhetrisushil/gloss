@@ -16,6 +16,17 @@ struct OpenLoop {
     turn: usize,
 }
 
+/// A walked list's root and name (its path is not part of the key): a table or frame index, and
+/// the variable's name.
+type ListKey = (bool, usize, String);
+
+fn list_key(at: &Loc) -> ListKey {
+    match at.root {
+        Root::Frame(i) => (false, i, at.name.clone()),
+        Root::Table(i) => (true, i, at.name.clone()),
+    }
+}
+
 /// The loops of the program by their line: the last line of the body, and the list walked.
 type Loops<'p> = HashMap<u32, (u32, Option<&'p Expr>)>;
 
@@ -119,6 +130,7 @@ pub(super) fn build(
         features: &features,
         loops,
         open: vec![vec![]],
+        by_list: HashMap::new(),
         last_line,
         at: 0,
     };
@@ -218,6 +230,9 @@ struct Builder<'p> {
     loops: Loops<'p>,
     /// The open loops of each frame, outermost first.
     open: Vec<Vec<OpenLoop>>,
+    /// The open loops by the list they walk: `(frame, position in open[frame])`, oldest first.
+    /// Loops close newest first, so a list's entries are a stack (M11).
+    by_list: HashMap<ListKey, Vec<(usize, usize)>>,
     last_line: u32,
     /// The 1-based number of the trace line being read.
     at: usize,
@@ -508,28 +523,22 @@ impl Builder<'_> {
     /// forbids changing a walked list inside its loop); it is kept because P8 binds it.
     fn synced(&self, at: &Loc, new: &Value) -> Vec<(Loc, Value)> {
         let mut out = vec![];
-        for (frame, loops) in self.open.iter().enumerate() {
-            for l in loops {
-                let Some(list) = l
-                    .list
-                    .as_ref()
-                    .filter(|x| (&x.root, &x.name) == (&at.root, &at.name))
-                else {
-                    continue;
-                };
-                let mut item = list.path.clone();
-                item.push(Seg::Item(l.turn));
-                let var = |path: &[Seg]| Loc {
-                    root: Root::Frame(frame),
-                    name: l.var.clone(),
-                    path: path.to_vec(),
-                };
-                if let Some(rest) = at.path.strip_prefix(item.as_slice()) {
-                    out.push((var(rest), new.clone()));
-                } else if let Some(rest) = item.strip_prefix(at.path.as_slice()) {
-                    let part = rest.iter().try_fold(new, |v, s| super::model::step(v, s));
-                    out.extend(part.map(|v| (var(&[]), v.clone())));
-                }
+        // Only the loops over this root and name are visited, not every open loop (M11).
+        for &(frame, pos) in self.by_list.get(&list_key(at)).into_iter().flatten() {
+            let l = &self.open[frame][pos];
+            let list = l.list.as_ref().expect("an indexed loop has a list");
+            let mut item = list.path.clone();
+            item.push(Seg::Item(l.turn));
+            let var = |path: &[Seg]| Loc {
+                root: Root::Frame(frame),
+                name: l.var.clone(),
+                path: path.to_vec(),
+            };
+            if let Some(rest) = at.path.strip_prefix(item.as_slice()) {
+                out.push((var(rest), new.clone()));
+            } else if let Some(rest) = item.strip_prefix(at.path.as_slice()) {
+                let part = rest.iter().try_fold(new, |v, s| super::model::step(v, s));
+                out.extend(part.map(|v| (var(&[]), v.clone())));
             }
         }
         out
@@ -566,6 +575,10 @@ impl Builder<'_> {
     ) -> Result<(), StepError> {
         let frame = self.open();
         while let Some(l) = self.open[frame].pop_if(|l| !keep(l)) {
+            if let Some(at) = &l.list {
+                let popped = self.by_list.get_mut(&list_key(at)).and_then(Vec::pop);
+                debug_assert_eq!(popped, Some((frame, self.open[frame].len())));
+            }
             if let Some(at) = l.list {
                 // An enclosing loop over the same list gets its turn back; else no mark (I1).
                 let outer = self.open[frame]
@@ -651,16 +664,23 @@ impl Builder<'_> {
                 },
             )?;
         }
+        let key = list.as_ref().map(list_key);
         let open = &mut self.open[frame];
         match again {
             true => open.last_mut().expect("the loop is open").turn = turn,
-            false => open.push(OpenLoop {
-                var,
-                first: line,
-                last,
-                list,
-                turn,
-            }),
+            false => {
+                open.push(OpenLoop {
+                    var,
+                    first: line,
+                    last,
+                    list,
+                    turn,
+                });
+                let at = (frame, open.len() - 1);
+                if let Some(key) = key {
+                    self.by_list.entry(key).or_default().push(at);
+                }
+            }
         }
         Ok(())
     }

@@ -128,7 +128,7 @@ pub struct Model {
 }
 
 /// The path as Gloss writes it: `item 2 of item 1 of grid`, using the first `n` segments.
-fn written(at: &Loc, n: usize) -> String {
+pub(super) fn written(at: &Loc, n: usize) -> String {
     let mut out = String::new();
     for seg in at.path[..n].iter().rev() {
         match seg {
@@ -187,7 +187,7 @@ impl Model {
 
     /// The value `at` names. A variable name is found by its first match; names are unique in
     /// a frame because `put` only creates a variable that is absent.
-    pub fn value(&self, at: &Loc) -> Option<&Value> {
+    pub(super) fn value(&self, at: &Loc) -> Option<&Value> {
         let mut v = match at.root {
             Root::Frame(i) => {
                 &self
@@ -213,7 +213,7 @@ impl Model {
     }
 
     /// Replaces, creates or removes (`None`) the spot `at` names.
-    pub fn put(&mut self, at: &Loc, v: Option<Value>) -> Result<(), String> {
+    pub(super) fn put(&mut self, at: &Loc, v: Option<Value>) -> Result<(), String> {
         let missing = |n: usize| Err(format!("no {}", written(at, n)));
         let gone = || missing(at.path.len());
         match at.root {
@@ -349,7 +349,7 @@ impl Model {
     }
 
     /// The item marked at `(frame, at)`, if any.
-    pub fn mark_of(&self, frame: usize, at: &Loc) -> Option<usize> {
+    pub(super) fn mark_of(&self, frame: usize, at: &Loc) -> Option<usize> {
         let found = self
             .marks
             .binary_search_by(|m| m.frame.cmp(&frame).then_with(|| cmp_loc(&m.at, at)));
@@ -358,7 +358,12 @@ impl Model {
 
     /// Sets (`Some`) or clears (`None`) the mark at `(frame, at)`, keeping `marks` sorted.
     /// Refuses, leaving the model as it was, a frame that does not exist, or a loc on another frame.
-    pub fn set_mark(&mut self, frame: usize, at: &Loc, item: Option<usize>) -> Result<(), String> {
+    pub(super) fn set_mark(
+        &mut self,
+        frame: usize,
+        at: &Loc,
+        item: Option<usize>,
+    ) -> Result<(), String> {
         if frame >= self.frames.len() {
             return Err(format!("no frame {frame}"));
         }
