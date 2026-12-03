@@ -285,3 +285,55 @@ fn positions_stay_the_walked_values_when_a_variable_changes() {
         ]
     );
 }
+
+#[test]
+fn a_position_that_calls_a_feature_runs_once_and_is_recorded() {
+    let text = format!(
+        "feature one\n  give 1\n\n{CUBE}  for each c in item (one) of item 1 of cube\n    show c\n"
+    );
+    let out = traced(&text);
+    let lines: Vec<&str> = out.lines().collect();
+    let enters: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains("\"event\":\"enter\""))
+        .collect();
+    let leaves = lines
+        .iter()
+        .filter(|l| l.contains("\"event\":\"leave\""))
+        .count();
+    assert_eq!((enters.len(), leaves), (1, 1), "{out}");
+    assert!(lines[enters[0]].contains("\"feature\":\"one\""), "{out}");
+    let loops: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains("\"event\":\"loop\""))
+        .collect();
+    assert_eq!(loops.len(), 2, "{out}");
+    assert!(enters[0] < loops[0], "{out}");
+    for i in loops {
+        assert!(lines[i].contains("\"positions\":[1,1],"), "{out}");
+    }
+}
+
+#[test]
+fn parentheses_around_a_list_path_are_walked_through() {
+    let got = walks(&format!(
+        "{CUBE}  for each c in item 2 of (item 1 of cube)\n    show c\n"
+    ));
+    assert_eq!(got[0], line(16, 1, "c", ",\"positions\":[1,2]"));
+    let got = walks(&format!(
+        "{CUBE}  for each c in (item 2 of item 1 of cube)\n    show c\n"
+    ));
+    assert_eq!(got[0], line(16, 1, "c", ",\"positions\":[1,2]"));
+}
+
+#[test]
+fn a_loop_position_that_fails_its_range_writes_no_loop_event() {
+    let text = format!("{CUBE}  for each c in item 3 of item 1 of cube\n    show c\n");
+    let src = Source::new(&text);
+    let program = crate::parse_source(&src).expect("parses");
+    let types = check(&program, &src).types.expect("checks clean");
+    let m = lower_trace(&program, &types, &src).expect("lowers");
+    let o = crate::irsim::run(&m, "_start", b"");
+    assert_eq!(o.status, 2);
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(!out.contains("\"event\":\"loop\""), "{out}");
+    assert!(out.lines().last().unwrap().contains("\"fail\""), "{out}");
+}
