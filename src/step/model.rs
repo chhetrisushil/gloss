@@ -273,7 +273,7 @@ impl Model {
         match c {
             Change::Line { new, .. } => self.cursor = new.clone(),
             Change::Push(f) => self.frames.push(f.clone()),
-            Change::Pop(_) => self.pop_frame()?,
+            Change::Pop(f) => self.pop_frame(f)?,
             Change::Set { at, new, .. } => self.put(at, Some(new.clone()))?,
             Change::Forget {
                 frame, index, name, ..
@@ -296,7 +296,7 @@ impl Model {
     pub fn undo(&mut self, c: &Change) -> Result<(), String> {
         match c {
             Change::Line { old, .. } => self.cursor = old.clone(),
-            Change::Push(_) => self.pop_frame()?,
+            Change::Push(f) => self.pop_frame(f)?,
             Change::Pop(f) => self.frames.push(f.clone()),
             Change::Set { at, old, .. } => self.put(at, old.clone())?,
             Change::Forget {
@@ -313,19 +313,29 @@ impl Model {
             }
             Change::Marker { frame, at, old, .. } => self.set_mark(*frame, at, *old),
             Change::Condition { old, .. } => self.condition = old.clone(),
-            Change::Output(_) => {
-                self.output.pop().ok_or("no output to remove")?;
+            Change::Output(o) => {
+                if self.output.last() != Some(o) {
+                    return Err("the last output is not the one to remove".into());
+                }
+                self.output.pop();
             }
-            Change::Fail(_) => self.fail = None,
+            Change::Fail(f) => {
+                if self.fail.as_ref() != Some(f) {
+                    return Err("the failure is not the one to remove".into());
+                }
+                self.fail = None;
+            }
         }
         Ok(())
     }
 
-    fn pop_frame(&mut self) -> Result<(), String> {
-        self.frames
-            .pop()
-            .map(drop)
-            .ok_or("no frame to remove".into())
+    /// Removes the top frame, which must be `f`.
+    fn pop_frame(&mut self, f: &Frame) -> Result<(), String> {
+        if self.frames.last() != Some(f) {
+            return Err("the top frame is not the one to remove".into());
+        }
+        self.frames.pop();
+        Ok(())
     }
 
     fn vars_of(&mut self, frame: usize) -> Result<&mut Vec<(String, Value)>, String> {
@@ -1001,5 +1011,59 @@ mod tests {
         };
         assert_eq!(m.apply(&c), Err("no nope".to_string()));
         assert_eq!(m, before);
+    }
+
+    fn line(text: &str) -> OutLine {
+        let text = text.to_string();
+        OutLine {
+            text,
+            answer: false,
+        }
+    }
+
+    fn frame(feature: &str) -> Frame {
+        let feature = feature.to_string();
+        Frame {
+            feature,
+            call_line: Some(2),
+            vars: vec![],
+        }
+    }
+
+    /// A change that removes something other than what it names is refused, the model intact.
+    fn refused(mut m: Model, c: Change, undo: bool) {
+        let before = m.clone();
+        let got = if undo { m.undo(&c) } else { m.apply(&c) };
+        assert!(got.is_err());
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn removing_the_wrong_frame_is_refused() {
+        refused(base(), Change::Push(frame("f")), true);
+        refused(base(), Change::Pop(frame("f")), false);
+        let mut m = base();
+        m.frames.push(frame("g"));
+        refused(m, Change::Push(frame("f")), true);
+    }
+
+    #[test]
+    fn removing_the_wrong_output_is_refused() {
+        refused(base(), Change::Output(line("a")), true);
+        let mut m = base();
+        m.output.push(line("b"));
+        refused(m, Change::Output(line("a")), true);
+    }
+
+    #[test]
+    fn clearing_the_wrong_failure_is_refused() {
+        let f = |message: &str| Failure {
+            failure: 1,
+            message: message.into(),
+        };
+        refused(base(), Change::Fail(f("a")), true);
+        let mut m = base();
+        m.fail = Some(f("b"));
+        refused(m, Change::Fail(f("a")), true);
     }
 }
