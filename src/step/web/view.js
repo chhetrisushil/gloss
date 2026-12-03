@@ -15,15 +15,18 @@ var GlossView = (function () {
     }
     var label = make(app, "p", "position");
     var caption = make(app, "p", "caption");
+    caption.setAttribute("aria-live", "polite");
     // The toolbar: six buttons, the slider and the step box.
     var bar = make(app, "div", "toolbar");
     var ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], ["out", "^"],
       ["last", ">|"]];
+    var LABELS = { first: "first step", back: "previous step", next: "next step", over: "step over",
+      out: "step out", last: "last step" };
     ACTIONS.forEach(function (a) {
       var button = make(bar, "button", "btn " + a[0], a[1]);
       button.setAttribute("type", "button");
       button.setAttribute("data-action", a[0]);
-      button.setAttribute("aria-label", a[0]);
+      button.setAttribute("aria-label", LABELS[a[0]]);
       button.addEventListener("click", function () { act(a[0]); });
     });
     var slider = make(bar, "input", "slider");
@@ -84,7 +87,10 @@ var GlossView = (function () {
       g: "first", G: "last" };
     doc.addEventListener("keydown", function (e) {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
-      if (e.target === stepbox || e.target === slider) return;
+      // A text field keeps all its keys; a range input keeps the arrows but not the letters.
+      var t = e.target;
+      if (t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && t.type === "text"))) return;
+      if (t && t.tagName === "INPUT" && t.type === "range" && e.key.indexOf("Arrow") === 0) return;
       if (!Object.prototype.hasOwnProperty.call(KEYS, e.key)) return;
       e.preventDefault();
       act(KEYS[e.key]);
