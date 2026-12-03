@@ -10,3 +10,7 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
 .source .no { width: 3rem; padding-right: 0.5rem; text-align: right; color: #888; }
 .source .row.waiting { background: #fff6d6; border-left-color: #e0b000; }
 .source .row.current { background: #cfe8ff; border-left-color: #1a6fd1; }
+.calls { list-style: none; margin: 0.5rem 0; padding: 0; }
+.calls .frame { cursor: pointer; padding: 0.15rem 0.5rem; border-left: 0.25rem solid transparent; }
+.calls .frame.selected { background: #e8e0ff; border-left-color: #6a3fd1; }
+.calls .at { margin-left: 0.75rem; color: #888; }

@@ -56,6 +56,19 @@ var GlossView = (function () {
       marked.push(row);
       return row;
     }
+    // The calls: one row per frame, start first. A click selects the frame; a move clears it (X12).
+    var calls = make(app, "ol", "calls");
+    calls.setAttribute("id", "calls");
+    var selected = null;
+    function panels() {
+      calls.textContent = "";
+      m.state.frames.forEach(function (f, i) {
+        var row = make(calls, "li", i === selected ? "frame selected" : "frame");
+        make(row, "span", "name", f.f);
+        if (i > 0) make(row, "span", "at", "line " + f.c);
+        row.addEventListener("click", function () { selected = i; panels(); });
+      });
+    }
     // The cursor's line is current; every open frame but start waits on its call line (P4).
     function render() {
       marked.forEach(function (row) {
@@ -70,11 +83,13 @@ var GlossView = (function () {
     }
     function show(to) {
       model.step(m, Math.max(0, Math.min(last, to)));
+      selected = null;
       label.textContent = "step " + m.pos + " of " + last;
       caption.textContent = m.pos === 0 ? "" : data.steps[m.pos - 1].c;
       slider.value = String(m.pos);
       stepbox.value = String(m.pos);
       render();
+      panels();
     }
     // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
     function act(name) {

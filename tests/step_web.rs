@@ -382,3 +382,39 @@ fn a_key_handler_that_ignores_modifiers_is_caught() {
     );
     assert!(msg.contains("not prevented"), "{msg}");
 }
+
+#[test]
+fn the_calls_are_the_frames_bottom_up() {
+    if !node_runs() {
+        return;
+    }
+    // call_recursion has start and three gcd frames open at once.
+    let dir = TempDir::new("step-web-view-calls");
+    write_case(&case("call_recursion"), &dir.0);
+    let out = view_check(&dir.0, &[]);
+    assert!(out.status.success(), "view check failed: {}", text(&out));
+    assert!(text(&out).contains("frames most 4"), "{}", text(&out));
+    let msg = mutated_view(
+        "call_recursion",
+        "m.state.frames.forEach(function (f, i) {",
+        "m.state.frames.slice().reverse().forEach(function (f, i) {",
+    );
+    assert!(msg.contains("view differs at position 1"), "{msg}");
+}
+
+#[test]
+fn the_selection_resets_on_a_move() {
+    if !node_runs() {
+        return;
+    }
+    // A selection kept across a move leaves a row selected after the click and then next.
+    let msg = mutated_view(
+        "call_recursion",
+        "selected = null;\n      label.textContent",
+        "label.textContent",
+    );
+    assert!(
+        msg.contains("after a move from a click on call row"),
+        "{msg}"
+    );
+}
