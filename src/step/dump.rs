@@ -119,7 +119,7 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::{Change, Failure, Step};
+    use crate::step::{Change, Failure, OutLine, Step};
 
     fn dump(caption: &str, changes: Vec<Change>) -> String {
         let step = Step {
@@ -166,5 +166,155 @@ mod tests {
         });
         let got = dump("c", vec![fail]);
         assert!(got.ends_with("  fail 4: \"x\\\\ny\\nz\"\n"), "{got}");
+    }
+
+    fn n(x: &str) -> Value {
+        Value::Number(x.to_string())
+    }
+
+    fn at(root: Root, name: &str, path: &[Seg]) -> Loc {
+        let path = path.to_vec();
+        Loc {
+            root,
+            name: name.into(),
+            path,
+        }
+    }
+
+    fn cur(line: u32, end: bool) -> Cursor {
+        let feature = "gcd".to_string();
+        Cursor { line, feature, end }
+    }
+
+    fn cond_of(text: &str, values: Vec<(String, Value)>, result: bool) -> Cond {
+        let text = text.to_string();
+        Cond {
+            line: 5,
+            text,
+            values,
+            result,
+        }
+    }
+
+    fn out(text: &str, answer: bool) -> Change {
+        let text = text.to_string();
+        Change::Output(OutLine { text, answer })
+    }
+
+    fn frame_of(feature: &str, call_line: Option<u32>, vars: Vec<(String, Value)>) -> Frame {
+        let feature = feature.to_string();
+        Frame {
+            feature,
+            call_line,
+            vars,
+        }
+    }
+
+    fn set(at: Loc, old: Option<Value>, new: Value) -> Change {
+        Change::Set { at, old, new }
+    }
+
+    #[test]
+    fn every_change_has_its_exact_form() {
+        let b0 = || vec![("b".to_string(), n("0"))];
+        let gcd = frame_of("gcd", Some(8), vec![("a".to_string(), n("48"))]);
+        let field = [Seg::Item(2), Seg::Field("amount".into())];
+        let deep = at(Root::Frame(0), "expenses", &field);
+        let changes = vec![
+            Change::Line {
+                old: cur(2, true),
+                new: cur(3, false),
+            },
+            Change::Line {
+                old: cur(3, false),
+                new: cur(4, true),
+            },
+            Change::Push(gcd.clone()),
+            Change::Push(frame_of("start", None, vec![])),
+            Change::Pop(gcd),
+            Change::Pop(frame_of("start", None, vec![])),
+            set(at(Root::Frame(0), "price", &[]), None, n("150")),
+            set(deep.clone(), Some(n("1")), n("2")),
+            set(
+                at(Root::Frame(1), "x", &[Seg::Item(1)]),
+                Some(n("1")),
+                n("2"),
+            ),
+            set(at(Root::Table(0), "xs", &field), None, n("3")),
+            Change::Forget {
+                frame: 2,
+                index: 1,
+                name: "price".into(),
+                old: n("150"),
+            },
+            Change::Marker {
+                frame: 0,
+                at: deep,
+                old: None,
+                new: Some(1),
+            },
+            Change::Marker {
+                frame: 2,
+                at: at(Root::Table(1), "xs", &[]),
+                old: Some(3),
+                new: None,
+            },
+            Change::Condition {
+                old: None,
+                new: cond_of("b is 0", b0(), false),
+            },
+            Change::Condition {
+                old: Some(cond_of("b is 0", b0(), false)),
+                new: cond_of("b is 0 b=1\n", b0(), true),
+            },
+            Change::Condition {
+                old: None,
+                new: cond_of("ok", vec![], true),
+            },
+            out("a\"b\n", false),
+            out("Bo", true),
+            Change::Fail(Failure {
+                failure: 4,
+                message: "bad\nthing".into(),
+            }),
+        ];
+        let want = r#"steps 1
+step 1 depth 1 line 3: "cap"
+  cursor 2 gcd end -> 3 gcd
+  cursor 3 gcd -> 4 gcd end
+  push gcd call 8 a={"number":"48"}
+  push start
+  pop gcd call 8 a={"number":"48"}
+  pop start
+  set f0.price: none -> {"number":"150"}
+  set amount of item 2 of f0.expenses: {"number":"1"} -> {"number":"2"}
+  set item 1 of f1.x: {"number":"1"} -> {"number":"2"}
+  set amount of item 2 of t0.xs: none -> {"number":"3"}
+  forget f2.price at 2: {"number":"150"} -> none
+  marker amount of item 2 of f0.expenses: none -> 1
+  marker t1.xs in f2: 3 -> none
+  condition none -> line 5: "b is 0" b={"number":"0"} = no
+  condition line 5: "b is 0" b={"number":"0"} = no -> line 5: "b is 0 b=1\n" b={"number":"0"} = yes
+  condition none -> line 5: "ok" = yes
+  output "a\"b\n"
+  answer "Bo"
+  fail 4: "bad\nthing"
+"#;
+        assert_eq!(dump("cap", changes), want);
+    }
+
+    #[test]
+    fn an_arrow_inside_a_value_does_not_split_the_line() {
+        let text = |t: &str| Value::Text(t.to_string());
+        let change = set(
+            at(Root::Frame(0), "s", &[]),
+            Some(text("a -> b")),
+            text("c"),
+        );
+        let got = dump("cap", vec![change]);
+        let line = got.lines().last().unwrap();
+        // JSON escapes `>`, so ` -> ` appears once, between old and new.
+        assert_eq!(line.split(" -> ").count(), 2, "{line}");
+        assert!(line.starts_with("  set f0.s: {\"text\":\"a -"), "{line}");
     }
 }
