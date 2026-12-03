@@ -116,6 +116,9 @@ pub enum Event {
         line: u32,
         name: String,
         turn: i64,
+        /// The evaluated whole position of each item step of the walked list's path, outermost
+        /// first; absent when the list is not a path or has no item step.
+        positions: Option<Vec<i64>>,
         value: Value,
     },
     Enter {
@@ -165,7 +168,7 @@ fn as_int(json: &Json, key: &str) -> Result<i64, String> {
     }
 }
 
-/// The evaluated positions of a `set` event: a list of one or more whole numbers.
+/// The evaluated positions of a `set` or `loop` event: a list of one or more whole numbers.
 fn as_positions(json: &Json) -> Result<Vec<i64>, String> {
     let Json::Array(items) = json else {
         return Err("key \"positions\" must be a list".to_string());
@@ -245,6 +248,7 @@ pub fn decode(line: &str) -> Result<Event, String> {
             line,
             name: text(p, "name")?,
             turn: int(p, "turn")?,
+            positions: optional(p, "positions", as_positions)?,
             value: decode_value(get(p, "value")?)?,
         },
         "enter" => Event::Enter {
@@ -455,8 +459,37 @@ mod tests {
                 line: 5,
                 name: n("p"),
                 turn: 1,
+                positions: None,
                 value: num("9")
             })
+        );
+        let walked = r#"{"line":5,"event":"loop","name":"r","turn":2,"positions":[1,2],"value":{"number":"9"}}"#;
+        assert_eq!(
+            decode(walked),
+            Ok(Event::Loop {
+                line: 5,
+                name: n("r"),
+                turn: 2,
+                positions: Some(vec![1, 2]),
+                value: num("9")
+            })
+        );
+        let with = |positions: &str| {
+            format!(
+                r#"{{"line":5,"event":"loop","name":"r","turn":1,"positions":{positions},"value":{{"number":"9"}}}}"#
+            )
+        };
+        assert_eq!(
+            decode(&with("3")),
+            Err("key \"positions\" must be a list".into())
+        );
+        assert_eq!(
+            decode(&with("[]")),
+            Err("key \"positions\" must not be empty".into())
+        );
+        assert_eq!(
+            decode(&with(r#"[1,"2"]"#)),
+            Err("each item of key \"positions\" must be an integer".into())
         );
         let enter = r#"{"line":6,"event":"enter","feature":"f","inputs":{}}"#;
         assert_eq!(
