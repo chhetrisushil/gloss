@@ -4,7 +4,9 @@ use super::graph::{Graph, Shape};
 use super::layout::Layout;
 use std::fmt::Write;
 
-/// Replaces the four characters XML text and attributes cannot hold as they are.
+/// Replaces the four characters XML text and attributes cannot hold as they are. The step page
+/// has its own `html_escape` with a fifth (the single quote): this one must stay as it is, because
+/// the `.svg` files of `gloss flowchart` keep their bytes (D82).
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")

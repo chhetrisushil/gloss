@@ -54,7 +54,11 @@ pub struct StepError {
 
 impl Timeline {
     /// Replays `trace` over `program`; `source` is the program as written.
-    pub fn build(program: &Program, source: &Source, trace: &str) -> Result<Timeline, StepError> {
+    pub(crate) fn build(
+        program: &Program,
+        source: &Source,
+        trace: &str,
+    ) -> Result<Timeline, StepError> {
         build::build(program, source, trace)
     }
 
