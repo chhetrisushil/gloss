@@ -582,8 +582,8 @@ fn exactly_one_box_is_lit_per_line_step() {
     // A box lit on a line step that is not the cursor's: the end box shares the last line.
     view_fails("call_recursion", END_SKIP, "", "lit boxes");
     // A selected frame below the top lights nothing.
-    let from = "else showChart(frames[selected].f, null);";
-    let to = "else showChart(frames[selected].f, cur);";
+    let from = "selected === frames.length - 1 && f === cur[1] ? cur : null";
+    let to = "cur";
     view_fails("call_recursion", from, to, "chart of frame");
 }
 
@@ -639,4 +639,73 @@ fn markup_in_output_is_text() {
     let to = "o[0].split(\"<b>\").forEach(function (t, i) { \
         make(output, i > 0 ? \"b\" : \"span\", \"line\", t); });";
     view_fails("show_markup", from, to, "the output lines");
+}
+
+/// Runs `view_check.js` on `call_recursion` with its page changed by `edit`; it must fail with
+/// `needle`.
+fn page_fails(edit: &dyn Fn(&str) -> String, needle: &str) {
+    let dir = TempDir::new(&format!("step-web-view-page-{}", needle.replace(' ', "-")));
+    write_case(&case("call_recursion"), &dir.0);
+    let page = dir.0.join("page.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    let changed = edit(&html);
+    assert_ne!(changed, html, "the edit changed nothing");
+    std::fs::write(&page, changed).unwrap();
+    let out = view_check(&dir.0, &[]);
+    assert!(
+        !out.status.success(),
+        "a changed page passed: {}",
+        text(&out)
+    );
+    assert!(text(&out).contains(needle), "{}", text(&out));
+}
+
+#[test]
+fn a_page_without_charts_is_refused_by_the_view_check() {
+    if !node_runs() {
+        return;
+    }
+    let edit = |h: &str| {
+        h.replace(
+            "<div class=\"chart\" data-feature=",
+            "<div class=\"chartx\" data-feature=",
+        )
+    };
+    page_fails(&edit, "the page holds no chart");
+}
+
+#[test]
+fn a_chart_the_reader_skips_is_refused_by_the_view_check() {
+    if !node_runs() {
+        return;
+    }
+    // One chart div written with two spaces is not read, the other is: the count differs.
+    let edit = |h: &str| {
+        h.replacen(
+            "<div class=\"chart\" data-feature=",
+            "<div class=\"chart\"  data-feature=",
+            1,
+        )
+    };
+    page_fails(&edit, "every chart read");
+}
+
+#[test]
+fn a_chart_without_data_line_is_refused_by_the_view_check() {
+    if !node_runs() {
+        return;
+    }
+    let edit = |h: &str| h.replace(" data-line=\"", " data-xline=\"");
+    page_fails(&edit, "no data-line");
+}
+
+#[test]
+fn a_selected_caller_after_a_leave_lights_nothing() {
+    if !node_runs() {
+        return;
+    }
+    // Lighting the top frame's boxes as a line step on the cursor's line is the old behaviour.
+    let from = "selected === frames.length - 1 && f === cur[1] ? cur : null";
+    let to = "selected === frames.length - 1 ? [cur[0], cur[1], 0] : null";
+    view_fails("call_recursion", from, to, "chart of frame");
 }

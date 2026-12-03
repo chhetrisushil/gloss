@@ -109,6 +109,7 @@ function element(tag) {
 }
 
 // A strict reader of the page's chart divs (page.rs) and their rect and polygon shapes, in order.
+// It keeps the shapes by their data-* attributes only, and refuses a chart with no data-line.
 function loadCharts(html) {
   const unescape = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) =>
     ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
@@ -124,6 +125,9 @@ function loadCharts(html) {
       for (const [, k, v] of rest.matchAll(/ (data-line|data-end)="([^"]*)"/g)) shape.setAttribute(k, v);
       chart.appendChild(shape);
     }
+    const shapes = chart.children, ends = shapes.filter((s) => "data-end" in s.attrs);
+    assert.ok(shapes.some((s) => "data-line" in s.attrs), "no data-line in chart " + name);
+    assert.ok(ends.length === 1 && "data-line" in ends[0].attrs, "one end box with a line in chart " + name);
     return chart;
   });
 }
@@ -225,6 +229,22 @@ function chartCheck(p0, feature, light, what) {
   const got = p0.chart.querySelectorAll(".running");
   assert.ok(got.length === wantLit.length && got.every((s, i) => s === wantLit[i]),
     what + ": lit boxes " + got.map((s) => s.attrs["data-line"]) + " want " + wantLit.map((s) => s.attrs["data-line"]));
+  if (light && light[2]) assert.strictEqual(got.length, 1, what + ": an end cursor lights exactly one box");
+}
+
+// call_recursion's leaves (positions 7 to 9) light exactly the end box of gcd's chart, though on
+// 7 and 8 the cursor's line 5 is also gcd's last statement and its recursive call.
+function leaveCheck(GlossModel, GlossView, data, html) {
+  const { app, doc } = fakeDocument("", loadCharts(html));
+  GlossView.mount(doc, GlossModel, data);
+  const p0 = parts(app, data.steps.length);
+  [7, 8, 9].forEach((p) => {
+    p0.slider.value = String(p);
+    p0.slider.dispatch("input");
+    const lit = p0.chart.querySelectorAll(".running");
+    assert.deepStrictEqual(lit.map((s) => [s.parent.attrs["data-feature"], "data-end" in s.attrs]),
+      [["gcd", true]], "leave position " + p);
+  });
 }
 
 // A value as the text the panel must show, from the state's JSON (`show`'s forms, text whole).
@@ -317,7 +337,8 @@ function panels(p0, state) {
   outputCheck(p0, state);
   const cur = state.cursor;
   if (sel === null) chartCheck(p0, cur[1], cur, "chart");
-  else chartCheck(p0, frames[sel].f, sel === frames.length - 1 ? [cur[0], cur[1], 0] : null, "chart of frame " + sel);
+  else chartCheck(p0, frames[sel].f, sel === frames.length - 1 && frames[sel].f === cur[1] ? cur : null,
+    "chart of frame " + sel);
 }
 
 // Checks the rendered text at position p; `states` is the Rust model's dump per position.
@@ -746,6 +767,10 @@ function chartPanelCheck(GlossModel, GlossView) {
   });
   p0.next.dispatch("click");
   assert.deepStrictEqual(see(), ["g", "5e"], "a move puts the selection back");
+  // After the leave at 6 the top frame is start, but the cursor is g's: the caller lights nothing.
+  go(6);
+  p0.calls.children[0].dispatch("click");
+  assert.deepStrictEqual(see(), ["start", ""], "a selected caller after a leave");
 }
 
 // The condition shows its values and result, the output its lines (answers apart), a failure its
@@ -850,6 +875,9 @@ function main() {
   GlossView.mount(doc, GlossModel, data);
   const most = walk(app, doc, data, states);
   pageWalk(page, data, states);
+  if (data.features.some((f) => f.name === "gcd") && data.steps.length === 10) {
+    leaveCheck(GlossModel, GlossView, data, fs.readFileSync(page, "utf8"));
+  }
   chartPanelCheck(GlossModel, GlossView);
   textPanelsCheck(GlossModel, GlossView);
   markupCheck(GlossModel, GlossView);

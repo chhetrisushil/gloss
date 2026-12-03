@@ -105,12 +105,15 @@ var GlossView = (function () {
       });
       if (lit.length > 0) lit[0].scrollIntoView({ block: "nearest" });
     }
-    // The cursor's feature, or the selected frame's, lit only if it is the top frame (X12).
+    // The cursor's feature, or the selected frame's; boxes light only on the cursor's own
+    // feature's chart, and never for a frame below the top (X12, R27).
     function chart() {
       var frames = m.state.frames, cur = m.state.cursor;
       if (selected === null) showChart(cur[1], cur);
-      else if (selected === frames.length - 1) showChart(frames[selected].f, [cur[0], cur[1], 0]);
-      else showChart(frames[selected].f, null);
+      else {
+        var f = frames[selected].f;
+        showChart(f, selected === frames.length - 1 && f === cur[1] ? cur : null);
+      }
     }
     // The condition, the output and the failure: text only, redrawn on every move.
     var cond = make(app, "div", "condition");
