@@ -1,0 +1,6 @@
+line 8: Row with name "  a", n 1 is appended to rows (now 1 item)
+line 9: Row with name "b", n 2 is appended to rows (now 2 items)
+line 10: r is Row with name "  a", n 1
+  a
+line 10: r is Row with name "b", n 2
+b

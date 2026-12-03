@@ -1,0 +1,21 @@
+steps 6
+step 1 depth 0 line 8: "line 8: Row with name \"  a\", n 1 is appended to rows (now 1 item)"
+  cursor 7 start -> 8 start
+  set item 1 of t0.rows: none -> {"record":"Row","fields":{"name":{"text":"  a"},"n":{"number":"1"}}}
+step 2 depth 0 line 9: "line 9: Row with name \"b\", n 2 is appended to rows (now 2 items)"
+  cursor 8 start -> 9 start
+  set item 2 of t0.rows: none -> {"record":"Row","fields":{"name":{"text":"b"},"n":{"number":"2"}}}
+step 3 depth 0 line 10: "line 10: r is Row with name \"  a\", n 1"
+  cursor 9 start -> 10 start
+  set f0.r: none -> {"record":"Row","fields":{"name":{"text":"  a"},"n":{"number":"1"}}}
+  marker t0.rows in f0: none -> 1
+step 4 depth 0 line 11: "  a"
+  cursor 10 start -> 11 start
+  output "  a"
+step 5 depth 0 line 10: "line 10: r is Row with name \"b\", n 2"
+  cursor 11 start -> 10 start
+  set f0.r: {"record":"Row","fields":{"name":{"text":"  a"},"n":{"number":"1"}}} -> {"record":"Row","fields":{"name":{"text":"b"},"n":{"number":"2"}}}
+  marker t0.rows in f0: 1 -> 2
+step 6 depth 0 line 11: "b"
+  cursor 10 start -> 11 start
+  output "b"
