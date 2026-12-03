@@ -1,0 +1,6 @@
+feature start
+  set grid to list of (list of 1, 2, 3), (list of 4, 5, 6)
+  set item 2 of item 1 of grid to 9
+  append 7 to item 2 of grid
+  show item 2 of item 1 of grid
+  show grid

@@ -1,0 +1,16 @@
+steps 5
+step 1 depth 0 line 2: "line 2: grid is list of (list of 1, 2, 3), (list of 4, 5, 6)"
+  cursor 1 start -> 2 start
+  set f0.grid: none -> {"list":[{"list":[{"number":"1"},{"number":"2"},{"number":"3"}]},{"list":[{"number":"4"},{"number":"5"},{"number":"6"}]}]}
+step 2 depth 0 line 3: "line 3: item 2 of item 1 of grid becomes 9"
+  cursor 2 start -> 3 start
+  set item 2 of item 1 of f0.grid: {"number":"2"} -> {"number":"9"}
+step 3 depth 0 line 4: "line 4: 7 is appended to item 2 of grid (now 4 items)"
+  cursor 3 start -> 4 start
+  set item 4 of item 2 of f0.grid: none -> {"number":"7"}
+step 4 depth 0 line 5: "9"
+  cursor 4 start -> 5 start
+  output "9"
+step 5 depth 0 line 6: "list of (list of 1, 9, 3), (list of 4, 5, 6, 7)"
+  cursor 5 start -> 6 start
+  output "list of (list of 1, 9, 3), (list of 4, 5, 6, 7)"

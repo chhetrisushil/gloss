@@ -1,0 +1,5 @@
+{"line":2,"event":"set","name":"grid","to":{"list":[{"list":[{"number":"1"},{"number":"2"},{"number":"3"}]},{"list":[{"number":"4"},{"number":"5"},{"number":"6"}]}]}}
+{"line":3,"event":"set","name":"grid","target":"item 2 of item 1 of grid","positions":[1,2],"from":{"number":"2"},"to":{"number":"9"}}
+{"line":4,"event":"set","name":"grid","target":"item 2 of grid","positions":[2],"item":4,"to":{"number":"7"}}
+{"line":5,"event":"show","text":"9"}
+{"line":6,"event":"show","text":"list of (list of 1, 9, 3), (list of 4, 5, 6, 7)"}
