@@ -80,6 +80,11 @@ function errors() {
   refuses(3, "apply", ["set", [["t", 4], "people", []], null, n(1)], "no people");
   refuses(3, "apply", ["set", [["t", 0], "other", []], null, n(1)], "no other");
   refuses(3, "undo", ["set", people, null, n(1)], "cannot remove people");
+  const differ = "a mark's frame and its loc's frame differ";
+  refuses(3, "apply", ["mark", 5, people, null, 1], "no frame 5");
+  refuses(3, "undo", ["mark", 5, people, 1, null], "no frame 5");
+  refuses(3, "apply", ["mark", 0, f(1, "a"), null, 1], differ);
+  refuses(3, "undo", ["mark", 0, f(1, "a"), 1, null], differ);
   refuses(3, "apply", ["zap"], "unknown change zap");
   refuses(3, "undo", ["zap"], "unknown change zap");
   // A throw in the middle of a step leaves the position where it was.
@@ -140,6 +145,7 @@ function selfTest() {
     [0, f(0, bad)], [0, f(0, wide)], [0, [["t", 0], "zz", []]], [0, [["t", 1], "a", []]], [1, f(1, "a")]];
   for (const order of [locs, locs.slice().reverse()]) {
     const s = GlossModel.load(data());
+    s.state.frames.push(frame1(0));
     order.forEach(([fr, at], i) => GlossModel.apply(s.state, ["mark", fr, at, null, i + 1]));
     assert.deepStrictEqual(s.state.marks.map((k) => [k[0], k[1]]), locs);
   }
