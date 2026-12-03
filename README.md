@@ -41,7 +41,7 @@ Agents now write most code, and fewer people read it. Gloss aims to make program
 
 ## Status
 
-Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
+Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). The step viewer's web view (milestone 9a) is built too. The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)), and `gloss step --view web` replays a trace in a web page you can step through, forwards and backwards (see [Step-through](#step-through)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
 
 | Milestone | What it adds | State |
 |---|---|---|
@@ -54,6 +54,8 @@ Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). Th
 | 7 | `gloss flowchart`: one SVG chart per feature, drawn by the compiler | Done |
 | 8a | Nested values (spec §17): lists of lists, records in records, `nothing`, checks over paths, deep changes | Done |
 | 8b | Counted, shared and freed memory: values are shared until a change and freed when unused | Done |
+| 9a | `gloss step --view web`: the trace replayed in one web page, forwards and backwards | Done |
+| 9b | `gloss step --view terminal`: the same steps in the terminal | Planned |
 
 ## Getting started
 
@@ -66,7 +68,7 @@ tar -xzf gloss-v0.1.0-x86_64-unknown-linux-musl.tar.gz
 ./gloss-v0.1.0-x86_64-unknown-linux-musl/gloss build hello.gloss
 ```
 
-- The programs `gloss` writes are always **x86-64 Linux** executables, whatever machine the compiler runs on. On a Mac, `build`, `format`, `explain` and `flowchart` work, but running a built program, `gloss test` and `gloss trace` need x86-64 Linux (see [OrbStack setup](#orbstack-setup-macos)).
+- The programs `gloss` writes are always **x86-64 Linux** executables, whatever machine the compiler runs on. On a Mac, `build`, `format`, `explain`, `flowchart` and `step` work, but running a built program, `gloss test` and `gloss trace` need x86-64 Linux (see [OrbStack setup](#orbstack-setup-macos)).
 - The macOS downloads are not signed, so macOS refuses to open them the first time. Clear the download mark with `xattr -d com.apple.quarantine gloss`, or build from source as below.
 
 ### Prerequisites
@@ -276,6 +278,37 @@ A file is named `SOURCE.FEATURE.svg`, so two features never share a file. A char
 
 The charts are black on white, in monospace text, and the same program always gives the same bytes. The compiler draws them itself, with no drawing tool. The command asks for no approval, runs nothing and works on any host. A compile error is printed as `build` prints it, with status 3, and nothing is written. A file that cannot be written prints `NAME.FEATURE.svg cannot be written: REASON` and exits 3; the files before it stay. `--allow` is a usage error.
 
+## Step-through
+
+`gloss step FILE --view web` replays a trace in one web page. It runs nothing: it reads the `NAME.trace` that `gloss trace` wrote. For the program in [Trace](#trace):
+
+```console
+$ gloss trace spec_trace.gloss
+line 2: total is 0
+line 4: price is 150
+line 5: 150 is greater than 100, so the block runs
+line 6: total becomes 150
+$ gloss step spec_trace.gloss --view web
+Wrote spec_trace.step.html
+4 steps
+```
+
+Open `spec_trace.step.html` in any browser. It is one self-contained file, with the program, the trace and the flowcharts inside it. It carries a Content-Security-Policy that blocks all network access, so it works offline and fetches nothing.
+
+- **Panels.** At every step the page shows the source with the current line marked (a line that is waiting on a call is marked too), the calls (`start` and each open feature, with the line it was called from), the values of the selected call and of the tables, the flowchart of the feature the cursor is in, the condition just checked with its values and its `yes` or `no`, and the program's output so far, with the failure at the end of a run that failed. The step's narration and `step N of M` are above them. Click a call to see its values and its chart.
+- **Controls.** Buttons for first, back, next, over (past a call), out (to the caller), last, a slider, a box to type a step number and press Enter, and play or pause with a speed slider. Play stops at the last step.
+- **Keys.** `n` or `→` next, `b` or `←` back, `o` over, `u` out, `g` first, `G` last, space play or pause, `+` and `-` the speed.
+- **Where it runs.** `gloss step` works on any host, as `explain` and `flowchart` do. `gloss trace` needs x86-64 Linux, so on a Mac run it in the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)), with a Linux build of `gloss`, then run `gloss step` on the Mac. It asks for no approval, and `--allow` is a usage error.
+- **Refusals.** `gloss step` needs `--view terminal` or `--view web`, and `--view terminal` is not built yet (it prints `gloss step --view terminal is not built yet`). A compile error is printed as `build` prints it. Every refusal exits **3** and leaves an existing page untouched:
+  - `gloss step needs --view terminal or --view web`
+  - `unknown view "x"; use --view terminal or --view web`
+  - `NAME.trace not found; run gloss trace NAME.gloss first`
+  - `NAME.trace is older than NAME.gloss; run gloss trace NAME.gloss again`
+  - `NAME.trace cannot be read: <the reason>`
+  - `NAME.trace line N cannot be read (<why>)`
+  - `NAME.trace line N does not fit NAME.gloss (<why>); run gloss trace NAME.gloss again`
+  - `NAME.step.html cannot be written: <the reason>`
+
 ## Commands
 
 | Command | What it does | Available |
@@ -286,8 +319,9 @@ The charts are black on white, in monospace text, and the same program always gi
 | `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. x86-64 Linux only. | Now |
 | `gloss explain FILE` | Prints each source line beside the machine instructions it became, then the runtime routines. Works on any host. | Now |
 | `gloss flowchart FILE` | Writes one SVG flowchart per feature beside the source and prints `Wrote NAME.FEATURE.svg` for each. Works on any host. | Now |
+| `gloss step FILE --view web` | Replays `NAME.trace` in a page, `NAME.step.html`, that steps forwards and backwards, and prints `Wrote NAME.step.html` and the step count. Runs nothing; works on any host. | Now |
 
-Exit status is **0** on success, **1** when a test failed, **2** on a run-time failure (also from `gloss trace`), **3** on a compile error, wrong usage, a test or trace run that could not be started or written, an Explain listing that could not be written (`cannot write the explanation`), or a flowchart file that could not be written, and **4** when file access was not approved. Warnings alone do not fail a build. The full set of statuses (including failed tests and run-time failures) is in section 11 of the spec.
+Exit status is **0** on success, **1** when a test failed, **2** on a run-time failure (also from `gloss trace`), **3** on a compile error, wrong usage, a test or trace run that could not be started or written, an Explain listing that could not be written (`cannot write the explanation`), a flowchart file that could not be written, or a `gloss step` refusal (a missing or unbuilt view, or a trace that is missing, older than the source, unreadable or does not fit, or a page that could not be written), and **4** when file access was not approved. Warnings alone do not fail a build. The full set of statuses (including failed tests and run-time failures) is in section 11 of the spec.
 
 ## Working on the compiler
 
@@ -305,6 +339,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 - **Test cases** (`tests/test_cases/*.gloss`, with `.out`, `.err` and `.status`) are programs with test blocks. Each is built with `build_test_executable`, run as a real executable through the runner, and also run under `irsim`; the two must agree. The tests of `gloss test` itself (`src/testrun.rs`, the Linux-only cases of `tests/cli.rs`) need a real x86-64 Linux host; on a Mac, see below.
 - **Explain cases** (`tests/explain_cases/*.gloss`, with `.out`, the exact listing of the program part and the routine names) run on any host; `GLOSS_BLESS=1 cargo test --test explain_cases` rewrites the `.out` files. Section 10 of the spec is pinned to the `spec_explain` case.
 - **Trace cases** (`tests/trace_cases/*.gloss`, with `.trace` (the exact events), `.out` (the narration) and optional `.in`, `.err`, `.status` and `.files/`) are built with `build_trace_executable` and run as real executables and under `irsim`; `tests/trace_narration.rs` turns each `.trace` into its `.out` on any host. Section 10 of the spec is pinned to the `spec_trace` case.
+- **Step cases** (`tests/step_cases/*.gloss`, with `.trace` and `.steps`, the exact dump of each step) are checked by `tests/step_cases.rs`; `GLOSS_BLESS=1` rewrites the `.steps` files. `tests/step_sweep.rs` replays every trace case forwards and back, and checks each caption against the narrator. `tests/step_web.rs` runs the page's JavaScript under `node`. Without `node`, CI fails, and a local run prints `SKIPPED: node not found; the step page's JavaScript was not run` and passes.
 - **`tests/spec_examples.rs`** compiles every ` ```gloss ` example in `spec/v0.md`, so the spec and the compiler cannot drift apart.
 - **`tests/format_generated.rs`** checks that formatting never changes a program and is idempotent.
 
@@ -358,7 +393,9 @@ Rosetta is turned off because it does not implement `openat2`, which the file co
 | `src/explain/` | `gloss explain`: the listing printer, comments and failure headers |
 | `src/trace/` | `gloss trace`: reading the traced executable's events and narrating them |
 | `src/flowchart/` | `gloss flowchart`: the graph, layout, arrow routes and SVG text |
+| `src/step/` | `gloss step`: the step engine, its JSON and the web page |
 | `src/testrun.rs` | `gloss test`: the private folder, running the test executable, and its status |
+| `tests/step_cases/` | Programs with the `.trace` and the `.steps` dump the step engine must give |
 | `examples/` | Programs that build and run, with expected output; programs that use files carry a `.allow` |
 | `src/format/` | `gloss format`: canonical printing, rewrites, line wrapping |
 | `src/cli.rs`, `src/main.rs` | The `gloss` command line |
