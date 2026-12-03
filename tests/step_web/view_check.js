@@ -72,6 +72,14 @@ function element(tag) {
     },
   };
   el.appendChild = (c) => { c.parent = el; el.children.push(c); return c; };
+  el.replaceChild = (c, old) => {
+    const at = el.children.indexOf(old);
+    assert.ok(at >= 0 && !c.parent, "replaceChild: a known child, a new one");
+    c.parent = el;
+    old.parent = null;
+    el.children[at] = c;
+    return old;
+  };
   listen(el);
   el.scrollIntoView = (opts) => { el.scrolled.push(opts); };
   el.querySelector = (sel) => {
@@ -388,7 +396,7 @@ function moduleCheck(GlossModel, GlossView) {
 // rest (a newline, markup) as it is, and all of it only through textContent.
 function valueCheck(GlossModel, GlossView) {
   const hard = 'say "hi"\n<b>"x"</b>';
-  const R = { record: "R", fields: { a: { number: "1" }, b: { list: [{ text: "x" }, { nothing: "T" }] },
+  const R = { record: "R", fields: { z: { number: "1" }, b: { list: [{ text: "x" }, { nothing: "T" }] },
     c: { record: "Q", fields: {} } } };
   const set = (name, v) => ["set", [["f", 0], name, []], null, v];
   const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
@@ -402,9 +410,49 @@ function valueCheck(GlossModel, GlossView) {
   const [box, table] = p0.values.children;
   const shown = box.children.slice(1).map((e) => pair(e, "var"));
   assert.deepStrictEqual(shown, [["t", '"say ""hi""\n<b>""x""</b>"'], ["y", "yes"], ["n", "nothing"],
-    ["r", 'R{a: 1, b: ["x", nothing], c: Q{}}'], ["e", "[]"], ["g", "[[1], []]"]]);
+    ["r", 'R{z: 1, b: ["x", nothing], c: Q{}}'], ["e", "[]"], ["g", "[[1], []]"]]);
   assert.strictEqual(box.children[1].children[1].textContent, '"say ""hi""\n<b>""x""</b>"');
   assert.deepStrictEqual(pair(table, "box table"), ["T", "[]"]);
+}
+
+// A table's box is redrawn only when the step set it (P19); a jump redraws all; values stay right.
+function tableCheck(GlossModel, GlossView) {
+  const num = (n) => ({ list: [{ number: String(n) }] });
+  // A table is always there, so its set has an old value; a frame variable's first set has none.
+  const set = (at, name, v) => ["set", [at, name, []], at[0] === "t" ? { list: [] } : null, v];
+  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+    tables: ["A", "B"], steps: [mk(set(["f", 0], "x", { number: "1" })), mk(set(["t", 0], "A", num(1))),
+      mk(set(["t", 1], "B", num(2))), mk(set(["f", 0], "x", { number: "3" }))] };
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  const p0 = parts(app, 4);
+  const boxes = () => p0.values.children.slice(1);
+  const shows = (a, b) => assert.deepStrictEqual(boxes().map((e) => pair(e, "box table")),
+    [["A", a], ["B", b]]);
+  const same = (was, flags, what) => boxes().forEach((e, i) =>
+    assert.strictEqual(e === was[i], flags[i], what + ", table " + i));
+  let was = boxes();
+  assert.strictEqual(was.length, 2);
+  p0.next.dispatch("click");
+  same(was, [true, true], "a frame variable's step keeps the boxes");
+  was = boxes();
+  p0.next.dispatch("click");
+  same(was, [false, true], "setting A redraws only A");
+  shows("[1]", "[]");
+  was = boxes();
+  p0.next.dispatch("click");
+  same(was, [true, false], "setting B redraws only B");
+  shows("[1]", "[2]");
+  was = boxes();
+  p0.back.dispatch("click");
+  same(was, [true, false], "going back over B's step redraws only B");
+  shows("[1]", "[]");
+  was = boxes();
+  p0.slider.value = "4";
+  p0.slider.dispatch("input");
+  same(was, [false, false], "a jump redraws every table");
+  shows("[1]", "[2]");
 }
 
 // The fake document behaves as a browser's does where a later task will rely on it.
@@ -454,6 +502,7 @@ function main() {
   fakeCheck();
   moduleCheck(GlossModel, GlossView);
   valueCheck(GlossModel, GlossView);
+  tableCheck(GlossModel, GlossView);
   const { app, doc } = fakeDocument("");
   GlossView.mount(doc, GlossModel, data);
   const most = walk(app, doc, data, states);
