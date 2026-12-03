@@ -130,18 +130,17 @@ fn every_step_case_runs_forwards_and_back_under_node() {
     }
     let cases = step_case_sweep(&root().join("tests/step_cases")).unwrap();
     let mut ran = 0;
+    let mut failures = Vec::new();
     for program in &cases {
         let dir = TempDir::new(&format!("step-web-{}", ran));
         write_case(program, &dir.0);
         let out = node(&[&dir.0.join("data.json"), &dir.0.join("states.json")]);
-        assert!(
-            out.status.success(),
-            "{}: {}",
-            program.display(),
-            text(&out)
-        );
+        if !out.status.success() {
+            failures.push(format!("{}: {}", program.display(), text(&out)));
+        }
         ran += 1;
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(ran >= MIN_STEP_CASES, "only {ran} step cases ran");
 }
 
