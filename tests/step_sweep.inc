@@ -1,7 +1,7 @@
 // The step cases, read by tests/step_cases.rs through `include!`. Needs `std::path::{Path, PathBuf}`.
 
 /// Raised by every task that adds step cases.
-const MIN_STEP_CASES: usize = 7;
+const MIN_STEP_CASES: usize = 8;
 
 /// The `.gloss` programs in `dir`, sorted; an error naming every file that is not a `.gloss`,
 /// `.trace` or `.steps` of an existing `<stem>.gloss`, and every program with no `.trace` or `.steps`.

@@ -1,0 +1,4 @@
+steps 1
+step 1 depth 0 line 8: "rows.csv line 3: amount \"x\" is not a number"
+  cursor 7 start -> 8 start
+  fail 6: "rows.csv line 3: amount \"x\" is not a number"
