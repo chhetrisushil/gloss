@@ -139,7 +139,7 @@ pub fn run(
             trace(Path::new(file), &name, &text, &options, prompt, out, err)
         }
         "format" => format(file, &name, &text, out, err),
-        "step" => step(view.as_deref(), &name, &text, out, err),
+        "step" => step(view.as_deref(), file, &name, &text, out, err),
         _ => unreachable!("checked against COMMANDS"),
     }
 }
@@ -162,17 +162,105 @@ fn check_view(view: Option<&str>, err: &mut dyn Write) -> Result<(), i32> {
     }
 }
 
-/// `gloss step`, once the view is valid and the file is read. Task 20 calls the web view here.
+/// `gloss step`, once the view is valid and the file is read.
 fn step(
     view: Option<&str>,
-    _name: &str,
-    _text: &str,
-    _out: &mut dyn Write,
+    path: &str,
+    name: &str,
+    text: &str,
+    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let view = view.unwrap_or("terminal");
-    let _ = writeln!(err, "gloss step --view {view} is not built yet");
+    if view == Some("web") {
+        return step_web(path, name, text, out, err);
+    }
+    let _ = writeln!(err, "gloss step --view terminal is not built yet");
     3
+}
+
+/// The most steps a page has before its size is reported (P15).
+const SIZE_REPORT_STEPS: usize = 100_000;
+
+/// `gloss step --view web`: check the program, replay `NAME.trace` (which is never made or
+/// run here) and write `NAME.step.html` beside the source. Every refusal is status 3, and
+/// none leaves a page behind, because the page is written last.
+fn step_web(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let checked = match checked_or_status(text, err) {
+        Ok(checked) => checked,
+        Err(status) => return status,
+    };
+    let trace_name = format!("{}.trace", name.strip_suffix(".gloss").unwrap_or(name));
+    let trace_path = Path::new(path).with_extension("trace");
+    let trace_meta = match std::fs::metadata(&trace_path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = writeln!(err, "{trace_name} not found; run gloss trace {name} first");
+            return 3;
+        }
+        Err(e) => {
+            let _ = writeln!(err, "{trace_name} cannot be read: {e}");
+            return 3;
+        }
+    };
+    // P16: strictly older is stale; equal times pass.
+    let modified = |m: &std::fs::Metadata| m.modified().ok();
+    let source_time = std::fs::metadata(path).ok().and_then(|m| modified(&m));
+    if let (Some(trace), Some(source)) = (modified(&trace_meta), source_time) {
+        if trace < source {
+            let _ = writeln!(
+                err,
+                "{trace_name} is older than {name}; run gloss trace {name} again"
+            );
+            return 3;
+        }
+    }
+    let trace = match std::fs::read_to_string(&trace_path) {
+        Ok(trace) => trace,
+        Err(e) => {
+            let _ = writeln!(err, "{trace_name} cannot be read: {e}");
+            return 3;
+        }
+    };
+    let timeline = match checked.timeline(&trace) {
+        Ok(timeline) => timeline,
+        Err(e) => {
+            let _ = writeln!(err, "{}", step_refusal(&e, name, &trace_name));
+            return 3;
+        }
+    };
+    let page = checked.step_page(name, &timeline);
+    let page_name = format!("{}.step.html", name.strip_suffix(".gloss").unwrap_or(name));
+    let target = Path::new(path).with_extension("step.html");
+    if let Err(e) = write_atomically(&target, page.as_bytes(), Some(0o644)) {
+        let _ = writeln!(err, "{page_name} cannot be written: {e}");
+        return 3;
+    }
+    let count = timeline.steps.len();
+    let steps = if count == 1 {
+        "1 step".to_string()
+    } else {
+        format!("{count} steps")
+    };
+    let _ = writeln!(out, "Wrote {page_name}\n{steps}");
+    if count > SIZE_REPORT_STEPS {
+        let _ = writeln!(out, "the page is {} bytes", page.len());
+    }
+    0
+}
+
+/// The refusal for a trace that does not replay (P9).
+fn step_refusal(e: &crate::step::StepError, name: &str, trace_name: &str) -> String {
+    use crate::step::ErrorKind;
+    match e.kind {
+        ErrorKind::Unreadable => format!("{trace_name} line {} cannot be read ({})", e.line, e.why),
+        // Line 0 is a program with no `start`; the checker rejects that first, so no test
+        // reaches this arm (X15).
+        ErrorKind::NoFit if e.line == 0 => format!("{name} has no feature start"),
+        ErrorKind::NoFit => format!(
+            "{trace_name} line {} does not fit {name} ({}); run gloss trace {name} again",
+            e.line, e.why
+        ),
+    }
 }
 
 /// Checks the program and prints its diagnostics, sorted, on `err`. `Err(3)` if any is an
