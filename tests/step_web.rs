@@ -1,7 +1,15 @@
-//! Runs the step page's JavaScript self-test under node.
+//! Runs the step page's JavaScript under node: its self-test, and its model against Rust's on
+//! every step case.
+
+mod run_support;
 
 use std::io::Write;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use run_support::TempDir;
+
+include!("step_sweep.inc");
 
 #[derive(Debug, PartialEq)]
 enum NodePolicy {
@@ -21,6 +29,82 @@ fn node_policy(have_node: bool, in_ci: bool) -> NodePolicy {
 
 const SKIP: &str = "SKIPPED: node not found; the step page's JavaScript was not run";
 
+/// True if node can run; false after a visible skip; panics when node is missing in CI.
+/// Only a missing node is a policy matter; any other failure to start is a failure.
+fn node_runs() -> bool {
+    let probe = Command::new("node").arg("--version").output();
+    let have_node = !matches!(&probe, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    match node_policy(have_node, std::env::var_os("CI").is_some()) {
+        NodePolicy::Skip => {
+            let _ = writeln!(std::io::stderr(), "{SKIP}");
+            false
+        }
+        NodePolicy::Fail => panic!("{SKIP}"),
+        NodePolicy::Run => true,
+    }
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+}
+
+fn node(args: &[&Path]) -> Output {
+    Command::new("node")
+        .arg("tests/step_web/check.js")
+        .args(args)
+        .current_dir(root())
+        .output()
+        .expect("node starts")
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// Writes `data.json` and `states.json` for the case `program` into `dir`.
+fn write_case(program: &Path, dir: &Path) {
+    let name = program.display();
+    let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let (diags, checked) = gloss::check_program(&read(program.into()));
+    let checked = checked.unwrap_or_else(|| panic!("{name} does not check: {diags:?}"));
+    let t = checked
+        .timeline(&read(program.with_extension("trace")))
+        .unwrap_or_else(|e| panic!("{name} does not build: {e:?}"));
+    std::fs::write(dir.join("data.json"), t.data_json("case")).unwrap();
+    let mut model = t.initial();
+    let mut dumps = vec![model.dump()];
+    for (i, s) in t.steps.iter().enumerate() {
+        for c in &s.changes {
+            model
+                .apply(c)
+                .unwrap_or_else(|e| panic!("{name} step {}: {e}", i + 1));
+        }
+        dumps.push(model.dump());
+    }
+    let list = |f: &dyn Fn(usize) -> usize| {
+        let v: Vec<String> = (0..=t.steps.len()).map(|p| f(p).to_string()).collect();
+        v.join(",")
+    };
+    let json = format!(
+        "{{\"states\":[{}],\"depth\":[{}],\"over\":[{}],\"out\":[{}]}}",
+        dumps.join(","),
+        list(&|p| t.depth_at(p)),
+        list(&|p| t.over(p)),
+        list(&|p| t.out(p))
+    );
+    std::fs::write(dir.join("states.json"), json).unwrap();
+}
+
+fn case(name: &str) -> PathBuf {
+    root()
+        .join("tests/step_cases")
+        .join(format!("{name}.gloss"))
+}
+
 #[test]
 fn policy_runs_when_node_exists_and_otherwise_fails_in_ci() {
     assert_eq!(node_policy(true, false), NodePolicy::Run);
@@ -31,24 +115,67 @@ fn policy_runs_when_node_exists_and_otherwise_fails_in_ci() {
 
 #[test]
 fn the_models_self_test_passes_under_node() {
-    let run = Command::new("node")
-        .arg("tests/step_web/check.js")
-        .arg("--self-test")
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output();
-    // Only a missing node is a policy matter; any other failure to start is a failure.
-    let have_node = !matches!(&run, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-    match node_policy(have_node, std::env::var_os("CI").is_some()) {
-        NodePolicy::Skip => {
-            let _ = writeln!(std::io::stderr(), "{SKIP}");
-        }
-        NodePolicy::Fail => panic!("{SKIP}"),
-        NodePolicy::Run => {
-            let out = run.expect("node starts");
-            let text = String::from_utf8_lossy(&out.stdout);
-            let err = String::from_utf8_lossy(&out.stderr);
-            assert!(out.status.success(), "self-test failed: {text}{err}");
-            assert!(text.contains("self-test ok"), "stdout: {text}");
-        }
+    if !node_runs() {
+        return;
     }
+    let out = node(&[Path::new("--self-test")]);
+    assert!(out.status.success(), "self-test failed: {}", text(&out));
+    assert!(text(&out).contains("self-test ok"), "{}", text(&out));
+}
+
+#[test]
+fn every_step_case_runs_forwards_and_back_under_node() {
+    if !node_runs() {
+        return;
+    }
+    let cases = step_case_sweep(&root().join("tests/step_cases")).unwrap();
+    let mut ran = 0;
+    for program in &cases {
+        let dir = TempDir::new(&format!("step-web-{}", ran));
+        write_case(program, &dir.0);
+        let out = node(&[&dir.0.join("data.json"), &dir.0.join("states.json")]);
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            program.display(),
+            text(&out)
+        );
+        ran += 1;
+    }
+    assert!(ran >= MIN_STEP_CASES, "only {ran} step cases ran");
+}
+
+/// Runs `check.js` on `name` with a copy of model.js in which `from` is replaced by `to` (once).
+fn mutated_check(name: &str, from: &str, to: &str) -> String {
+    let model = root().join("src/step/web/model.js");
+    let src = std::fs::read_to_string(&model).unwrap();
+    assert_eq!(
+        src.matches(from).count(),
+        1,
+        "{from} occurs once in model.js"
+    );
+    let dir = TempDir::new(&format!("step-web-mut-{name}"));
+    let changed = dir.0.join("model.js");
+    std::fs::write(&changed, src.replace(from, to)).unwrap();
+    write_case(&case(name), &dir.0);
+    let out = node(&[
+        &dir.0.join("data.json"),
+        &dir.0.join("states.json"),
+        &changed,
+    ]);
+    assert!(!out.status.success(), "a changed model.js passed on {name}");
+    text(&out)
+}
+
+#[test]
+fn a_changed_model_js_is_caught() {
+    if !node_runs() {
+        return;
+    }
+    // The one append in model.js becomes a prepend.
+    let msg = mutated_check("loop_list", ".push(", ".unshift(");
+    assert!(msg.contains("case differs at position"), "{msg}");
+    // A wrong `over`: it stops on a call's own depth, not one at most as deep.
+    let msg = mutated_check("call_recursion", "d <= here", "d < here");
+    assert!(msg.contains("(over)"), "{msg}");
 }
