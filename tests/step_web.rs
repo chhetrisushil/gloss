@@ -403,6 +403,21 @@ fn the_calls_are_the_frames_bottom_up() {
 }
 
 #[test]
+fn clicking_a_frame_shows_its_values() {
+    if !node_runs() {
+        return;
+    }
+    // A panel that always shows the top frame passes every unclicked position.
+    let msg = mutated_view(
+        "call_recursion",
+        "var shown = selected === null ? frames.length - 1 : selected;",
+        "var shown = frames.length - 1;",
+    );
+    assert!(msg.contains("after clicking call row 0"), "{msg}");
+    assert!(msg.contains("the shown frame's"), "{msg}");
+}
+
+#[test]
 fn the_selection_resets_on_a_move() {
     if !node_runs() {
         return;
@@ -417,4 +432,47 @@ fn the_selection_resets_on_a_move() {
         msg.contains("after a move from a click on call row"),
         "{msg}"
     );
+}
+
+/// Runs `view_check.js` on `name` with the real files; it must pass.
+fn checked_view(name: &str) {
+    let dir = TempDir::new(&format!("step-web-view-ok-{name}"));
+    write_case(&case(name), &dir.0);
+    let out = view_check(&dir.0, &[]);
+    assert!(
+        out.status.success(),
+        "view check failed on {name}: {}",
+        text(&out)
+    );
+}
+
+#[test]
+fn values_are_text_in_nested_boxes() {
+    if !node_runs() {
+        return;
+    }
+    checked_view("nested_grid");
+    checked_view("nested_linked_list");
+    checked_view("file_load_rows");
+    // A list drawn without its cells is not nested boxes.
+    let msg = mutated_view(
+        "nested_grid",
+        "draw(make(box, \"div\", \"cell\"), item)",
+        "draw(box, item)",
+    );
+    assert!(msg.contains("cell"), "{msg}");
+}
+
+#[test]
+fn a_text_with_quotes_is_shown_as_show_writes_it() {
+    if !node_runs() {
+        return;
+    }
+    // Quotes doubled, a newline and markup kept; an undoubled quote is caught on every case.
+    let msg = mutated_view(
+        "show_markup",
+        "'\"' + v.text.replace(/\"/g, '\"\"') + '\"'",
+        "'\"' + v.text + '\"'",
+    );
+    assert!(msg.contains("say \"\"hi\"\""), "{msg}");
 }

@@ -14,3 +14,11 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
 .calls .frame { cursor: pointer; padding: 0.15rem 0.5rem; border-left: 0.25rem solid transparent; }
 .calls .frame.selected { background: #e8e0ff; border-left-color: #6a3fd1; }
 .calls .at { margin-left: 0.75rem; color: #888; }
+.values .box { border: 1px solid #999; padding: 0.25rem; margin: 0.25rem 0; }
+.values .title { font-weight: bold; margin-right: 0.5rem; }
+.values .key { color: #555; margin-right: 0.5rem; }
+.values .list { display: inline-flex; gap: 0.25rem; border: 1px solid #999; padding: 0.15rem; }
+.values .cell { border: 1px solid #ccc; padding: 0.1rem 0.25rem; }
+.values .record { display: inline-block; border: 1px solid #999; padding: 0.15rem; }
+.values .record .name { font-weight: bold; display: block; }
+.values .text { white-space: pre; }
