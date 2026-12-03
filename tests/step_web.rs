@@ -399,7 +399,10 @@ fn the_calls_are_the_frames_bottom_up() {
         "m.state.frames.forEach(function (f, i) {",
         "m.state.frames.slice().reverse().forEach(function (f, i) {",
     );
-    assert!(msg.contains("view differs at position 1"), "{msg}");
+    assert!(
+        msg.contains("view differs at position 1: Expected values to be strictly deep-equal"),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -413,8 +416,13 @@ fn clicking_a_frame_shows_its_values() {
         "var shown = selected === null ? frames.length - 1 : selected;",
         "var shown = frames.length - 1;",
     );
-    assert!(msg.contains("after clicking call row 0"), "{msg}");
-    assert!(msg.contains("the shown frame's"), "{msg}");
+    assert!(
+        msg.contains(
+            "view differs at position 1 after clicking call row 0: the shown frame's name"
+        ),
+        "{msg}"
+    );
+    assert!(msg.contains("'gcd' !== 'start'"), "{msg}");
 }
 
 #[test]
@@ -429,7 +437,9 @@ fn the_selection_resets_on_a_move() {
         "label.textContent",
     );
     assert!(
-        msg.contains("after a move from a click on call row"),
+        msg.contains(
+            "view differs at position 1 after a move from a click on call row 0: call row 0 classes"
+        ),
         "{msg}"
     );
 }
@@ -460,7 +470,10 @@ fn values_are_text_in_nested_boxes() {
         "draw(make(box, \"div\", \"cell\"), item)",
         "draw(box, item)",
     );
-    assert!(msg.contains("cell"), "{msg}");
+    assert!(
+        msg.contains("Expected values to be strictly equal:\n\n'text' !== 'cell'"),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -474,5 +487,29 @@ fn a_text_with_quotes_is_shown_as_show_writes_it() {
         "'\"' + v.text.replace(/\"/g, '\"\"') + '\"'",
         "'\"' + v.text + '\"'",
     );
+    assert!(
+        msg.contains("Expected values to be strictly deep-equal"),
+        "{msg}"
+    );
     assert!(msg.contains("say \"\"hi\"\""), "{msg}");
+}
+
+#[test]
+fn a_table_is_redrawn_only_when_a_step_touches_it() {
+    if !node_runs() {
+        return;
+    }
+    // A view that rebuilds every table on each move fails the identity check.
+    let msg = mutated_view(
+        "file_load_rows",
+        "if (dirty === null || dirty.indexOf(i) >= 0) tableValues(i);",
+        "tableValues(i);",
+    );
+    assert!(
+        msg.contains("a frame variable's step keeps the boxes, table 0"),
+        "{msg}"
+    );
+    // A view that misses a touched table leaves a stale box.
+    let msg = mutated_view("file_load_rows", "touched(Math.min(from, m.pos))", "[]");
+    assert!(msg.contains("setting A redraws only A, table 0"), "{msg}");
 }

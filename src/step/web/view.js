@@ -86,24 +86,60 @@ var GlossView = (function () {
       }
       throw new Error("unknown value");
     }
-    function panels() {
+    // A box is made apart and put in its old place, so the order of the values panel is kept.
+    var frameBox = null, tableBoxes = [], rows_ = [];
+    function box(cls, old) {
+      var el = doc.createElement("div");
+      el.setAttribute("class", cls);
+      if (old) values.replaceChild(el, old); else values.appendChild(el);
+      return el;
+    }
+    function frameValues() {
       var frames = m.state.frames;
       var shown = selected === null ? frames.length - 1 : selected;
+      frameBox = box("box frame", frameBox);
+      make(frameBox, "span", "title", frames[shown].f);
+      frames[shown].v.forEach(function (p) {
+        var one = make(frameBox, "div", "var");
+        make(one, "span", "key", p[0]);
+        draw(one, p[1]);
+      });
+    }
+    // Table i is drawn again only when the step crossed a change at it (P19): a table can be large.
+    function tableValues(i) {
+      var t = m.state.tables[i];
+      tableBoxes[i] = box("box table", tableBoxes[i]);
+      make(tableBoxes[i], "span", "key", t[0]);
+      draw(tableBoxes[i], t[1]);
+    }
+    function panels(dirty) {
       calls.textContent = "";
-      values.textContent = "";
+      rows_ = [];
       m.state.frames.forEach(function (f, i) {
         var row = make(calls, "li", i === selected ? "frame selected" : "frame");
         make(row, "span", "name", f.f);
         if (i > 0) make(row, "span", "at", "line " + f.c);
-        row.addEventListener("click", function () { selected = i; panels(); });
+        row.addEventListener("click", function () {
+          selected = i;
+          rows_.forEach(function (r, j) {
+            if (j === i) r.classList.add("selected"); else r.classList.remove("selected");
+          });
+          frameValues();
+        });
+        rows_.push(row);
       });
-      var box = make(values, "div", "box frame");
-      make(box, "span", "title", frames[shown].f);
-      frames[shown].v.concat(m.state.tables).forEach(function (p, i) {
-        var one = i < frames[shown].v.length ? make(box, "div", "var") : make(values, "div", "box table");
-        make(one, "span", "key", p[0]);
-        draw(one, p[1]);
+      frameValues();
+      m.state.tables.forEach(function (t, i) {
+        if (dirty === null || dirty.indexOf(i) >= 0) tableValues(i);
       });
+    }
+    // The tables a step touches: the root of every set and marker change, `["t", index]`.
+    function touched(step) {
+      return data.steps[step].ch.reduce(function (list, c) {
+        var at = c[0] === "set" ? c[1] : c[0] === "mark" ? c[2] : null;
+        if (at !== null && at[0][0] === "t") list.push(at[0][1]);
+        return list;
+      }, []);
     }
     // The cursor's line is current; every open frame but start waits on its call line (P4).
     function render() {
@@ -118,14 +154,16 @@ var GlossView = (function () {
       if (current !== undefined) current.scrollIntoView({ block: "nearest" });
     }
     function show(to) {
+      var from = m.pos;
       model.step(m, Math.max(0, Math.min(last, to)));
+      var moved = Math.abs(m.pos - from) === 1 ? touched(Math.min(from, m.pos)) : null;
       selected = null;
       label.textContent = "step " + m.pos + " of " + last;
       caption.textContent = m.pos === 0 ? "" : data.steps[m.pos - 1].c;
       slider.value = String(m.pos);
       stepbox.value = String(m.pos);
       render();
-      panels();
+      panels(moved);
     }
     // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
     function act(name) {
