@@ -284,7 +284,7 @@ var GlossView = (function () {
         rows_.push(row);
       });
       frameValues();
-      m.state.tables.forEach(function (t, i) {
+      m.state.tables.forEach(function (_table, i) {
         if (dirty === null || dirty.indexOf(i) >= 0) tableValues(i);
       });
     }
