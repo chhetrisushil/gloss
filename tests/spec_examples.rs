@@ -735,3 +735,64 @@ fn the_spec_explain_example_is_an_explain_case() {
         "the spec's example is not a run of lines of spec_explain.out"
     );
 }
+
+/// The text of section 10's trace-events part, through the end of the sentences table's
+/// bullets (up to `### Explain`).
+fn trace_section() -> &'static str {
+    let rest = SPEC
+        .split_once("**Trace events.**")
+        .expect("trace events")
+        .1;
+    rest.split_once("\n### Explain\n")
+        .expect("explain heading")
+        .0
+}
+
+/// Every command in the binary's usage text is a row of section 11's "All commands" table.
+#[test]
+fn the_spec_names_every_command() {
+    let out = Command::new(env!("CARGO_BIN_EXE_gloss"))
+        .output()
+        .expect("runs gloss");
+    let usage = String::from_utf8(out.stderr).unwrap();
+    let line = usage
+        .lines()
+        .find_map(|l| l.strip_prefix("commands: "))
+        .expect("a commands line");
+    let table = SPEC
+        .split_once("### All commands\n")
+        .expect("the table")
+        .1
+        .split_once("\n### ")
+        .expect("the next heading")
+        .0;
+    let commands: Vec<&str> = line.split(", ").collect();
+    assert!(commands.len() >= 7, "{commands:?}");
+    for command in commands {
+        assert!(
+            table.contains(&format!("| `gloss {command} ")),
+            "section 11 lacks a row for `gloss {command}`"
+        );
+    }
+}
+
+/// The `file` row ends in `values`, and a bullet says it is only for `load`.
+#[test]
+fn the_spec_names_the_load_values_key() {
+    let text = trace_section();
+    assert!(text.contains("`action`, `rows`, `values` (for a `load` only) |"));
+    assert!(text.contains("`values` in a `load` event is the table's rows as a list of records"));
+}
+
+/// The `set` and `loop` rows name `positions` in the writer's place, and a bullet each says
+/// what it holds.
+#[test]
+fn the_spec_names_the_positions_keys() {
+    let text = trace_section();
+    assert!(
+        text.contains("`name`, `target` and `positions` (below the top level, section 17), `item`")
+    );
+    assert!(text.contains("`name`, `turn`, `positions` (for a list with item steps), `value` |"));
+    assert!(text.contains("`positions` in a `set` event"));
+    assert!(text.contains("`positions` in a `loop` event"));
+}
