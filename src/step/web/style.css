@@ -1,7 +1,7 @@
 body { font-family: system-ui, sans-serif; margin: 1rem; }
 #app { max-width: 60rem; }
 .caption { margin: 0.5rem 0; }
-.toolbar { display: flex; gap: 0.25rem; align-items: center; }
+.toolbar { display: flex; gap: 0.25rem; align-items: center; position: sticky; top: 0; z-index: 1; background: #fff; padding: 0.25rem 0; }
 .toolbar .speed { width: 6rem; }
 .toolbar .slider { flex: 1; }
 .toolbar .stepbox { width: 4rem; }
@@ -35,3 +35,18 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
 .values .record { display: inline-block; border: 1px solid #999; padding: 0.15rem; }
 .values .record .name { font-weight: bold; display: block; }
 .values .text { white-space: pre; }
+@media (prefers-color-scheme: dark) {
+  body { background: #1b1d21; color: #e4e6ea; }
+  .toolbar { background: #1b1d21; }
+  .condition .key, .values .key { color: #aaa; }
+  .condition .list, .condition .record, .values .box, .values .list, .values .record,
+  .values .more { border-color: #666; }
+  .values .cell { border-color: #555; }
+  .output .answer { color: #6cb0ff; }
+  .failure { border-color: #f66; background: #3a1c1c; }
+  .source .no, .calls .at { color: #999; }
+  .source .row.waiting { background: #3a3318; border-left-color: #c9a227; }
+  .source .row.current { background: #1d3a5c; border-left-color: #6cb0ff; }
+  .calls .frame.selected { background: #2e2650; border-left-color: #9b7bff; }
+  .values .marker { border-color: #e08a3c; background: #4a3218; }
+}

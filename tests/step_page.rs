@@ -170,3 +170,15 @@ fn only_the_mount_line_names_a_timer() {
     assert!(l.contains("typeof setInterval === \"function\""), "{l}");
     assert!(!js.contains("setTimeout"));
 }
+
+#[test]
+fn the_css_has_a_dark_scheme_and_a_sticky_toolbar() {
+    let css = read("src/step/web/style.css");
+    assert!(css.contains("@media (prefers-color-scheme: dark)"));
+    let rule = |sel: &str| {
+        let from = css.find(sel).unwrap_or_else(|| panic!("no rule {sel}"));
+        css[from..from + css[from..].find('}').unwrap()].to_string()
+    };
+    assert!(rule(".toolbar {").contains("position: sticky"));
+    assert!(rule(".chartpanel {").contains("overflow: auto"));
+}
