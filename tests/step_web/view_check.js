@@ -16,9 +16,38 @@ const NAMES = new Set(["class", "id", "type", "min", "max", "value", "title", "h
   "aria-label", "data-line", "data-feature"]);
 const camel = (name) => name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase());
 
+// Gives `node` addEventListener and dispatch. A dispatched event goes to the node, then up its
+// parent chain (the page's document last), as a browser's bubbling events do.
+function listen(node) {
+  node.handlers = {};
+  node.addEventListener = (type, fn) => { (node.handlers[type] = node.handlers[type] || []).push(fn); };
+  node.dispatch = (type, init = {}) => {
+    let stopped = false;
+    const event = { type, target: node, key: undefined, defaultPrevented: false,
+      preventDefault() { event.defaultPrevented = true; },
+      stopPropagation() { stopped = true; }, ...init };
+    for (let n = node; n && !stopped; n = n.parent) {
+      event.currentTarget = n;
+      (n.handlers[type] || []).slice().forEach((fn) => fn(event));
+    }
+    return event;
+  };
+}
+
+function token(c) {
+  if (c === "" || /\s/.test(c)) throw new SyntaxError("bad class token: " + JSON.stringify(c));
+  return c;
+}
+
 function element(tag) {
-  const el = { tag, attrs: {}, children: [], handlers: {}, textContent: "", dataset: {},
-    value: "", max: "", scrolled: [] };
+  const el = { tag, attrs: {}, children: [], parent: null, dataset: {}, value: "", max: "",
+    scrolled: [] };
+  // As in a browser: reading gives the text of the element and its descendants; writing drops
+  // the children and sets the text.
+  let own = "";
+  Object.defineProperty(el, "textContent", {
+    get: () => own + el.children.map((c) => c.textContent).join(""),
+    set: (v) => { el.children.length = 0; own = String(v); } });
   const names = () => (el.attrs.class || "").split(/\s+/).filter(Boolean);
   const put = (list) => { el.attrs.class = list.join(" "); };
   el.setAttribute = (k, v) => {
@@ -30,18 +59,17 @@ function element(tag) {
   Object.defineProperty(el, "className", { get: () => el.attrs.class || "",
     set: (v) => { el.attrs.class = v; } });
   el.classList = {
-    add: (c) => { if (!names().includes(c)) put(names().concat(c)); },
-    remove: (c) => put(names().filter((x) => x !== c)),
+    add: (c) => { if (!names().includes(token(c))) put(names().concat(c)); },
+    remove: (c) => put(names().filter((x) => x !== token(c))),
     contains: (c) => names().includes(c),
     toggle: (c, force) => {
-      const on = force === undefined ? !names().includes(c) : !!force;
+      const on = force === undefined ? !names().includes(token(c)) : !!force;
       if (on) el.classList.add(c); else el.classList.remove(c);
       return on;
     },
   };
-  el.appendChild = (c) => { el.children.push(c); return c; };
-  el.addEventListener = (type, fn) => { (el.handlers[type] = el.handlers[type] || []).push(fn); };
-  el.dispatch = (type, event = {}) => (el.handlers[type] || []).forEach((fn) => fn(event));
+  el.appendChild = (c) => { c.parent = el; el.children.push(c); return c; };
+  listen(el);
   el.scrollIntoView = (opts) => { el.scrolled.push(opts); };
   el.querySelector = (sel) => {
     const m = /^#(.+)$|^\.(.+)$|^\[(data-[a-z-]+)(?:="?([^"\]]*)"?)?\]$/.exec(sel);
@@ -71,6 +99,8 @@ function fakeDocument(dataText) {
     if (!found) throw new Error("unexpected id " + id);
     return found;
   } };
+  listen(doc);
+  app.parent = doc;
   return { app, doc };
 }
 
@@ -136,6 +166,26 @@ function moduleCheck(GlossModel, GlossView) {
   assert.deepStrictEqual(texts(), ["step 0 of 2", ""]);
 }
 
+// The fake document behaves as a browser's does where a later task will rely on it.
+function fakeCheck() {
+  const { app, doc } = fakeDocument("");
+  const ul = element("ul"), li = element("li");
+  li.textContent = "a";
+  ul.appendChild(li);
+  app.appendChild(ul);
+  assert.strictEqual(ul.textContent, "a");
+  ul.textContent = "b";
+  assert.deepStrictEqual([ul.children.length, ul.textContent, li.parent], [0, "b", ul]);
+  for (const bad of ["", "a b"]) assert.throws(() => li.classList.add(bad), SyntaxError);
+  const seen = [];
+  doc.addEventListener("keydown", (e) => { seen.push([e.type, e.key, e.target]); e.preventDefault(); });
+  const e = ul.dispatch("keydown", { key: "ArrowRight" });
+  assert.deepStrictEqual(seen, [["keydown", "ArrowRight", ul]]);
+  assert.ok(e.defaultPrevented);
+  assert.ok(doc.dispatch("keydown", { key: "x" }).defaultPrevented);
+  assert.strictEqual(seen.length, 2);
+}
+
 function pageWalk(file, data, states) {
   const html = fs.readFileSync(file, "utf8");
   const open = '<script type="application/json" id="gloss-data">';
@@ -160,6 +210,7 @@ function main() {
   const GlossView = require(path.resolve(viewFile || path.join(web, "view.js")));
   const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
   const data = read(dataFile), states = read(statesFile);
+  fakeCheck();
   moduleCheck(GlossModel, GlossView);
   const { app, doc } = fakeDocument("");
   GlossView.mount(doc, GlossModel, data);
