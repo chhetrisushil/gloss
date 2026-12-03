@@ -173,7 +173,7 @@ function parts(app, last) {
   assert.deepStrictEqual(caption.attrs, { class: "caption", "aria-live": "polite" });
   assert.deepStrictEqual(Object.keys(source.attrs), ["class", "id"]);
   assert.strictEqual(app.querySelector("#source"), source);
-  assert.deepStrictEqual(bar.children.map((c) => c.tag), Array(6).fill("button").concat(["input", "input"]));
+  assert.deepStrictEqual(bar.children.map((c) => c.tag), Array(6).fill("button").concat(["input", "input", "button", "input"]));
   const buttons = {};
   ACTIONS.forEach(([name, text], i) => {
     const b = bar.children[i];
@@ -182,12 +182,16 @@ function parts(app, last) {
       "step out", "last step"][i]);
     buttons[name] = b;
   });
-  const [slider, stepbox] = bar.children.slice(6);
+  const [slider, stepbox, play, speed] = bar.children.slice(6);
+  assert.deepStrictEqual([play.textContent, play.attrs["data-action"], play.attrs.type], ["play", "play", "button"]);
+  assert.deepStrictEqual(speed.attrs, { class: "speed", type: "range", id: "speed", min: "1", max: "10",
+    value: "5", "aria-label": "speed" });
+  assert.strictEqual(app.querySelector("#speed"), speed);
   assert.strictEqual(app.querySelector("#slider"), slider);
   assert.strictEqual(app.querySelector("#stepbox"), stepbox);
   assert.deepStrictEqual([slider.attrs.type, slider.attrs.min, slider.attrs.max], ["range", "0", String(last)]);
   assert.strictEqual(stepbox.attrs.type, "text");
-  return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, source,
+  return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, play, speed, source,
     calls, values, chart, cond, output, failure, sel: null, most: 0 };
 }
 
@@ -479,7 +483,7 @@ function controls(p0, doc, data, states, at) {
     still(textarea, { key });
     if (key.length > 1) still(p0.slider, { key });
   }
-  for (const key of [" ", "+", "-", "x", "N", "Enter"]) still(p0.buttons.next, { key });
+  for (const key of ["x", "N", "Enter"]) still(p0.buttons.next, { key });
   still(p0.buttons.next, { key: "N", shiftKey: true });
   const enter = (text, to, why) => {
     goTo(mid);
@@ -823,6 +827,107 @@ function markupCheck(GlossModel, GlossView) {
   assert.deepStrictEqual(made.filter((t) => !["p", "div", "button", "input", "ol", "li", "span", "pre"].includes(t)), []);
 }
 
+// A scheduler that never ticks by itself. It logs every call and refuses a second live timer.
+function fakeScheduler() {
+  const s = { log: [], live: new Map(), n: 0 };
+  s.setTimer = (fn, ms) => {
+    assert.strictEqual(s.live.size, 0, "a second timer started");
+    s.live.set(++s.n, fn);
+    s.log.push(["set", ms]);
+    return s.n;
+  };
+  s.clearTimer = (id) => { assert.ok(s.live.delete(id), "cleared a timer that is not live"); s.log.push(["clear"]); };
+  s.tick = () => { assert.strictEqual(s.live.size, 1, "tick with no timer"); [...s.live.values()][0](); };
+  return s;
+}
+
+// What a browser does with one key press: keydown, and on a button the space then clicks it,
+// whether or not the keydown was prevented.
+function press(target, key, init = {}) {
+  const e = target.dispatch("keydown", { key, ...init });
+  if (target.tagName === "BUTTON" && key === " ") target.dispatch("click");
+  return e;
+}
+
+function playCheck(GlossModel, GlossView) {
+  const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+    tables: [], steps: [step("one"), step("two"), step("three")] };
+  const make = () => {
+    const sched = fakeScheduler();
+    const { app, doc } = fakeDocument("");
+    GlossView.mount(doc, GlossModel, data, sched);
+    return { sched, doc, p: parts(app, 3), app };
+  };
+  const pos = (p) => p.label.textContent;
+  // Play ticks one step each and stops at the end with exactly one clear.
+  let { sched, p } = make();
+  assert.deepStrictEqual(sched.log, []);
+  p.play.dispatch("click");
+  assert.deepStrictEqual([p.play.textContent, sched.log], ["pause", [["set", 200]]]);
+  for (const n of [1, 2]) { sched.tick(); assert.deepStrictEqual([pos(p), p.play.textContent], ["step " + n + " of 3", "pause"]); }
+  sched.tick();
+  assert.deepStrictEqual([pos(p), p.play.textContent, sched.live.size], ["step 3 of 3", "play", 0]);
+  assert.deepStrictEqual(sched.log, [["set", 200], ["clear"]]);
+  // Play at the end starts from 0.
+  p.play.dispatch("click");
+  assert.deepStrictEqual([pos(p), p.play.textContent], ["step 0 of 3", "pause"]);
+  sched.tick();
+  assert.strictEqual(pos(p), "step 1 of 3");
+  // A manual move keeps playing; a manual jump to the end stops it, once.
+  p.next.dispatch("click");
+  p.buttons.back.dispatch("click");
+  assert.deepStrictEqual([pos(p), p.play.textContent, sched.live.size], ["step 1 of 3", "pause", 1]);
+  p.buttons.last.dispatch("click");
+  assert.deepStrictEqual([pos(p), p.play.textContent, sched.live.size], ["step 3 of 3", "play", 0]);
+  assert.deepStrictEqual(sched.log.slice(2), [["set", 200], ["clear"]]);
+  // Speed: the interval is 1000 / speed rounded, a change while playing restarts the timer, a
+  // change while paused starts none, and + and - clamp to 1..10 (shift or not).
+  ({ sched, p } = make());
+  const speed = (v) => { p.speed.value = String(v); p.speed.dispatch("input"); };
+  speed(10);
+  assert.deepStrictEqual(sched.log, []);
+  p.play.dispatch("click");
+  speed(3);
+  speed(3);
+  p.speed.dispatch("keydown", { key: "-" });
+  press(p.slider, "+", { shiftKey: true });
+  assert.deepStrictEqual(sched.log, [["set", 100], ["clear"], ["set", 333], ["clear"], ["set", 500],
+    ["clear"], ["set", 333]]);
+  for (let i = 0; i < 12; i++) press(p.slider, "-");
+  assert.strictEqual(p.speed.value, "1");
+  assert.deepStrictEqual(sched.log.slice(-2), [["clear"], ["set", 1000]]);
+  const n = sched.log.length;
+  press(p.slider, "-");
+  assert.strictEqual(sched.log.length, n, "a clamped speed restarts nothing");
+  for (let i = 0; i < 12; i++) press(p.slider, "+");
+  assert.deepStrictEqual([p.speed.value, sched.log.slice(-1)[0]], ["10", ["set", 100]]);
+  assert.strictEqual(sched.live.size, 1);
+  // Space toggles; elsewhere it is prevented (no scroll). On a button the browser's click
+  // toggles, and the key itself must not, or one press would toggle twice.
+  ({ sched, p } = make());
+  assert.ok(press(p.slider, " ").defaultPrevented);
+  assert.deepStrictEqual([p.play.textContent, sched.log], ["pause", [["set", 200]]]);
+  assert.ok(press(p.source, " ").defaultPrevented);
+  assert.deepStrictEqual([p.play.textContent, sched.log], ["play", [["set", 200], ["clear"]]]);
+  for (const b of [p.play, p.next]) {
+    const was = sched.log.length;
+    assert.ok(!press(b, " ").defaultPrevented);
+    if (b === p.play) assert.deepStrictEqual([p.play.textContent, sched.log.length - was], ["pause", 1]);
+    else assert.deepStrictEqual([pos(p), p.play.textContent], ["step 1 of 3", "pause"]);
+  }
+  // Text fields keep space, + and -.
+  for (const key of [" ", "+", "-"]) {
+    const was = sched.log.length;
+    assert.ok(!press(p.stepbox, key).defaultPrevented);
+    assert.strictEqual(sched.log.length, was);
+  }
+  // A trace with no steps has nothing to play.
+  const e = fakeScheduler(), fd = fakeDocument("");
+  GlossView.mount(fd.doc, GlossModel, { ...data, steps: [] }, e);
+  parts(fd.app, 0).play.dispatch("click");
+  assert.deepStrictEqual(e.log, []);
+}
+
 // The fake document behaves as a browser's does where a later task will rely on it.
 function fakeCheck() {
   const { app, doc } = fakeDocument("");
@@ -853,10 +958,21 @@ function pageWalk(file, data, states) {
   assert.strictEqual(scripts.length, 2, "two plain scripts: model.js and view.js");
   const { app, doc } = fakeDocument(dataText, loadCharts(html));
   // A browser has structuredClone, which the model needs; a bare vm context does not.
-  const context = vm.createContext({ document: doc, structuredClone });
+  // The page's own mount line takes the context's timers: a fake, so no real interval can start.
+  const sched = fakeScheduler();
+  const context = vm.createContext({ document: doc, structuredClone, setInterval: sched.setTimer,
+    clearInterval: sched.clearTimer });
   for (const code of scripts) vm.runInContext(code, context);
   assert.deepStrictEqual(JSON.parse(dataText), data, "the page carries the case's data");
   walk(app, doc, data, states);
+  assert.deepStrictEqual(sched.log, [], "walking the page starts no timer");
+  if (data.steps.length > 0) {
+    const play = parts(app, data.steps.length).play;
+    play.dispatch("click");
+    assert.deepStrictEqual(sched.log, [["set", 200]]);
+    play.dispatch("click");
+    assert.deepStrictEqual(sched.log, [["set", 200], ["clear"]]);
+  }
 }
 
 function main() {
@@ -881,6 +997,7 @@ function main() {
   chartPanelCheck(GlossModel, GlossView);
   textPanelsCheck(GlossModel, GlossView);
   markupCheck(GlossModel, GlossView);
+  playCheck(GlossModel, GlossView);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);
