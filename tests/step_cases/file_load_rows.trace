@@ -1,0 +1,2 @@
+{"line":8,"event":"file","table":"rows","file":"rows.csv","action":"load","rows":3,"values":{"list":[{"record":"Expense","fields":{"name":{"text":"a \"b\", c"},"amount":{"number":"1"}}},{"record":"Expense","fields":{"name":{"text":""},"amount":{"number":"2.5"}}},{"record":"Expense","fields":{"name":{"text":"Tea"},"amount":{"number":"3"}}}]}}
+{"line":9,"event":"show","text":"3"}
