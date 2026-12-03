@@ -1,5 +1,6 @@
 // The step page's model: the JavaScript twin of src/step/model.rs. The state has the JSON
 // shapes of Model::dump, so `dump` of it equals the Rust dump at every position.
+// Needs structuredClone: node 17 or later, or a browser from 2022 or later.
 var GlossModel = (function () {
   "use strict";
   var has = Object.prototype.hasOwnProperty;
@@ -10,6 +11,11 @@ var GlossModel = (function () {
   }
   function copy(v) {
     return structuredClone(v);
+  }
+  // A list or record is edited in place once it is in the state, so it must not be the data's
+  // object. A scalar leaf is only ever replaced, so it is shared.
+  function own(v) {
+    return v.list === undefined && v.fields === undefined ? v : copy(v);
   }
   function same(a, b) {
     return JSON.stringify(a) === JSON.stringify(b);
@@ -54,7 +60,7 @@ var GlossModel = (function () {
     var found = lo < state.marks.length && cmpMark(state.marks[lo], frame, at) === 0;
     if (found && item !== null) state.marks[lo][2] = item;
     else if (found) state.marks.splice(lo, 1);
-    else if (item !== null) state.marks.splice(lo, 0, [frame, copy(at), item]);
+    else if (item !== null) state.marks.splice(lo, 0, [frame, at, item]);
   }
 
   function written(name, path, n) {
@@ -88,16 +94,18 @@ var GlossModel = (function () {
       cur.fields[last[1]] = v;
       return;
     }
-    throw new Error("no " + written(at[1], path, path.length));
+    var text = written(at[1], path, path.length);
+    throw new Error((v === null && stepOf(cur, last) !== undefined ? "cannot remove " : "no ") + text);
   }
-  // Replaces, creates or removes (null) the spot `at` names.
+  // Replaces, creates or removes (null) the spot `at` names. The messages are Rust's.
   function put(state, at, v) {
     var kind = at[0][0], i = at[0][1], name = at[1], path = at[2];
-    if (v !== null) v = copy(v);
+    if (v !== null) v = own(v);
     var holder = kind === "t" ? state.tables : (state.frames[i] || {}).v;
-    if (holder === undefined || (kind === "t" && (!holder[i] || holder[i][0] !== name))) {
-      throw new Error("no " + name);
+    if (holder === undefined || (kind === "t" && !holder[i])) {
+      throw new Error("no " + written(name, path, path.length));
     }
+    if (kind === "t" && holder[i][0] !== name) throw new Error("no " + name);
     var vars = kind === "t" ? [holder[i]] : holder;
     var index = vars.findIndex(function (p) { return p[0] === name; });
     if (path.length > 0) {
@@ -148,7 +156,7 @@ var GlossModel = (function () {
       case "forget":
         var vs = varsOf(state, c[1]);
         if (c[2] > vs.length) throw new Error("no place for " + c[3]);
-        vs.splice(c[2], 0, [c[3], copy(c[4])]);
+        vs.splice(c[2], 0, [c[3], own(c[4])]);
         break;
       case "mark": setMark(state, c[1], c[2], c[3]); break;
       case "cond": state.cond = c[1]; break;
@@ -181,6 +189,8 @@ var GlossModel = (function () {
     };
   }
   // Moves m.pos to `to`: forwards applies a step's changes in order, back undoes them in reverse.
+  // m.pos moves only after a whole step, so a throw leaves it unchanged and rethrows. Rust built
+  // the data, so a throw means the page data is corrupt and the model is not used again.
   function step(m, to) {
     var steps = m.data.steps, i;
     if (!Number.isInteger(to) || to < 0 || to > steps.length) throw new RangeError("no position " + to);
@@ -196,6 +206,7 @@ var GlossModel = (function () {
     }
     return m;
   }
+  // Clones the whole state: for tests and the comparison script only, never per step in a view.
   function dump(state) {
     return copy(state);
   }
