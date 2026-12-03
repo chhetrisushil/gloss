@@ -15,8 +15,27 @@ var GlossView = (function () {
     }
     var label = make(app, "p", "position");
     var caption = make(app, "p", "caption");
-    var back = make(app, "button", "back", "back");
-    var next = make(app, "button", "next", "next");
+    // The toolbar: six buttons, the slider and the step box.
+    var bar = make(app, "div", "toolbar");
+    var ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], ["out", "^"],
+      ["last", ">|"]];
+    ACTIONS.forEach(function (a) {
+      var button = make(bar, "button", "btn " + a[0], a[1]);
+      button.setAttribute("type", "button");
+      button.setAttribute("data-action", a[0]);
+      button.setAttribute("aria-label", a[0]);
+      button.addEventListener("click", function () { act(a[0]); });
+    });
+    var slider = make(bar, "input", "slider");
+    slider.setAttribute("type", "range");
+    slider.setAttribute("id", "slider");
+    slider.setAttribute("min", "0");
+    slider.setAttribute("max", String(last));
+    slider.setAttribute("aria-label", "step");
+    var stepbox = make(bar, "input", "stepbox");
+    stepbox.setAttribute("type", "text");
+    stepbox.setAttribute("id", "stepbox");
+    stepbox.setAttribute("aria-label", "go to step");
     // The source: one row per line, a number cell and a text cell, built once.
     var source = make(app, "ol", "source");
     source.setAttribute("id", "source");
@@ -50,10 +69,34 @@ var GlossView = (function () {
       model.step(m, Math.max(0, Math.min(last, to)));
       label.textContent = "step " + m.pos + " of " + last;
       caption.textContent = m.pos === 0 ? "" : data.steps[m.pos - 1].c;
+      slider.value = String(m.pos);
+      stepbox.value = String(m.pos);
       render();
     }
-    back.addEventListener("click", function () { show(m.pos - 1); });
-    next.addEventListener("click", function () { show(m.pos + 1); });
+    // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
+    function act(name) {
+      var to = { first: 0, back: m.pos - 1, next: m.pos + 1, last: last,
+        over: model.over(data, m.pos), out: model.out(data, m.pos) }[name];
+      show(to);
+    }
+    // The terminal's keys (D83); play's keys come with play.
+    var KEYS = { n: "next", ArrowRight: "next", b: "back", ArrowLeft: "back", o: "over", u: "out",
+      g: "first", G: "last" };
+    doc.addEventListener("keydown", function (e) {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.target === stepbox || e.target === slider) return;
+      if (!Object.prototype.hasOwnProperty.call(KEYS, e.key)) return;
+      e.preventDefault();
+      act(KEYS[e.key]);
+    });
+    slider.addEventListener("input", function () { show(Number(slider.value)); });
+    // Enter jumps to the number in the box, spaces around it ignored; anything else is rewritten.
+    stepbox.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      var text = String(stepbox.value).trim();
+      show(/^-?[0-9]+$/.test(text) ? Number(text) : m.pos);
+    });
     show(0);
     return { show: show, model: m };
   }
