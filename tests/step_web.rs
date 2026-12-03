@@ -525,6 +525,22 @@ fn long_lists_are_cut_and_the_marked_cell_is_kept() {
     // N counted as the length minus 5, not minus 10.
     let msg = mutated_view("show_markup", "gap(hi - prev);", "gap(n - 5);");
     assert!(msg.contains("a long list: its ends and the count"), "{msg}");
+    // Only the first mark of a list honoured.
+    let from = "return items.sort(function (a, b) { return a - b; });";
+    let msg = mutated_view("show_markup", from, &from.replace(");", ").slice(0, 1);"));
+    assert!(msg.contains("two marks"), "{msg}");
+    // A move that does not move counted as a jump; a shrunk list kept open.
+    let msg = mutated_view("show_markup", "d > 1", "d !== 1");
+    assert!(
+        msg.contains("a move that does not move keeps it open"),
+        "{msg}"
+    );
+    let msg = mutated_view(
+        "show_markup",
+        "if (n <= SHOWN_MAX) delete expanded[key];",
+        "",
+    );
+    assert!(msg.contains("it starts cut again"), "{msg}");
     // A marker matched by the list's name alone marks every list of that name.
     let msg = mutated_view(
         "show_markup",

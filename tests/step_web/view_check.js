@@ -159,14 +159,18 @@ const say = (v, loc, marks) => {
   if (v.truth !== undefined) return v.truth;
   if (v.nothing !== undefined) return "nothing";
   if (v.list !== undefined) {
-    const n = v.list.length, hit = marks.find((k) => JSON.stringify(k[1]) === JSON.stringify(loc));
-    const at = hit ? hit[2] : 0;
-    const cell = (i) => (i === at ? "*" : "") + say(v.list[i - 1], sub(["i", i]), marks);
+    const n = v.list.length, key = JSON.stringify(loc);
+    const at = [...new Set(marks.filter((k) => JSON.stringify(k[1]) === key).map((k) => k[2]))]
+      .filter((i) => i >= 1 && i <= n).sort((a, b) => a - b);
+    const cell = (i) => (at.includes(i) ? "*" : "") + say(v.list[i - 1], sub(["i", i]), marks);
     const nums = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
     const gap = (c) => (c > 0 ? ["… " + c + " more"] : []);
-    const mid = at > 5 && at <= n - 5;
-    const cells = n <= 12 ? nums(1, n).map(cell) : nums(1, 5).map(cell)
-      .concat(mid ? gap(at - 6).concat([cell(at)], gap(n - 5 - at)) : gap(n - 10), nums(n - 4, n).map(cell));
+    const mids = at.filter((i) => i > 5 && i <= n - 5);
+    const middle = [];
+    let prev = 5;
+    for (const i of mids) { middle.push(...gap(i - 1 - prev), cell(i)); prev = i; }
+    const cells = n <= 12 ? nums(1, n).map(cell)
+      : nums(1, 5).map(cell).concat(middle, gap(n - 5 - prev), nums(n - 4, n).map(cell));
     return "[" + cells.join(", ") + "]";
   }
   return v.record + "{" + Object.entries(v.fields).map(([k, x]) => k + ": " + say(x, sub(["f", k]), marks)).join(", ") + "}";
@@ -535,6 +539,91 @@ function listCheck(GlossModel, GlossView) {
   assert.strictEqual(vars().x, "[1, *2, 3, 4, 5, … 30 more" + tail, "another frame's mark is ignored");
 }
 
+// More list cases: several marks on one list, one name in two frames, edge lengths, a list in a
+// record, a move that does not move, a jump, and a list that shrinks.
+function listCheck2(GlossModel, GlossView) {
+  const nums = (n) => ({ list: Array.from({ length: n }, (_, i) => ({ number: String(i + 1) })) });
+  const full = (n, at) => "[" + nums(n).list.map((c, i) => (i + 1 === at ? "*" : "") + c.number).join(", ") + "]";
+  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const set = (f, name, v, was) => ["set", [f, name, []], was || (f[0] === "t" ? { list: [] } : null), v];
+  const mark = (frame, at, was, now) => ["mark", frame, at, was, now];
+  const mount = (steps) => {
+    const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
+      tables: ["T"], steps };
+    const { app, doc } = fakeDocument("");
+    GlossView.mount(doc, GlossModel, data);
+    const p0 = parts(app, steps.length);
+    const go = (p) => { p0.slider.value = String(p); p0.slider.dispatch("input"); };
+    const box = () => p0.values.children[0];
+    const vars = () => Object.fromEntries(box().children.slice(1).map((e) => pair(e, "var")));
+    const table = () => pair(p0.values.children[1], "box table")[1];
+    return { p0, go, vars, table, box };
+  };
+  const tail = ", 36, 37, 38, 39, 40]", head = "[1, 2, 3, 4, 5, ";
+  const T = [["t", 0], "T", []], push = ["push", { f: "g", c: 1, v: [] }];
+  // Two loops over one table, in two frames: both cells are kept, each between its own gaps.
+  const t = mount([mk(set(["t", 0], "T", nums(40))), mk(push), mk(mark(0, T, null, 8)),
+    mk(mark(1, T, null, 20)), mk(mark(0, T, 8, 6)), mk(mark(1, T, 20, 7))]);
+  t.go(4);
+  assert.strictEqual(t.table(), head + "… 2 more, *8, … 11 more, *20, … 15 more" + tail, "two marks");
+  t.go(6);
+  assert.strictEqual(t.table(), head + "*6, *7, … 28 more" + tail, "adjacent marks");
+  // One name in two frames: a mark and an opened list belong to their own frame.
+  const f0 = [["f", 0], "x", []], f1 = [["f", 1], "x", []];
+  const n = mount([mk(set(["f", 0], "x", nums(40))), mk(push), mk(set(["f", 1], "x", nums(40))),
+    mk(mark(0, f0, null, 20)), mk(mark(1, f1, null, 8))]);
+  n.go(5);
+  const cut20 = head + "… 14 more, *20, … 15 more" + tail;
+  assert.strictEqual(n.vars().x, head + "… 2 more, *8, … 27 more" + tail, "frame 1's x");
+  n.box().querySelector(".more").dispatch("click");
+  assert.strictEqual(n.vars().x, full(40, 8), "frame 1's x opened");
+  n.p0.calls.children[0].dispatch("click");
+  assert.strictEqual(n.vars().x, cut20, "frame 0's x is its own: cut, its own mark");
+  n.go(3);
+  n.go(5);
+  assert.strictEqual(n.vars().x, head + "… 2 more, *8, … 27 more" + tail, "a jump closes it");
+  // Edge lengths: 12 is whole; 13 to 15 cut at 5 and n - 5; a mark at 5, 6, n - 5 or n - 4.
+  for (const len of [12, 13, 14, 15]) {
+    for (const at of [0, 5, 6, len - 5, len - 4]) {
+      const e = mount([mk(set(["t", 0], "T", nums(len))), ...(at ? [mk(mark(0, T, null, at))] : [])]);
+      e.go(at ? 2 : 1);
+      const text = e.table();
+      assert.strictEqual(text.includes("more"), len > 12, "length " + len + " cut");
+      if (len === 12) assert.strictEqual(text, full(12, at));
+      assert.strictEqual(text.split("*").length - 1, at ? 1 : 0, "length " + len + " mark " + at);
+    }
+  }
+  const e13 = (at) => { const e = mount([mk(set(["t", 0], "T", nums(13))), mk(mark(0, T, null, at))]);
+    e.go(2); return e.table(); };
+  assert.strictEqual(e13(5), "[1, 2, 3, 4, *5, … 3 more, 9, 10, 11, 12, 13]");
+  assert.strictEqual(e13(6), "[1, 2, 3, 4, 5, *6, … 2 more, 9, 10, 11, 12, 13]");
+  assert.strictEqual(e13(8), "[1, 2, 3, 4, 5, … 2 more, *8, 9, 10, 11, 12, 13]");
+  assert.strictEqual(e13(9), "[1, 2, 3, 4, 5, … 3 more, *9, 10, 11, 12, 13]");
+  // A list in a record keeps its own Loc, its mark and its opened state; a zero move keeps it open.
+  const R = (l) => ({ record: "R", fields: { l } });
+  const rl = [["f", 0], "r", [["f", "l"]]];
+  const r = mount([mk(set(["f", 0], "r", R(nums(20)))), mk(mark(0, rl, null, 10)),
+    mk(set(["f", 0], "q", { number: "1" })), mk(set(["f", 0], "q", { number: "2" }, { number: "1" }))]);
+  r.go(4);
+  assert.strictEqual(r.vars().r, "R{l: " + head + "… 4 more, *10, … 5 more, 16, 17, 18, 19, 20]}");
+  r.box().querySelector(".more").dispatch("click");
+  r.p0.next.dispatch("click");
+  assert.strictEqual(r.vars().r, "R{l: " + full(20, 10) + "}", "a move that does not move keeps it open");
+  r.go(3);
+  assert.strictEqual(r.vars().r, "R{l: " + full(20, 10) + "}", "one step back keeps it open");
+  r.go(1);
+  assert.strictEqual(r.vars().r, "R{l: " + head + "… 10 more, 16, 17, 18, 19, 20]}", "a jump closes it");
+  // A list that shrinks to 12 or fewer forgets that it was opened.
+  const s = mount([mk(set(["f", 0], "x", nums(40))), mk(set(["f", 0], "x", nums(5), nums(40))),
+    mk(set(["f", 0], "x", nums(40), nums(5)))]);
+  s.go(1);
+  s.box().querySelector(".more").dispatch("click");
+  assert.strictEqual(s.vars().x, full(40));
+  s.p0.next.dispatch("click");
+  s.p0.next.dispatch("click");
+  assert.strictEqual(s.vars().x, head + "… 30 more" + tail, "it starts cut again");
+}
+
 // The fake document behaves as a browser's does where a later task will rely on it.
 function fakeCheck() {
   const { app, doc } = fakeDocument("");
@@ -588,6 +677,7 @@ function main() {
   const most = walk(app, doc, data, states);
   pageWalk(page, data, states);
   listCheck(GlossModel, GlossView);
+  listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);
   console.log("view ok");
 }
