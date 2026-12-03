@@ -11,22 +11,23 @@ use std::collections::HashMap;
 struct OpenLoop {
     var: String,
     first: u32,
+    last: u32,
     list: Option<Loc>,
     turn: usize,
 }
 
-/// The loops of the program by their line, with the list each walks.
-type Loops<'p> = HashMap<u32, Option<&'p Expr>>;
+/// The loops of the program by their line: the last line of the body, and the list walked.
+type Loops<'p> = HashMap<u32, (u32, Option<&'p Expr>)>;
 
 fn collect_loops<'p>(stmts: &'p [Stmt], into: &mut Loops<'p>) {
     for s in stmts {
         match &s.kind {
             StmtKind::ForEachIn { list, body, .. } => {
-                into.insert(s.line, Some(list));
+                into.insert(s.line, (body_last_line(body).max(s.line), Some(list)));
                 collect_loops(body, into);
             }
             StmtKind::ForEachRange { body, .. } => {
-                into.insert(s.line, None);
+                into.insert(s.line, (body_last_line(body).max(s.line), None));
                 collect_loops(body, into);
             }
             StmtKind::RepeatWhile { body, .. } => collect_loops(body, into),
@@ -40,6 +41,31 @@ fn collect_loops<'p>(stmts: &'p [Stmt], into: &mut Loops<'p>) {
             _ => {}
         }
     }
+}
+
+/// The largest line of any statement or condition in the body, nested ones too.
+fn body_last_line(stmts: &[Stmt]) -> u32 {
+    let inner = |s: &Stmt| match &s.kind {
+        StmtKind::If {
+            branches,
+            otherwise,
+        } => {
+            let each = branches.iter().map(|(c, b)| c.line.max(body_last_line(b)));
+            each.chain(otherwise.iter().map(|o| body_last_line(o)))
+                .max()
+                .unwrap_or(0)
+        }
+        StmtKind::RepeatWhile { cond, body } => cond.line.max(body_last_line(body)),
+        StmtKind::ForEachIn { body, .. } | StmtKind::ForEachRange { body, .. } => {
+            body_last_line(body)
+        }
+        _ => 0,
+    };
+    stmts
+        .iter()
+        .map(|s| s.line.max(inner(s)))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The name a list path starts from, and its steps: `Some(field)` or `None` for an item.
@@ -263,6 +289,10 @@ impl Builder<'_> {
         let mut caption = String::from_utf8_lossy(&out).trim().to_string();
         let entering = matches!(event, Event::Enter { .. });
         let mut changes = vec![];
+        // A leave closes all of its frame's loops itself.
+        if !matches!(event, Event::Leave { .. }) {
+            self.close(&mut changes, |l| (l.first..=l.last).contains(&line))?;
+        }
         match event {
             Event::Enter {
                 feature, inputs, ..
@@ -462,6 +492,44 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// Closes the innermost loops of the top frame, while `keep` says no more: each clears its
+    /// mark, then forgets its variable where it stands (P8). Loops nest, so an outer one is
+    /// never closed before the inner ones.
+    fn close(
+        &mut self,
+        changes: &mut Vec<Change>,
+        keep: impl Fn(&OpenLoop) -> bool,
+    ) -> Result<(), StepError> {
+        let frame = self.open();
+        while let Some(l) = self.open[frame].pop_if(|l| !keep(l)) {
+            if let Some(at) = l.list {
+                let (old, new) = (Some(l.turn), None);
+                self.emit(
+                    changes,
+                    Change::Marker {
+                        frame,
+                        at,
+                        old,
+                        new,
+                    },
+                )?;
+            }
+            let vars = &self.model.frames[frame].vars;
+            let Some(index) = vars.iter().position(|(k, _)| *k == l.var) else {
+                return Err(self.error(ErrorKind::NoFit, format!("no {}", l.var)));
+            };
+            let old = vars[index].1.clone();
+            let forget = Change::Forget {
+                frame,
+                index,
+                name: l.var,
+                old,
+            };
+            self.emit(changes, forget)?;
+        }
+        Ok(())
+    }
+
     /// One turn of a loop: on the first, the loop opens and its list is located (R17).
     fn turn(
         &mut self,
@@ -472,7 +540,7 @@ impl Builder<'_> {
         value: Value,
     ) -> Result<(), StepError> {
         let frame = self.open();
-        let Some(&list) = self.loops.get(&line) else {
+        let Some(&(last, list)) = self.loops.get(&line) else {
             return Err(self.error(ErrorKind::NoFit, format!("no loop at line {line}")));
         };
         let turn = usize::try_from(turn)
@@ -520,6 +588,7 @@ impl Builder<'_> {
             false => open.push(OpenLoop {
                 var,
                 first: line,
+                last,
                 list,
                 turn,
             }),
@@ -574,6 +643,7 @@ impl Builder<'_> {
             return Err(self.error(ErrorKind::NoFit, why));
         }
         self.go(changes, line, frame.feature.clone(), true)?;
+        self.close(changes, |_| false)?;
         // `Pop` keeps the popped frame's marks, so clear them first (R10). Marks are sorted
         // by frame, and the popped frame is the top one, so its marks end the list.
         let from = self.model.marks.partition_point(|m| m.frame < top);
@@ -589,6 +659,8 @@ impl Builder<'_> {
         for clear in clears {
             self.emit(changes, clear)?;
         }
+        // The frame as the closed loops left it, so undoing the pop gives that back.
+        let frame = self.model.frames[top].clone();
         self.emit(changes, Change::Pop(frame))?;
         self.open.pop();
         Ok(())
@@ -1451,5 +1523,71 @@ mod tests {
             let e = timeline_in(POSITIONS, &format!("{}\n{}", trace[0], trace[1])).unwrap_err();
             assert_eq!((e.line, e.kind), (4, ErrorKind::Unreadable), "{}", e.why);
         }
+    }
+
+    const ENDS: &str = "feature start\n  set prices to list of 150, 20\n  for each price in prices\n    set total to price\n  show \"done\"\n";
+
+    fn put(line: u32, name: &str, to: i64) -> String {
+        format!(r#"{{"line":{line},"event":"set","name":"{name}","to":{{"number":"{to}"}}}}"#)
+    }
+
+    fn ends_trace() -> Vec<String> {
+        let (total, show) = (
+            put(4, "total", 150),
+            r#"{"line":5,"event":"show","text":"done"}"#,
+        );
+        vec![
+            prices(),
+            lp(3, "price", 1, "", 150),
+            total,
+            lp(3, "price", 2, "", 20),
+            put(4, "total", 20),
+            show.to_string(),
+        ]
+    }
+
+    #[test]
+    fn the_mark_moves_each_turn_and_is_cleared_at_the_loop_end() {
+        let t = timeline_in(ENDS, &ends_trace().join("\n")).unwrap();
+        let item = |p: usize| {
+            replay_to(&t, p)
+                .marks
+                .iter()
+                .map(|m| m.item)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!((item(2), item(4), item(6)), (vec![1], vec![2], vec![]));
+        let Change::Marker { old, new, .. } = &t.steps[3].changes[2] else {
+            panic!("no marker")
+        };
+        assert_eq!((*old, *new), (Some(1), Some(2)));
+    }
+
+    fn positions_timeline() -> Timeline {
+        let trace = include_str!("../../tests/trace_cases/loop_positions.trace");
+        timeline_in(POSITIONS, trace.trim_end()).unwrap()
+    }
+
+    #[test]
+    fn a_loop_over_item_i_of_a_grid_marks_that_row() {
+        let t = positions_timeline();
+        // `i` is 2 when the loop starts, so the row is item 2; the list's own text says item i.
+        let row = |n| vec![Seg::Item(n)];
+        assert_eq!(replay_to(&t, 4).marks, vec![mark(0, "grid", row(2), 1)]);
+        let both = vec![mark(0, "grid", row(1), 1), mark(0, "grid", row(2), 1)];
+        assert_eq!(replay_to(&t, 6).marks, both);
+    }
+
+    #[test]
+    fn the_loop_variable_is_forgotten_at_the_loop_end_keeping_its_place() {
+        let t = timeline_in(ENDS, &ends_trace().join("\n")).unwrap();
+        let (a, b) = (var_names(&t, 5), var_names(&t, 6));
+        assert_eq!(a, ["prices", "price", "total"]);
+        assert_eq!(b, ["prices", "total"]);
+        // The clear and the forget come before the show's own changes.
+        let kinds: Vec<&Change> = t.steps[5].changes.iter().take(3).collect();
+        assert!(matches!(kinds[0], Change::Marker { new: None, .. }));
+        assert!(matches!(kinds[1], Change::Forget { index: 1, .. }));
+        assert!(matches!(kinds[2], Change::Line { .. }));
     }
 }
