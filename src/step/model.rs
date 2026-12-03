@@ -1124,4 +1124,12 @@ mod tests {
         m.fail = Some(f(1, "a"));
         refused(m, Change::Fail(f(2, "a")), true);
     }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a frame has two variables named a")]
+    fn put_asserts_on_two_variables_with_one_name() {
+        let mut m = with_vars(&[("a", num("1")), ("a", num("2"))]);
+        let _ = m.put(&var("a"), Some(num("3")));
+    }
 }
