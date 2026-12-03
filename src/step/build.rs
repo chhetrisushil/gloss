@@ -2031,4 +2031,16 @@ mod tests {
         assert_eq!(row2, Some(&numbers(&["3", "4"])));
         assert_eq!(t.steps[2].changes.len(), 3);
     }
+
+    #[test]
+    fn replacing_a_whole_list_gives_the_loop_variable_its_part_of_the_new_value() {
+        // Hand-made: a checked program cannot change the grid inside its own loop.
+        let swapped = r#"{"line":4,"event":"set","name":"grid","from":{"list":[]},"to":{"list":[{"list":[{"number":"7"},{"number":"8"}]},{"list":[{"number":"5"},{"number":"6"}]}]}}"#;
+        let trace = [GRID_SET.to_string(), row_loop(1, 1, 2), swapped.to_string()];
+        let t = timeline_in(GRID, &trace.join("\n")).unwrap();
+        let m = replay_to(&t, 3);
+        // `row` is item 1 of the grid, so it becomes the new item 1, not the whole new grid.
+        assert_eq!(m.value(&at("row", vec![])), Some(&numbers(&["7", "8"])));
+        assert_eq!(t.steps[2].changes.len(), 3);
+    }
 }
