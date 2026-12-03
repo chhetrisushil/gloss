@@ -1,22 +1,62 @@
 "use strict";
-// Checks the step page's view (src/step/web/view.js) on a tiny fake document.
-// Part 1 loads view.js as a module on a small hand-made data. Part 2, given a written page as
-// argv[2], runs that page's own scripts the way a browser does: model.js, then view.js, in one
-// context that has a `document` and no `module`.
+// Checks the step page's view (src/step/web/view.js) on a small fake document.
+//   node view_check.js <data.json> <states.json> <page.html> [model.js] [view.js]
+// Part 1 mounts view.js as a module on a hand-made data. Part 2 mounts it on the case's data and
+// walks every position forwards and back. Part 3 runs the written page's own scripts the way a
+// browser does (model.js, then view.js, in one context with a `document` and no `module`) and
+// walks the same way. states.json is the Rust model's state at every position.
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const web = path.join(__dirname, "..", "..", "src", "step", "web");
 
+// The attribute names the view may set; any other name is a failure.
+const NAMES = new Set(["class", "id", "type", "min", "max", "value", "title", "hidden",
+  "aria-label", "data-line", "data-feature"]);
+const camel = (name) => name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase());
+
 function element(tag) {
-  const el = { tag, attrs: {}, children: [], handlers: {}, textContent: "" };
-  el.setAttribute = (k, v) => { el.attrs[k] = v; };
+  const el = { tag, attrs: {}, children: [], handlers: {}, textContent: "", dataset: {},
+    value: "", max: "", scrolled: [] };
+  const names = () => (el.attrs.class || "").split(/\s+/).filter(Boolean);
+  const put = (list) => { el.attrs.class = list.join(" "); };
+  el.setAttribute = (k, v) => {
+    assert.ok(NAMES.has(k), "attribute name not fixed: " + k);
+    el.attrs[k] = String(v);
+    if (k.startsWith("data-")) el.dataset[camel(k)] = String(v);
+  };
+  el.getAttribute = (k) => (k in el.attrs ? el.attrs[k] : null);
+  Object.defineProperty(el, "className", { get: () => el.attrs.class || "",
+    set: (v) => { el.attrs.class = v; } });
+  el.classList = {
+    add: (c) => { if (!names().includes(c)) put(names().concat(c)); },
+    remove: (c) => put(names().filter((x) => x !== c)),
+    contains: (c) => names().includes(c),
+    toggle: (c, force) => {
+      const on = force === undefined ? !names().includes(c) : !!force;
+      if (on) el.classList.add(c); else el.classList.remove(c);
+      return on;
+    },
+  };
   el.appendChild = (c) => { el.children.push(c); return c; };
-  el.addEventListener = (type, fn) => { el.handlers[type] = fn; };
+  el.addEventListener = (type, fn) => { (el.handlers[type] = el.handlers[type] || []).push(fn); };
+  el.dispatch = (type, event = {}) => (el.handlers[type] || []).forEach((fn) => fn(event));
+  el.scrollIntoView = (opts) => { el.scrolled.push(opts); };
+  el.querySelector = (sel) => {
+    const m = /^#(.+)$|^\.(.+)$|^\[(data-[a-z-]+)(?:="?([^"\]]*)"?)?\]$/.exec(sel);
+    assert.ok(m, "selector not supported: " + sel);
+    const hit = (n) => (m[1] !== undefined ? n.attrs.id === m[1] : m[2] !== undefined ?
+      n.classList.contains(m[2]) : m[3] in n.attrs && (m[4] === undefined || n.attrs[m[3]] === m[4]));
+    const find = (n) => {
+      for (const c of n.children) { if (hit(c)) return c; const f = find(c); if (f) return f; }
+      return null;
+    };
+    return find(el);
+  };
   // Markup can only be written through these; the view must never touch them.
   for (const name of ["innerHTML", "outerHTML", "insertAdjacentHTML"]) {
-    Object.defineProperty(el, name, { set() { throw new Error("markup write: " + name); },
+    Object.defineProperty(el, name, { set() { throw new Error("markup written: " + name); },
       get() { throw new Error("markup read: " + name); } });
   }
   return el;
@@ -27,7 +67,9 @@ function fakeDocument(dataText) {
   const doc = { createElement: element, getElementById: (id) => {
     if (id === "app") return app;
     if (id === "gloss-data") return { textContent: dataText };
-    throw new Error("unexpected id " + id);
+    const found = app.querySelector("#" + id);
+    if (!found) throw new Error("unexpected id " + id);
+    return found;
   } };
   return { app, doc };
 }
@@ -41,12 +83,37 @@ function parts(app) {
   return { label, caption, back, next };
 }
 
+// Checks the rendered text at position p; `states` is the Rust model's dump per position.
+function verify(p, p0, data, states) {
+  const { label, caption } = p0;
+  assert.strictEqual(label.textContent, "step " + p + " of " + data.steps.length, "label");
+  assert.strictEqual(caption.textContent, p === 0 ? "" : data.steps[p - 1].c, "caption");
+}
+
+// Walks forwards over every position, one more next at the end, then back to 0 and one more back.
+function walk(app, data, states) {
+  assert.strictEqual(states.states.length, data.steps.length + 1, "one state per position");
+  const p0 = parts(app);
+  const at = (p) => {
+    try { verify(p, p0, data, states); } catch (e) {
+      e.message = "position " + p + ": " + e.message;
+      throw e;
+    }
+  };
+  const last = data.steps.length;
+  at(0);
+  for (let p = 1; p <= last; p++) { p0.next.dispatch("click"); at(p); }
+  p0.next.dispatch("click");
+  at(last);
+  for (let p = last - 1; p >= 0; p--) { p0.back.dispatch("click"); at(p); }
+  p0.back.dispatch("click");
+  at(0);
+}
+
 const step = (c) => ({ c, l: 1, d: 0, ch: [] });
 const hostile = "<b>x</b>";
 
-function moduleCheck() {
-  const GlossModel = require(path.join(web, "model.js"));
-  const GlossView = require(path.join(web, "view.js"));
+function moduleCheck(GlossModel, GlossView) {
   const data = { title: "t", source: ["feature start"], features: [{ name: "start", line: 1 }],
     tables: [], steps: [step("one"), step(hostile)] };
   const { app, doc } = fakeDocument("");
@@ -54,7 +121,7 @@ function moduleCheck() {
   GlossView.mount(doc, GlossModel, data);
   const { label, caption, back, next } = parts(app);
   const texts = () => [label.textContent, caption.textContent];
-  const click = (b) => b.handlers.click();
+  const click = (b) => b.dispatch("click");
   assert.deepStrictEqual(texts(), ["step 0 of 2", ""]);
   click(next);
   assert.deepStrictEqual(texts(), ["step 1 of 2", "one"]);
@@ -69,7 +136,7 @@ function moduleCheck() {
   assert.deepStrictEqual(texts(), ["step 0 of 2", ""]);
 }
 
-function pageCheck(file) {
+function pageWalk(file, data, states) {
   const html = fs.readFileSync(file, "utf8");
   const open = '<script type="application/json" id="gloss-data">';
   const from = html.indexOf(open) + open.length;
@@ -78,18 +145,27 @@ function pageCheck(file) {
   const scripts = html.split("<script>").slice(1).map((s) => s.slice(0, s.indexOf("</script>")));
   assert.strictEqual(scripts.length, 2, "two plain scripts: model.js and view.js");
   const { app, doc } = fakeDocument(dataText);
-  const context = vm.createContext({ document: doc });
+  // A browser has structuredClone, which the model needs; a bare vm context does not.
+  const context = vm.createContext({ document: doc, structuredClone });
   for (const code of scripts) vm.runInContext(code, context);
-  const data = JSON.parse(dataText);
-  const { label, caption, next } = parts(app);
-  const last = data.steps.length;
-  assert.ok(last >= 1, "the page has a step to take");
-  assert.deepStrictEqual([label.textContent, caption.textContent], ["step 0 of " + last, ""]);
-  next.handlers.click();
-  assert.deepStrictEqual([label.textContent, caption.textContent],
-    ["step 1 of " + last, data.steps[0].c]);
+  assert.deepStrictEqual(JSON.parse(dataText), data, "the page carries the case's data");
+  walk(app, data, states);
 }
 
-moduleCheck();
-if (process.argv[2]) pageCheck(process.argv[2]);
-console.log("view ok");
+function main() {
+  const [dataFile, statesFile, page, modelFile, viewFile] = process.argv.slice(2);
+  assert.ok(dataFile && statesFile && page,
+    "usage: view_check.js <data.json> <states.json> <page.html> [model.js] [view.js]");
+  const GlossModel = require(path.resolve(modelFile || path.join(web, "model.js")));
+  const GlossView = require(path.resolve(viewFile || path.join(web, "view.js")));
+  const read = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
+  const data = read(dataFile), states = read(statesFile);
+  moduleCheck(GlossModel, GlossView);
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  walk(app, data, states);
+  pageWalk(page, data, states);
+  console.log("view ok");
+}
+
+main();
