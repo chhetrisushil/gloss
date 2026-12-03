@@ -876,3 +876,89 @@ fn step_without_a_view_says_so_before_looking_at_the_file() {
         (3, "", "gloss step needs --view terminal or --view web\n")
     );
 }
+
+const ONE_SHOW: &str = "feature start\n  show \"hi\"\n";
+const SHOW_EVENT: &str = "{\"line\":2,\"event\":\"show\",\"text\":\"hi\"}\n";
+
+/// Sets the modified time of `path` to `secs` seconds after a fixed point.
+fn stamp(path: &std::path::Path, secs: u64) {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + secs);
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+/// A program and a trace beside it, both stamped `source_at` and `trace_at`.
+fn stepped(tag: &str, source: &str, trace: &[u8], source_at: u64, trace_at: u64) -> TempFile {
+    let p = temp_named(tag, "x.gloss", source);
+    std::fs::write(p.with_extension("trace"), trace).unwrap();
+    stamp(&p, source_at);
+    stamp(&p.with_extension("trace"), trace_at);
+    p
+}
+
+fn step_web(p: &TempFile) -> (i32, String, String) {
+    gloss(&["step", p.to_str().unwrap(), "--view", "web"])
+}
+
+fn refused(p: &TempFile, want: &str) {
+    let (code, out, err) = step_web(p);
+    assert_eq!((code, out.as_str(), err.as_str()), (3, "", want));
+    assert!(!p.with_extension("step.html").exists());
+}
+
+#[test]
+fn a_missing_trace_is_refused() {
+    let p = temp_named("stepmiss", "x.gloss", ONE_SHOW);
+    refused(&p, "x.trace not found; run gloss trace x.gloss first\n");
+}
+
+#[test]
+fn a_trace_older_than_the_source_is_refused() {
+    let p = stepped("stepold", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 9);
+    refused(
+        &p,
+        "x.trace is older than x.gloss; run gloss trace x.gloss again\n",
+    );
+}
+
+#[test]
+fn a_trace_that_is_not_text_is_refused() {
+    let p = stepped("stepbytes", ONE_SHOW, &[0xff, 0xfe], 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(err.starts_with("x.trace cannot be read: "), "{err}");
+    assert!(!p.with_extension("step.html").exists());
+}
+
+#[test]
+fn a_line_that_does_not_decode_is_refused() {
+    let p = stepped("stepbad", ONE_SHOW, b"nonsense\n", 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(err.starts_with("x.trace line 1 cannot be read ("), "{err}");
+    assert!(err.ends_with(")\n"), "{err}");
+    assert!(!p.with_extension("step.html").exists());
+}
+
+#[test]
+fn a_trace_for_other_source_is_refused_not_misdrawn() {
+    let trace = "{\"line\":2,\"event\":\"enter\",\"feature\":\"nope\",\"inputs\":{}}\n";
+    let p = stepped("stepother", ONE_SHOW, trace.as_bytes(), 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(
+        err.starts_with("x.trace line 1 does not fit x.gloss ("),
+        "{err}"
+    );
+    assert!(err.ends_with("); run gloss trace x.gloss again\n"), "{err}");
+    assert!(!p.with_extension("step.html").exists());
+}
+
+#[test]
+fn a_program_with_a_compile_error_writes_nothing() {
+    let p = stepped("stepcompile", "feature start\n  show nope\n", b"", 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(!err.is_empty());
+    assert!(!p.with_extension("step.html").exists());
+}
