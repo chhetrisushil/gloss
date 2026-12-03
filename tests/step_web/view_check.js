@@ -385,7 +385,7 @@ function verify(p, p0, data, states) {
 }
 
 // Walks forwards over every position, one more next at the end, then back to 0 and one more back.
-function walk(app, doc, data, states) {
+function walk(app, data, states) {
   assert.strictEqual(states.states.length, data.steps.length + 1, "one state per position");
   const last = data.steps.length;
   const p0 = parts(app, last);
@@ -401,7 +401,7 @@ function walk(app, doc, data, states) {
   for (let p = last - 1; p >= 0; p--) { p0.back.dispatch("click"); at(p); }
   p0.back.dispatch("click");
   at(0);
-  controls(p0, doc, data, states, at);
+  controls(p0, data, states, at);
   selecting(p0, data, states, at);
   return p0.most;
 }
@@ -436,7 +436,7 @@ function selecting(p0, data, states, at) {
 
 // Every button and key from every position lands where Rust's arrays say; the whole view is
 // redrawn each time. Expected positions never come from the JS model.
-function controls(p0, doc, data, states, at) {
+function controls(p0, data, states, at) {
   const last = data.steps.length;
   assert.deepStrictEqual([states.over.length, states.out.length], [last + 1, last + 1]);
   const goTo = (p) => { p0.slider.value = String(p); p0.slider.dispatch("input"); at(p, " (slider)"); };
@@ -1007,7 +1007,7 @@ function pageWalk(file, data, states) {
     clearInterval: bound(sched.clearTimer) });
   for (const code of scripts) vm.runInContext(code, context);
   assert.deepStrictEqual(JSON.parse(dataText), data, "the page carries the case's data");
-  walk(app, doc, data, states);
+  walk(app, data, states);
   assert.deepStrictEqual(sched.log, [], "walking the page starts no timer");
   if (data.steps.length > 0) {
     const play = parts(app, data.steps.length).play;
@@ -1032,7 +1032,7 @@ function main() {
   tableCheck(GlossModel, GlossView);
   const { app, doc } = fakeDocument("", loadCharts(fs.readFileSync(page, "utf8")));
   GlossView.mount(doc, GlossModel, data);
-  const most = walk(app, doc, data, states);
+  const most = walk(app, data, states);
   pageWalk(page, data, states);
   if (data.features.some((f) => f.name === "gcd") && data.steps.length === 10) {
     leaveCheck(GlossModel, GlossView, data, fs.readFileSync(page, "utf8"));
