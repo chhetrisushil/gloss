@@ -316,7 +316,7 @@ fn the_usage_lists_the_options() {
     let (code, _, err) = gloss(&[]);
     assert_eq!(code, 3);
     assert!(
-        err.ends_with("\noptions: --allow <file> (build, trace)\n"),
+        err.ends_with("\noptions: --allow <file> (build, trace), --view terminal|web (step)\n"),
         "{err}"
     );
 }
@@ -866,4 +866,13 @@ fn flowchart_of_a_program_with_only_warnings_still_writes() {
     );
     assert!(err.contains("this line never runs"), "{err}");
     assert!(p.with_file_name("x.start.svg").is_file());
+}
+
+#[test]
+fn step_without_a_view_says_so_before_looking_at_the_file() {
+    let (code, out, err) = gloss(&["step", "nothere.gloss"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (3, "", "gloss step needs --view terminal or --view web\n")
+    );
 }
