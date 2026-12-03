@@ -13,7 +13,7 @@ const web = path.join(__dirname, "..", "..", "src", "step", "web");
 
 // The attribute names the view may set; any other name is a failure.
 const NAMES = new Set(["class", "id", "type", "min", "max", "value", "title", "hidden",
-  "aria-label", "data-line", "data-feature"]);
+  "aria-label", "data-line", "data-feature", "data-action"]);
 const camel = (name) => name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase());
 
 // Gives `node` addEventListener and dispatch. A dispatched event goes to the node, then up its
@@ -104,20 +104,37 @@ function fakeDocument(dataText) {
   return { app, doc };
 }
 
-// The five elements the view makes, after checking they carry text and only fixed attributes.
-function parts(app) {
-  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "button", "button", "ol"]);
-  const [label, caption, back, next, source] = app.children;
-  for (const c of [label, caption, back, next]) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
+// The toolbar's buttons by action, with the labels the brief fixes.
+const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], ["out", "^"],
+  ["last", ">|"]];
+
+// The elements the view makes, after checking they carry text and only fixed attributes.
+function parts(app, last) {
+  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol"]);
+  const [label, caption, bar, source] = app.children;
+  for (const c of [label, caption, bar]) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
   assert.deepStrictEqual(Object.keys(source.attrs), ["class", "id"]);
   assert.strictEqual(app.querySelector("#source"), source);
-  assert.deepStrictEqual([back.textContent, next.textContent], ["back", "next"]);
-  return { label, caption, back, next, source };
+  assert.deepStrictEqual(bar.children.map((c) => c.tag), Array(6).fill("button").concat(["input", "input"]));
+  const buttons = {};
+  ACTIONS.forEach(([name, text], i) => {
+    const b = bar.children[i];
+    assert.deepStrictEqual([b.textContent, b.attrs["data-action"], b.attrs.type], [text, name, "button"]);
+    buttons[name] = b;
+  });
+  const [slider, stepbox] = bar.children.slice(6);
+  assert.strictEqual(app.querySelector("#slider"), slider);
+  assert.strictEqual(app.querySelector("#stepbox"), stepbox);
+  assert.deepStrictEqual([slider.attrs.type, slider.attrs.min, slider.attrs.max], ["range", "0", String(last)]);
+  assert.strictEqual(stepbox.attrs.type, "text");
+  return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, source };
 }
 
 // Checks the rendered text at position p; `states` is the Rust model's dump per position.
 function verify(p, p0, data, states) {
   const { label, caption, source } = p0;
+  assert.strictEqual(p0.slider.value, String(p), "slider shows the position");
+  assert.strictEqual(p0.stepbox.value, String(p), "step box shows the position");
   assert.strictEqual(label.textContent, "step " + p + " of " + data.steps.length, "label");
   assert.strictEqual(caption.textContent, p === 0 ? "" : data.steps[p - 1].c, "caption");
   // P4: the cursor's line is current; every open frame but start waits on its call line.
@@ -152,15 +169,15 @@ function verify(p, p0, data, states) {
 }
 
 // Walks forwards over every position, one more next at the end, then back to 0 and one more back.
-function walk(app, data, states) {
+function walk(app, doc, data, states) {
   assert.strictEqual(states.states.length, data.steps.length + 1, "one state per position");
-  const p0 = parts(app);
-  const at = (p) => {
+  const last = data.steps.length;
+  const p0 = parts(app, last);
+  const at = (p, what = "") => {
     try { verify(p, p0, data, states); } catch (e) {
-      throw new Error("view differs at position " + p + ": " + e.message);
+      throw new Error("view differs at position " + p + what + ": " + e.message);
     }
   };
-  const last = data.steps.length;
   at(0);
   for (let p = 1; p <= last; p++) { p0.next.dispatch("click"); at(p); }
   p0.next.dispatch("click");
@@ -168,6 +185,62 @@ function walk(app, data, states) {
   for (let p = last - 1; p >= 0; p--) { p0.back.dispatch("click"); at(p); }
   p0.back.dispatch("click");
   at(0);
+  controls(p0, doc, data, states, at);
+}
+
+// Every button and key from every position lands where Rust's arrays say; the whole view is
+// redrawn each time. Expected positions never come from the JS model.
+function controls(p0, doc, data, states, at) {
+  const last = data.steps.length;
+  assert.deepStrictEqual([states.over.length, states.out.length], [last + 1, last + 1]);
+  const goTo = (p) => { p0.slider.value = String(p); p0.slider.dispatch("input"); at(p, " (slider)"); };
+  const want = (name, p) => ({ first: 0, back: Math.max(0, p - 1), next: Math.min(last, p + 1),
+    over: states.over[p], out: states.out[p], last }[name]);
+  const keys = { first: ["g"], back: ["b", "ArrowLeft"], next: ["n", "ArrowRight"], over: ["o"],
+    out: ["u"], last: ["G"] };
+  for (let p = 0; p <= last; p++) {
+    for (const [name] of ACTIONS) {
+      goTo(p);
+      p0.buttons[name].dispatch("click");
+      at(want(name, p), " after " + name + " from " + p + " (" + name + ")");
+      for (const key of keys[name]) {
+        goTo(p);
+        const e = p0.buttons.next.dispatch("keydown", { key });
+        assert.ok(e.defaultPrevented, "handled key " + key + " is prevented");
+        at(want(name, p), " after key " + key + " from " + p + " (" + name + ")");
+      }
+    }
+  }
+  // Modified keys, unhandled keys and keys typed into the box or slider move nothing.
+  const mid = Math.floor(last / 2);
+  const still = (target, init) => {
+    goTo(mid);
+    // An ignored key redraws nothing, so no row scrolls: take back the scroll the check expects.
+    const line = states.states[mid].cursor[0];
+    if (p0.rows[line - 1]) p0.scrolls[line - 1] -= 1;
+    const e = target.dispatch("keydown", init);
+    assert.ok(!e.defaultPrevented, "not prevented: " + JSON.stringify(init));
+    at(mid, " after ignored key " + init.key);
+  };
+  for (const key of ["n", "ArrowRight", "b", "ArrowLeft", "o", "u", "g", "G"]) {
+    for (const mod of ["ctrlKey", "altKey", "metaKey"]) still(p0.buttons.next, { key, [mod]: true });
+    still(p0.stepbox, { key });
+    still(p0.slider, { key });
+  }
+  for (const key of [" ", "+", "-", "x", "N", "Enter"]) still(p0.buttons.next, { key });
+  const enter = (text, to, why) => {
+    goTo(mid);
+    p0.stepbox.value = text;
+    p0.stepbox.dispatch("keydown", { key: "Enter" });
+    at(to, " after Enter on " + JSON.stringify(text) + " (" + why + ")");
+  };
+  enter("0", 0, "zero");
+  enter(String(last), last, "last");
+  enter("-3", 0, "negative");
+  enter(String(last + 5), last, "above N");
+  enter("  1  ", Math.min(1, last), "spaces are trimmed");
+  for (const bad of ["", "   ", "abc", "1x", "1.5", "1 2"]) enter(bad, mid, "not a number");
+  goTo(0);
 }
 
 const step = (c) => ({ c, l: 1, d: 0, ch: [] });
@@ -179,7 +252,7 @@ function moduleCheck(GlossModel, GlossView) {
   const { app, doc } = fakeDocument("");
   assert.ok(!("write" in doc));
   GlossView.mount(doc, GlossModel, data);
-  const { label, caption, back, next } = parts(app);
+  const { label, caption, back, next } = parts(app, 2);
   const texts = () => [label.textContent, caption.textContent];
   const click = (b) => b.dispatch("click");
   assert.deepStrictEqual(texts(), ["step 0 of 2", ""]);
@@ -229,7 +302,7 @@ function pageWalk(file, data, states) {
   const context = vm.createContext({ document: doc, structuredClone });
   for (const code of scripts) vm.runInContext(code, context);
   assert.deepStrictEqual(JSON.parse(dataText), data, "the page carries the case's data");
-  walk(app, data, states);
+  walk(app, doc, data, states);
 }
 
 function main() {
@@ -244,7 +317,7 @@ function main() {
   moduleCheck(GlossModel, GlossView);
   const { app, doc } = fakeDocument("");
   GlossView.mount(doc, GlossModel, data);
-  walk(app, data, states);
+  walk(app, doc, data, states);
   pageWalk(page, data, states);
   console.log("view ok");
 }

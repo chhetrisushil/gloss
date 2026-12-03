@@ -330,3 +330,42 @@ fn source_rows_are_made_once_and_redrawn_in_place() {
     );
     assert!(msg.contains("scrollIntoView calls per row"), "{msg}");
 }
+
+#[test]
+fn over_done_as_next_fails_on_call_recursion() {
+    if !node_runs() {
+        return;
+    }
+    let msg = mutated_view(
+        "call_recursion",
+        "over: model.over(data, m.pos)",
+        "over: m.pos + 1",
+    );
+    assert!(msg.contains("(over)"), "{msg}");
+}
+
+#[test]
+fn a_toolbar_that_moves_without_redrawing_is_caught() {
+    if !node_runs() {
+        return;
+    }
+    let msg = mutated_view(
+        "loop_list",
+        "      show(to);\n",
+        "      model.step(m, Math.max(0, Math.min(last, to)));\n",
+    );
+    assert!(msg.contains("'step 1 of 2'"), "{msg}");
+}
+
+#[test]
+fn a_key_handler_that_ignores_modifiers_is_caught() {
+    if !node_runs() {
+        return;
+    }
+    let msg = mutated_view(
+        "loop_list",
+        "if (e.ctrlKey || e.altKey || e.metaKey) return;",
+        "",
+    );
+    assert!(msg.contains("not prevented"), "{msg}");
+}
