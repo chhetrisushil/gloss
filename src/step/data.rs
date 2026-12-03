@@ -148,6 +148,8 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step::{Cond, Cursor, Failure, Frame, Loc, OutLine, Root, Seg, Step, Value};
+    use crate::trace::json::{Json, parse};
 
     fn timeline(program: &str, trace: &str) -> Timeline {
         let (diags, checked) = crate::check_program(program);
@@ -169,5 +171,203 @@ mod tests {
         let data = timeline(ASK, ASK_TRACE).data_json("t.gloss");
         let want = r#"{"title":"t.gloss","source":["feature start","  ask \"Name?\" into who","  set who to \"Ann\""],"features":[{"name":"start","line":1}],"tables":[],"steps":[{"c":"Name?","l":2,"d":0,"ch":[["line",[1,"start",0],[2,"start",0]],["out",["Name?",0]]]},{"c":"line 2: the answer \"Bo\" goes into who","l":2,"d":0,"ch":[["line",[2,"start",0],[2,"start",0]],["set",[["f",0],"who",[]],null,{"text":"Bo"}],["out",["Bo",1]]]}]}"#;
         assert_eq!(data, want);
+    }
+
+    fn n(x: &str) -> Value {
+        Value::Number(x.into())
+    }
+
+    fn at() -> Loc {
+        Loc {
+            root: Root::Table(1),
+            name: "t".into(),
+            path: vec![Seg::Item(2)],
+        }
+    }
+
+    #[test]
+    fn every_change_kind_has_its_tag() {
+        let f = || Frame {
+            feature: "g".into(),
+            call_line: Some(4),
+            vars: vec![("a".into(), n("1"))],
+        };
+        let c = || Cond {
+            line: 3,
+            text: "a is 1".into(),
+            values: vec![],
+            result: true,
+        };
+        let (text, message) = ("hi".to_string(), "bad".to_string());
+        let out = OutLine {
+            text,
+            answer: false,
+        };
+        let fail = Failure {
+            failure: 2,
+            message,
+        };
+        let feature = "start".to_string();
+        let cur = |line| Cursor {
+            line,
+            feature: feature.clone(),
+            end: false,
+        };
+        let cases = [
+            (
+                Change::Line {
+                    old: cur(1),
+                    new: cur(2),
+                },
+                r#"["line",[1,"start",0],[2,"start",0]]"#,
+            ),
+            (
+                Change::Push(f()),
+                r#"["push",{"f":"g","c":4,"v":[["a",{"number":"1"}]]}]"#,
+            ),
+            (
+                Change::Pop(f()),
+                r#"["pop",{"f":"g","c":4,"v":[["a",{"number":"1"}]]}]"#,
+            ),
+            (
+                Change::Set {
+                    at: at(),
+                    old: None,
+                    new: n("5"),
+                },
+                r#"["set",[["t",1],"t",[["i",2]]],null,{"number":"5"}]"#,
+            ),
+            (
+                Change::Forget {
+                    frame: 1,
+                    index: 3,
+                    name: "b".into(),
+                    old: n("2"),
+                },
+                r#"["forget",1,3,"b",{"number":"2"}]"#,
+            ),
+            (
+                Change::Marker {
+                    frame: 0,
+                    at: at(),
+                    old: Some(1),
+                    new: None,
+                },
+                r#"["mark",0,[["t",1],"t",[["i",2]]],1,null]"#,
+            ),
+            (
+                Change::Condition {
+                    old: None,
+                    new: c(),
+                },
+                r#"["cond",null,[3,"a is 1",[],1]]"#,
+            ),
+            (Change::Output(out), r#"["out",["hi",0]]"#),
+            (Change::Fail(fail), r#"["fail",[2,"bad"]]"#),
+        ];
+        for (c, want) in cases {
+            let mut o = String::new();
+            change(&mut o, &c);
+            assert_eq!(o, want);
+        }
+    }
+
+    fn dig<'a>(j: &'a Json, path: &[&str]) -> &'a Json {
+        path.iter().fold(j, |j, k| match j {
+            Json::Object(o) => &o.iter().find(|(x, _)| x == k).unwrap().1,
+            Json::Array(a) => &a[k.parse::<usize>().unwrap()],
+            other => panic!("cannot step into {other:?}"),
+        })
+    }
+
+    fn text(s: &str) -> Json {
+        Json::Str(s.into())
+    }
+
+    fn safe(data: &str) -> Json {
+        assert!(!data.contains(['<', '>', '&']), "raw markup in {data}");
+        parse(data).expect("the data parses")
+    }
+
+    #[test]
+    fn hostile_text_never_leaves_a_raw_angle_bracket() {
+        let hostile = "</script><b>x";
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/step_cases");
+        let read = |e: &str| std::fs::read_to_string(dir.join(format!("show_markup.{e}"))).unwrap();
+        let t = timeline(&read("gloss"), &read("trace"));
+        let j = safe(&t.data_json("a</script>&.gloss"));
+        assert_eq!(dig(&j, &["title"]), &text("a</script>&.gloss"));
+        assert_eq!(dig(&j, &["steps", "0", "c"]), &text(hostile));
+        assert_eq!(
+            dig(&j, &["steps", "0", "ch", "1", "1", "0"]),
+            &text(hostile)
+        );
+        let nasty = "</script><!-- & -->";
+        let program = format!("feature start\n  show \"{nasty}\"\n");
+        let trace = format!(r#"{{"line":2,"event":"show","text":"{nasty}"}}"#);
+        let j = safe(&timeline(&program, &trace).data_json("x"));
+        assert_eq!(
+            dig(&j, &["source", "1"]),
+            &text(&format!("  show \"{nasty}\""))
+        );
+        // Feature and table names are identifiers, so the language allows no hostile one.
+    }
+
+    #[test]
+    fn the_data_parses_for_every_step_case() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/step_cases");
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "gloss") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let trace = std::fs::read_to_string(path.with_extension("trace")).unwrap();
+                let t = timeline(&text, &trace);
+                let j = safe(&t.data_json("c.gloss"));
+                let Json::Array(steps) = dig(&j, &["steps"]) else {
+                    panic!("steps is not an array");
+                };
+                assert_eq!(steps.len(), t.steps.len(), "{path:?}");
+            }
+        }
+    }
+
+    fn growing() -> Timeline {
+        let big = Value::List((0..2000).map(|i| n(&i.to_string())).collect());
+        let step = |i: usize| Step {
+            caption: "step".into(),
+            line: 2,
+            depth: 0,
+            changes: vec![Change::Set {
+                at: Loc {
+                    path: (i > 0).then(|| Seg::Item(2000 + i)).into_iter().collect(),
+                    ..at()
+                },
+                old: None,
+                new: if i == 0 { big.clone() } else { n("7") },
+            }],
+        };
+        let (features, tables, source) = (vec![], vec![], vec![]);
+        let steps = (0..=100).map(step).collect();
+        Timeline {
+            steps,
+            features,
+            tables,
+            source,
+        }
+    }
+
+    #[test]
+    fn the_data_does_not_grow_with_value_size_per_step() {
+        let t = growing();
+        let mut list = String::new();
+        let items = (0..2100).map(|i| n(&i.to_string())).collect();
+        value(&mut list, &Value::List(items));
+        let data = t.data_json("g");
+        assert!(
+            data.len() < 4 * (list.len() + 100 * 100),
+            "{} bytes for a {} byte list",
+            data.len(),
+            list.len()
+        );
     }
 }
