@@ -140,6 +140,16 @@ impl Checked {
         flowchart::step_charts(&self.program, &self.written, &self.types, name)
     }
 
+    /// The step page of `timeline`, named `name`: one self-contained HTML file.
+    pub fn step_page(&self, name: &str, timeline: &step::Timeline) -> String {
+        let charts: Vec<(String, String)> = self
+            .step_charts(name)
+            .into_iter()
+            .map(|c| (c.feature, c.svg))
+            .collect();
+        step::page::page(name, &timeline.data_json(name), &charts)
+    }
+
     /// The steps of a trace of this program.
     pub fn timeline(&self, trace: &str) -> Result<step::Timeline, step::StepError> {
         step::Timeline::build(&self.program, &self.written, trace)
