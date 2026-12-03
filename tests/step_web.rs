@@ -614,7 +614,7 @@ fn the_output_shows_answers_apart() {
         return;
     }
     checked_view("ask_then_set");
-    let from = "o[1] ? \"answer\" : \"line\"";
+    let from = "out[i][1] ? \"answer\" : \"line\"";
     view_fails("ask_then_set", from, "\"line\"", "the output lines");
 }
 
@@ -635,9 +635,10 @@ fn markup_in_output_is_text() {
     }
     checked_view("show_markup");
     // Output split at `<b>` into elements, as a markup parser would, is caught.
-    let from = "make(output, \"span\", o[1] ? \"answer\" : \"line\", o[0]);";
-    let to = "o[0].split(\"<b>\").forEach(function (t, i) { \
-        make(output, i > 0 ? \"b\" : \"span\", \"line\", t); });";
+    let from =
+        "outLines.push(make(output, \"span\", out[i][1] ? \"answer\" : \"line\", out[i][0]));";
+    let to = "out[i][0].split(\"<b>\").forEach(function (t, k) { \
+        outLines.push(make(output, k > 0 ? \"b\" : \"span\", \"line\", t)); });";
     view_fails("show_markup", from, to, "the output lines");
 }
 
