@@ -1,7 +1,7 @@
 //! The page's data: the whole timeline as one compact JSON object, safe inside a `<script>`
 //! element. Every piece of text goes through `json::string`, so no `<`, `>` or `&` is raw.
 
-use super::json::{cond, cursor, failure, frame, loc, out_line, string, value};
+use super::json::{cond, cursor, failure, frame, loc, num, out_line, string, value};
 use super::{Change, Timeline};
 use std::fmt::Write;
 
@@ -10,10 +10,6 @@ fn opt<T>(out: &mut String, v: &Option<T>, one: impl FnOnce(&mut String, &T)) {
         Some(v) => one(out, v),
         None => out.push_str("null"),
     }
-}
-
-fn item(out: &mut String, n: usize) {
-    let _ = write!(out, "{n}");
 }
 
 /// Writes one change as `[tag, …]`. Task 16's JS mirrors these shapes, in this field order:
@@ -58,9 +54,9 @@ fn change(out: &mut String, c: &Change) {
             old,
         } => {
             out.push_str("[\"forget\",");
-            item(out, *frame);
+            num(out, frame);
             out.push(',');
-            item(out, *index);
+            num(out, index);
             out.push(',');
             string(out, name);
             out.push(',');
@@ -73,13 +69,13 @@ fn change(out: &mut String, c: &Change) {
             new,
         } => {
             out.push_str("[\"mark\",");
-            item(out, *frame);
+            num(out, frame);
             out.push(',');
             loc(out, at);
             out.push(',');
-            opt(out, old, |o, n| item(o, *n));
+            opt(out, old, |o, n| num(o, n));
             out.push(',');
-            opt(out, new, |o, n| item(o, *n));
+            opt(out, new, |o, n| num(o, n));
         }
         Change::Condition { old, new } => {
             out.push_str("[\"cond\",");

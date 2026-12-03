@@ -4,7 +4,7 @@
 use super::model::{Cond, Cursor, Failure, Frame, Loc, Model, OutLine, Root, Seg, Value};
 use std::fmt::Write;
 
-fn num(out: &mut String, n: impl std::fmt::Display) {
+pub(crate) fn num(out: &mut String, n: impl std::fmt::Display) {
     let _ = write!(out, "{n}");
 }
 
