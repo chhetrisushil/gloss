@@ -8,6 +8,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
