@@ -57,6 +57,8 @@ var GlossView = (function () {
     speedBox.setAttribute("aria-label", "speed");
     // Play: one timer at most. A tick is a step forward; the last step stops it.
     var playing = false, timer = null, speed = 5;
+    // Set when the data proves corrupt (R22): every later move does nothing.
+    var broken = false;
     function stopTimer() {
       if (timer !== null) sched.clearTimer(timer);
       timer = null;
@@ -71,6 +73,7 @@ var GlossView = (function () {
       if (on) startTimer(); else stopTimer();
     }
     function toggle() {
+      if (broken) return;
       if (playing) return setPlaying(false);
       if (last === 0) return;
       if (m.pos >= last) show(0);
@@ -318,7 +321,7 @@ var GlossView = (function () {
       var current = mark(m.state.cursor[0], "current");
       if (current !== undefined) current.scrollIntoView({ block: "nearest" });
     }
-    function show(to) {
+    function move(to) {
       var from = m.pos;
       model.step(m, Math.max(0, Math.min(last, to)));
       var moved = Math.abs(m.pos - from) === 1 ? touched(Math.min(from, m.pos)) : null;
@@ -343,11 +346,27 @@ var GlossView = (function () {
       panels(moved);
       if (playing && m.pos >= last) setPlaying(false);
     }
+    // Corrupt page data makes the model throw part-way through a step (R22). The page stops:
+    // no timer, no move, and the reason is shown in the failure box.
+    function guarded(fn) {
+      if (broken) return;
+      try {
+        fn();
+      } catch (e) {
+        broken = true;
+        setPlaying(false);
+        failure.textContent = "the page data is corrupt: " + (e && e.message !== undefined ? e.message : String(e));
+        failure.classList.remove("hidden");
+      }
+    }
+    function show(to) { guarded(function () { move(to); }); }
     // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
     function act(name) {
-      var to = { first: 0, back: m.pos - 1, next: m.pos + 1, last: last,
-        over: model.over(data, m.pos), out: model.out(data, m.pos) }[name];
-      show(to);
+      guarded(function () {
+        var to = { first: 0, back: m.pos - 1, next: m.pos + 1, last: last,
+          over: model.over(data, m.pos), out: model.out(data, m.pos) }[name];
+        show(to);
+      });
     }
     // The terminal's keys (D83), then play's: space toggles, + and - move the speed by 1.
     var KEYS = { n: "next", ArrowRight: "next", b: "back", ArrowLeft: "back", o: "over", u: "out",
@@ -387,10 +406,16 @@ var GlossView = (function () {
     show(0);
     return { show: show, model: m };
   }
-  return { mount: mount };
+  // The data could not be read at all (R22): the page says so in place of the view.
+  function unreadable(doc, e) {
+    doc.getElementById("app").textContent = "the page data is corrupt: " + (e && e.message !== undefined ? e.message : String(e));
+  }
+  return { mount: mount, unreadable: unreadable };
 })();
 if (typeof document !== "undefined") {
+  try {
   GlossView.mount(document, GlossModel, JSON.parse(document.getElementById("gloss-data").textContent), typeof setInterval === "function" ? { setTimer: function (f, ms) { return setInterval(f, ms); }, clearTimer: function (id) { clearInterval(id); } } : undefined);
+  } catch (e) { GlossView.unreadable(document, e); }
 } else {
   module.exports = GlossView;
 }
