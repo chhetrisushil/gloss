@@ -904,6 +904,119 @@ mod tests {
         assert_eq!(shape("item 1 of g", &[-2]).unwrap_err().0, ErrorKind::NoFit);
     }
 
+    const POSITIONS_PROGRAM: &str = include_str!("../../tests/trace_cases/nested_positions.gloss");
+
+    #[test]
+    fn positions_name_the_items_whatever_the_target_text_says() {
+        let grid = |rows: &[&[&str]]| {
+            let rows: Vec<String> = rows
+                .iter()
+                .map(|r| format!("{{{}}}", num_list(r)))
+                .collect();
+            format!(r#""list":[{}]"#, rows.join(","))
+        };
+        let g = set("grid", "", &grid(&[&["1", "2", "3"], &["4", "5", "6"]]));
+        let name =
+            r#","target":"item i of item 1 of grid","positions":[1,3],"from":{"number":"3"}"#;
+        let paren = r#","target":"item (count of xs) of item 2 of grid","positions":[2,2],"from":{"number":"5"}"#;
+        let t = timeline_in(
+            POSITIONS_PROGRAM,
+            &[g, set("grid", name, &n("9")), set("grid", paren, &n("8"))].join("\n"),
+        )
+        .unwrap();
+        let Value::List(rows) = &vars(&t, 3)[0].1 else {
+            panic!("not a list")
+        };
+        assert_eq!(
+            (&rows[0], &rows[1]),
+            (&numbers(&["1", "2", "9"]), &numbers(&["4", "8", "6"]))
+        );
+        // An append into a nested list: the last position is the new count.
+        let app = r#","target":"item k of grid","positions":[2],"item":4"#;
+        let t = timeline_in(
+            POSITIONS_PROGRAM,
+            &[
+                set("grid", "", &grid(&[&["1"], &["4", "5", "6"]])),
+                set("grid", app, &n("7")),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let Change::Set { at, old, .. } = &t.steps[1].changes[1] else {
+            panic!("not a set")
+        };
+        assert_eq!(
+            (at.path.clone(), old.clone()),
+            (vec![Seg::Item(2), Seg::Item(4)], None)
+        );
+    }
+
+    #[test]
+    fn a_target_without_its_positions_is_unreadable() {
+        let g = set("grid", "", &num_list(&["1", "2"]));
+        let missing = set(
+            "grid",
+            r#","target":"item i of grid","from":{"number":"1"}"#,
+            &n("3"),
+        );
+        let why = fails_in(
+            PROGRAM,
+            &[g.clone(), missing].join("\n"),
+            2,
+            ErrorKind::Unreadable,
+        );
+        assert!(
+            why.contains("1 item steps") && why.contains("0 positions"),
+            "{why}"
+        );
+        let many = r#","target":"item i of grid","positions":[1,2],"from":{"number":"1"}"#;
+        let why = fails_in(
+            PROGRAM,
+            &[g.clone(), set("grid", many, &n("3"))].join("\n"),
+            2,
+            ErrorKind::Unreadable,
+        );
+        assert!(why.contains("2 positions"), "{why}");
+        let low = r#","target":"item i of grid","positions":[0],"from":{"number":"1"}"#;
+        fails_in(
+            PROGRAM,
+            &[g, set("grid", low, &n("3"))].join("\n"),
+            2,
+            ErrorKind::NoFit,
+        );
+    }
+
+    #[test]
+    fn the_nested_positions_case_steps_end_to_end() {
+        let trace = include_str!("../../tests/trace_cases/nested_positions.trace");
+        let t = timeline_in(POSITIONS_PROGRAM, trace).unwrap();
+        let end = replay_to(&t, t.steps.len());
+        let var = |k: &str| {
+            end.frames[0]
+                .vars
+                .iter()
+                .find(|v| v.0 == k)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let Value::List(grid) = var("grid") else {
+            panic!("not a list")
+        };
+        assert_eq!(
+            (&grid[0], &grid[1]),
+            (&numbers(&["1", "8", "3"]), &numbers(&["4", "5", "9"]))
+        );
+        let Value::List(cube) = var("cube") else {
+            panic!("not a list")
+        };
+        let Value::List(second) = &cube[1] else {
+            panic!("not a list")
+        };
+        assert_eq!(second[0], numbers(&["2", "7"]));
+        assert_eq!(second[1], numbers(&["3", "6"]));
+    }
+
     #[test]
     fn an_append_pushes_and_its_undo_pops() {
         let item = |n: u32| format!(r#","item":{n}"#);
@@ -964,6 +1077,69 @@ mod tests {
             panic!("not a set")
         };
         assert_eq!(at.path, vec![Seg::Item(1)]);
+    }
+
+    #[test]
+    fn a_set_in_a_callee_changes_the_callee_frame_only() {
+        let t = timeline(&[
+            &set("n", "", &n("1")),
+            ENTER,
+            &set("n", r#","from":{"number":"21"}"#, &n("5")),
+        ])
+        .unwrap();
+        let end = replay_to(&t, 3);
+        let n = |f: usize| end.frames[f].vars[0].1.clone();
+        assert_eq!((n(0), n(1)), (numbers_of("1"), numbers_of("5")));
+    }
+
+    fn numbers_of(v: &str) -> Value {
+        Value::Number(v.to_string())
+    }
+
+    #[test]
+    fn a_populated_table_is_set_by_item_and_by_field() {
+        let row = |name: &str| {
+            format!(r#"{{"record":"Expense","fields":{{"name":{{"text":"{name}"}}}}}}"#)
+        };
+        let rows = format!(r#","values":{{"list":[{},{}]}}"#, row("Tea"), row("Jam"));
+        let replace = set(
+            "rows",
+            r#","item":2,"from":{"text":"stale"}"#,
+            &row("Cake")[1..row("Cake").len() - 1],
+        );
+        let field = set(
+            "rows",
+            r#","item":1,"field":"name","from":{"text":"stale"}"#,
+            r#""text":"Milk""#,
+        );
+        let t = tables(&[&file(7, "rows", "load", &rows), &replace, &field]).unwrap();
+        let jam = Value::Record {
+            name: "Expense".into(),
+            fields: vec![("name".into(), text("Jam"))],
+        };
+        let old_jam = jam.clone();
+        let tea = Value::Record {
+            name: "Expense".into(),
+            fields: vec![("name".into(), text("Tea"))],
+        };
+        let Change::Set { at, old, .. } = &t.steps[1].changes[1] else {
+            panic!("not a set")
+        };
+        assert_eq!((&at.root, old), (&Root::Table(0), &Some(jam)));
+        let Change::Set { at, old, .. } = &t.steps[2].changes[1] else {
+            panic!("not a set")
+        };
+        assert_eq!(at.path, vec![Seg::Item(1), Seg::Field("name".into())]);
+        assert_eq!(old, &Some(text("Tea")));
+        let Value::List(end) = &replay_to(&t, 3).tables[0].1 else {
+            panic!("not a list")
+        };
+        assert_eq!(end.len(), 2);
+        // Undo is covered by `timeline_in`; the load step ends with both rows.
+        assert_eq!(
+            replay_to(&t, 1).tables[0].1,
+            Value::List(vec![tea, old_jam])
+        );
     }
 
     #[test]
