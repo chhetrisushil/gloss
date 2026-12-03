@@ -1,0 +1,15 @@
+line 2: grid is list of (list of 1, 2), (list of 3, 4)
+line 3: xs is list of 1
+line 4: i is 2
+line 5: x is 3
+line 6: i becomes 1
+line 7: y is 1
+4
+line 7: y is 2
+5
+line 5: x is 4
+line 6: i becomes 1
+line 7: y is 1
+5
+line 7: y is 2
+6
