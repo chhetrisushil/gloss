@@ -922,6 +922,17 @@ fn a_trace_older_than_the_source_is_refused() {
 }
 
 #[test]
+fn a_trace_the_same_age_as_the_source_is_accepted() {
+    let p = stepped("stepsame", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "Wrote x.step.html\n1 step\n"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_trace_that_is_not_text_is_refused() {
     let p = stepped("stepbytes", ONE_SHOW, &[0xff, 0xfe], 10, 10);
     let (code, out, err) = step_web(&p);
@@ -961,4 +972,67 @@ fn a_program_with_a_compile_error_writes_nothing() {
     assert_eq!((code, out.as_str()), (3, ""));
     assert!(!err.is_empty());
     assert!(!p.with_extension("step.html").exists());
+}
+
+#[test]
+fn a_trace_that_ends_in_a_failure_writes_the_page() {
+    let trace = format!(
+        "{SHOW_EVENT}{{\"line\":2,\"event\":\"fail\",\"failure\":1,\"message\":\"boom\"}}\n"
+    );
+    let p = stepped("stepfail", ONE_SHOW, trace.as_bytes(), 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "Wrote x.step.html\n2 steps\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_page_is_written_beside_the_source_and_named() {
+    let p = stepped("steppage", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let (code, _, err) = step_web(&p);
+    assert_eq!(code, 0, "{err}");
+    let page = std::fs::read_to_string(p.with_extension("step.html")).unwrap();
+    assert!(
+        page.starts_with("<!DOCTYPE html>") || page.contains("<html"),
+        "{page:.80}"
+    );
+    let names = leftovers(&p);
+    assert_eq!(names, ["x.gloss", "x.step.html", "x.trace"]);
+}
+
+#[test]
+fn the_page_is_the_same_bytes_every_time() {
+    let p = stepped("stepsamebytes", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    assert_eq!(step_web(&p).0, 0);
+    let first = std::fs::read(p.with_extension("step.html")).unwrap();
+    assert_eq!(step_web(&p).0, 0);
+    assert_eq!(std::fs::read(p.with_extension("step.html")).unwrap(), first);
+}
+
+#[test]
+fn an_empty_trace_gives_a_zero_step_page() {
+    let p = stepped("stepempty", ONE_SHOW, b"", 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "Wrote x.step.html\n0 steps\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_large_trace_prints_its_size() {
+    let trace = SHOW_EVENT.repeat(100_001);
+    let p = stepped("steplarge", ONE_SHOW, trace.as_bytes(), 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!(code, 0, "{err}");
+    let page = std::fs::metadata(p.with_extension("step.html"))
+        .unwrap()
+        .len();
+    assert_eq!(
+        out,
+        format!("Wrote x.step.html\n100001 steps\nthe page is {page} bytes\n")
+    );
 }
