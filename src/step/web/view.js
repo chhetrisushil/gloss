@@ -84,8 +84,17 @@ var GlossView = (function () {
       speedBox.value = String(speed);
       if (playing) startTimer();
     }
+    // Two columns (side by side when the window is wide), each panel under a heading:
+    // source and chart on the left, calls, values, condition and output on the right.
+    var cols = make(app, "div", "columns");
+    var left = make(cols, "div", "column left"), right = make(cols, "div", "column right");
+    function panel(parent, title) {
+      var section = make(parent, "section", "panel");
+      make(section, "h2", "heading", title);
+      return section;
+    }
     // The source: one row per line, a number cell and a text cell, built once.
-    var source = make(app, "ol", "source");
+    var source = make(panel(left, "Source"), "ol", "source");
     source.setAttribute("id", "source");
     var rows = data.source.map(function (line, i) {
       var row = make(source, "li", "row");
@@ -102,11 +111,11 @@ var GlossView = (function () {
       return row;
     }
     // The calls: one row per frame, start first. A click selects the frame; a move clears it (X12).
-    var calls = make(app, "ol", "calls");
+    var calls = make(panel(right, "Calls"), "ol", "calls");
     calls.setAttribute("id", "calls");
     var selected = null;
     // The values: the selected frame (the top one when none is), then the tables.
-    var values = make(app, "div", "values");
+    var values = make(panel(right, "Values"), "div", "values");
     values.setAttribute("id", "values");
     // The item a loop is on in the list at `loc`, or 0: a mark belongs to a list by its exact Loc,
     // path included (P8). A frame's mark is found only while that frame is the one shown.
@@ -121,7 +130,7 @@ var GlossView = (function () {
       return items.sort(function (a, b) { return a - b; });
     }
     // Rust's charts (P10) move in once and show one at a time; the view builds no SVG.
-    var chartBox = make(app, "div", "chartpanel");
+    var chartBox = make(panel(left, "Chart"), "div", "chartpanel");
     chartBox.setAttribute("id", "chart");
     var charts = Object.create(null), shownChart = null, lit = [];
     doc.getElementById("charts").querySelectorAll(".chart").forEach(function (c) {
@@ -159,11 +168,12 @@ var GlossView = (function () {
       }
     }
     // The condition, the output and the failure: text only, redrawn on every move.
-    var cond = make(app, "div", "condition");
+    var cond = make(panel(right, "Condition"), "div", "condition");
     cond.setAttribute("id", "condition");
-    var output = make(app, "pre", "output");
+    var outPanel = panel(right, "Output");
+    var output = make(outPanel, "pre", "output");
     output.setAttribute("id", "output");
-    var failure = make(app, "div", "failure hidden");
+    var failure = make(outPanel, "div", "failure hidden");
     failure.setAttribute("id", "failure");
     function condition() {
       cond.textContent = "";

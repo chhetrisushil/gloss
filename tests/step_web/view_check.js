@@ -155,9 +155,28 @@ const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], 
 
 // The elements the view makes, after checking they carry text and only fixed attributes.
 function parts(app, last) {
-  assert.deepStrictEqual(app.children.map((c) => c.tag),
-    ["p", "p", "div", "ol", "ol", "div", "div", "div", "pre", "div"]);
-  const [label, caption, bar, source, calls, values, chart, cond, output, failure] = app.children;
+  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "div"]);
+  const [label, caption, bar, cols] = app.children;
+  assert.deepStrictEqual(cols.attrs, { class: "columns" });
+  const [left, right] = cols.children;
+  assert.deepStrictEqual([cols.children.length, left.attrs, right.attrs],
+    [2, { class: "column left" }, { class: "column right" }]);
+  // B1/B2: each panel is a section with a heading; source and chart on the left, the rest right.
+  const layout = [[left, [["Source", ["ol"]], ["Chart", ["div"]]]],
+    [right, [["Calls", ["ol"]], ["Values", ["div"]], ["Condition", ["div"]], ["Output", ["pre", "div"]]]]];
+  const found = {};
+  for (const [col, panelList] of layout) {
+    assert.deepStrictEqual(col.children.map((s) => [s.tag, s.attrs]), panelList.map(() => ["section", { class: "panel" }]));
+    col.children.forEach((s, i) => {
+      const [title, tags] = panelList[i];
+      const [h, ...rest] = s.children;
+      assert.deepStrictEqual([h.tag, h.attrs, h.textContent, h.children.length], ["h2", { class: "heading" }, title, 0]);
+      assert.deepStrictEqual(rest.map((c) => c.tag), tags);
+      found[title] = rest;
+    });
+  }
+  const [source] = found.Source, [chart] = found.Chart, [calls] = found.Calls, [values] = found.Values;
+  const [cond] = found.Condition, [output, failure] = found.Output;
   assert.deepStrictEqual(chart.attrs, { class: "chartpanel", id: "chart" });
   assert.deepStrictEqual(cond.attrs, { class: "condition", id: "condition" });
   assert.deepStrictEqual(output.attrs, { class: "output", id: "output" });
@@ -824,7 +843,7 @@ function markupCheck(GlossModel, GlossView) {
   assert.strictEqual(p0.output.textContent, hostile, "the output is the text");
   assert.strictEqual(p0.failure.textContent, "failure 1: <b>y</b>");
   assert.ok(!made.includes("b"), "no element b was created: " + made);
-  assert.deepStrictEqual(made.filter((t) => !["p", "div", "button", "input", "ol", "li", "span", "pre"].includes(t)), []);
+  assert.deepStrictEqual(made.filter((t) => !["p", "div", "button", "input", "ol", "li", "span", "pre", "section", "h2"].includes(t)), []);
 }
 
 // A scheduler that never ticks by itself. It logs every call and refuses a second live timer.
