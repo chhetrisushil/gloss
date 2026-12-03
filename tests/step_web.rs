@@ -351,8 +351,8 @@ fn a_toolbar_that_moves_without_redrawing_is_caught() {
     }
     let msg = mutated_view(
         "loop_list",
-        "      show(to);\n",
-        "      model.step(m, Math.max(0, Math.min(last, to)));\n",
+        "        show(to);\n",
+        "        model.step(m, Math.max(0, Math.min(last, to)));\n",
     );
     assert!(msg.contains("'step 1 of 2'"), "{msg}");
 }

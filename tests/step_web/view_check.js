@@ -34,6 +34,9 @@ function listen(node) {
   };
 }
 
+// Every attempt to write markup, kept because the view's own guard may swallow the throw (R22).
+const markupWrites = [];
+
 function token(c) {
   if (c === "" || /\s/.test(c)) throw new SyntaxError("bad class token: " + JSON.stringify(c));
   return c;
@@ -102,7 +105,7 @@ function element(tag) {
   el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
   // Markup can only be written through these; the view must never touch them.
   for (const name of ["innerHTML", "outerHTML", "insertAdjacentHTML"]) {
-    Object.defineProperty(el, name, { set() { throw new Error("markup written: " + name); },
+    Object.defineProperty(el, name, { set() { markupWrites.push(name); throw new Error("markup written: " + name); },
       get() { throw new Error("markup read: " + name); } });
   }
   return el;
@@ -155,6 +158,7 @@ const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], 
 
 // The elements the view makes, after checking they carry text and only fixed attributes.
 function parts(app, last) {
+  assert.deepStrictEqual(markupWrites, [], "markup written");
   assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "div"]);
   const [label, caption, bar, cols] = app.children;
   assert.deepStrictEqual(cols.attrs, { class: "columns" });
@@ -409,7 +413,10 @@ function walk(app, data, states) {
   const last = data.steps.length;
   const p0 = parts(app, last);
   const at = (p, what = "") => {
-    try { verify(p, p0, data, states); } catch (e) {
+    try {
+      if (markupWrites.length > 0) throw new Error("markup written: " + markupWrites);
+      verify(p, p0, data, states);
+    } catch (e) {
       throw new Error("view differs at position " + p + what + ": " + e.message);
     }
   };
@@ -1037,6 +1044,50 @@ function pageWalk(file, data, states) {
   }
 }
 
+// R22: data that makes the model throw stops the page. The reason is shown, play stops, and no
+// later move, key or jump does anything; data that does not parse leaves the reason in #app.
+function corruptCheck(GlossModel, GlossView, page) {
+  const mk = (...ch) => ({ c: "", d: 0, ch });
+  const data = { source: ["a", "b"], features: [{ name: "start", line: 1 }], tables: [],
+    steps: [mk(["push", { f: "g", c: 1, v: [] }]), mk(["pop", { f: "h", c: 1, v: [] }]),
+      mk(["out", ["late", 0]])] };
+  const sched = fakeScheduler(), { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data, sched);
+  const p = parts(app, 3);
+  p.play.dispatch("click");
+  sched.tick();
+  assert.strictEqual(p.label.textContent, "step 1 of 3");
+  sched.tick();
+  const msg = "the page data is corrupt: the top frame is not the one to remove";
+  const shown = () => [p.failure.textContent, p.failure.classList.contains("hidden"), p.label.textContent,
+    p.play.textContent, sched.live.size];
+  const want = [msg, false, "step 1 of 3", "play", 0];
+  assert.deepStrictEqual(shown(), want, "the error is shown and play stopped");
+  const logged = sched.log.length;
+  p.next.dispatch("click");
+  p.buttons.last.dispatch("click");
+  p.slider.value = "3";
+  p.slider.dispatch("input");
+  p.next.dispatch("keydown", { key: "n" });
+  p.stepbox.value = "3";
+  p.stepbox.dispatch("keydown", { key: "Enter" });
+  p.play.dispatch("click");
+  press(p.slider, " ");
+  assert.deepStrictEqual(shown(), want, "later moves do nothing");
+  assert.strictEqual(sched.log.length, logged, "no timer was started");
+  assert.strictEqual(p.output.children.length, 0, "the later output line is not drawn");
+  // Data that does not parse at all: the page's own scripts leave the reason in #app.
+  const html = fs.readFileSync(page, "utf8");
+  const scripts = html.split("<script>").slice(1).map((s) => s.slice(0, s.indexOf("</script>")));
+  for (const bad of ["{not json", ""]) {
+    const d = fakeDocument(bad, loadCharts(html));
+    const context = vm.createContext({ document: d.doc, structuredClone, setInterval() {}, clearInterval() {} });
+    for (const code of scripts) vm.runInContext(code, context);
+    assert.ok(d.app.textContent.startsWith("the page data is corrupt: "), JSON.stringify(d.app.textContent));
+    assert.strictEqual(d.app.children.length, 0);
+  }
+}
+
 function main() {
   const [dataFile, statesFile, page, modelFile, viewFile] = process.argv.slice(2);
   assert.ok(dataFile && statesFile && page,
@@ -1060,6 +1111,7 @@ function main() {
   textPanelsCheck(GlossModel, GlossView);
   markupCheck(GlossModel, GlossView);
   playCheck(GlossModel, GlossView);
+  corruptCheck(GlossModel, GlossView, page);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);
