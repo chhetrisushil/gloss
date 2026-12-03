@@ -98,10 +98,8 @@ fn change(out: &mut String, c: &Change) {
 impl Timeline {
     /// The page's data, compact. The size grows with the steps and the changed spots, never
     /// with a snapshot of the model per step.
-    pub fn data_json(&self, title: &str) -> String {
-        let mut o = String::from("{\"title\":");
-        string(&mut o, title);
-        o.push_str(",\"source\":[");
+    pub fn data_json(&self) -> String {
+        let mut o = String::from("{\"source\":[");
         for (i, line) in self.source.iter().enumerate() {
             if i > 0 {
                 o.push(',');
@@ -131,7 +129,7 @@ impl Timeline {
             }
             o.push_str("{\"c\":");
             string(&mut o, &s.caption);
-            let _ = write!(o, ",\"l\":{},\"d\":{},\"ch\":[", s.line, s.depth);
+            let _ = write!(o, ",\"d\":{},\"ch\":[", s.depth);
             for (j, c) in s.changes.iter().enumerate() {
                 if j > 0 {
                     o.push(',');
@@ -168,8 +166,8 @@ mod tests {
 
     #[test]
     fn the_data_for_a_small_program_is_exact() {
-        let data = timeline(ASK, ASK_TRACE).data_json("t.gloss");
-        let want = r#"{"title":"t.gloss","source":["feature start","  ask \"Name?\" into who","  set who to \"Ann\""],"features":[{"name":"start","line":1}],"tables":[],"steps":[{"c":"Name?","l":2,"d":0,"ch":[["line",[1,"start",0],[2,"start",0]],["out",["Name?",0]]]},{"c":"line 2: the answer \"Bo\" goes into who","l":2,"d":0,"ch":[["line",[2,"start",0],[2,"start",0]],["set",[["f",0],"who",[]],null,{"text":"Bo"}],["out",["Bo",1]]]}]}"#;
+        let data = timeline(ASK, ASK_TRACE).data_json();
+        let want = r#"{"source":["feature start","  ask \"Name?\" into who","  set who to \"Ann\""],"features":[{"name":"start","line":1}],"tables":[],"steps":[{"c":"Name?","d":0,"ch":[["line",[1,"start",0],[2,"start",0]],["out",["Name?",0]]]},{"c":"line 2: the answer \"Bo\" goes into who","d":0,"ch":[["line",[2,"start",0],[2,"start",0]],["set",[["f",0],"who",[]],null,{"text":"Bo"}],["out",["Bo",1]]]}]}"#;
         assert_eq!(data, want);
     }
 
@@ -299,8 +297,9 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/step_cases");
         let read = |e: &str| std::fs::read_to_string(dir.join(format!("show_markup.{e}"))).unwrap();
         let t = timeline(&read("gloss"), &read("trace"));
-        let j = safe(&t.data_json("a</script>&.gloss"));
-        assert_eq!(dig(&j, &["title"]), &text("a</script>&.gloss"));
+        let j = safe(&t.data_json());
+        // The data holds no title: the page's title goes through html_escape alone.
+        assert!(matches!(&j, Json::Object(o) if o.iter().all(|(k, _)| k != "title")));
         assert_eq!(dig(&j, &["steps", "0", "c"]), &text(hostile));
         assert_eq!(
             dig(&j, &["steps", "0", "ch", "1", "1", "0"]),
@@ -310,7 +309,7 @@ mod tests {
         let nasty = "</script><!-- & -->";
         let program = format!("feature start\n  show \"{nasty}\"\n");
         let trace = format!(r#"{{"line":2,"event":"show","text":"{nasty}"}}"#);
-        let j = safe(&timeline(&program, &trace).data_json("x"));
+        let j = safe(&timeline(&program, &trace).data_json());
         assert_eq!(
             dig(&j, &["source", "1"]),
             &text(&format!("  show \"{nasty}\""))
@@ -328,7 +327,7 @@ mod tests {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let trace = std::fs::read_to_string(path.with_extension("trace")).unwrap();
                 let t = timeline(&text, &trace);
-                let j = safe(&t.data_json("c.gloss"));
+                let j = safe(&t.data_json());
                 let Json::Array(steps) = dig(&j, &["steps"]) else {
                     panic!("steps is not an array");
                 };
@@ -336,13 +335,17 @@ mod tests {
                 for (i, s) in t.steps.iter().enumerate() {
                     let at = |key: &str| dig(&j, &["steps", &i.to_string(), key]).clone();
                     assert_eq!(at("c"), self::text(&s.caption), "{path:?} step {i}");
-                    assert_eq!(at("l"), Json::Int(s.line.into()), "{path:?} step {i}");
+                    let Json::Object(keys) = dig(&j, &["steps", &i.to_string()]) else {
+                        panic!("a step is not an object");
+                    };
+                    let keys: Vec<&str> = keys.iter().map(|(k, _)| k.as_str()).collect();
+                    assert_eq!(keys, ["c", "d", "ch"], "{path:?} step {i}");
                     assert_eq!(at("d"), Json::Int(s.depth as i64), "{path:?} step {i}");
                 }
                 seen += 1;
             }
         }
-        assert!(seen >= 11, "only {seen} step cases");
+        assert!(seen >= 12, "only {seen} step cases");
     }
 
     #[test]
@@ -356,7 +359,7 @@ mod tests {
             tables,
             source,
         };
-        assert!(t.data_json("x").contains(r#""tables":["a","b"]"#));
+        assert!(t.data_json().contains(r#""tables":["a","b"]"#));
     }
 
     fn growing() -> Timeline {
@@ -393,7 +396,7 @@ mod tests {
         let mut list = String::new();
         let items = (0..2100).map(|i| n(&i.to_string())).collect();
         value(&mut list, &Value::List(items));
-        let data = t.data_json("g");
+        let data = t.data_json();
         // The list once, plus a small record per step; a snapshot per step is about 50 times.
         assert!(
             data.len() < 2 * (list.len() + 100 * 100),
