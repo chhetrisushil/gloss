@@ -9,7 +9,8 @@ use crate::ast::{Expr, ExprKind};
 use crate::check::rules::target_text;
 use crate::check::{NameKind, Ty};
 use crate::diag::Diagnostic;
-use crate::ir::{Data, Function, Global, Inst, Module, Prim, Reg};
+use crate::ir::{Data, Function, Global, Inst, IntOp, Module, Prim, Reg};
+use crate::number::SCALE;
 use crate::runtime::json_escape_host;
 use crate::runtime::trace_state::{ESCAPING, OPEN};
 use crate::source::Source;
@@ -443,15 +444,56 @@ impl Lowerer<'_> {
 
     /// Writes the `loop` event of the `for each` on `line`: the loop variable `var` of type
     /// `ty`, whose value is in slot `value`, and the turn number held in slot `turn`.
-    pub(super) fn loop_event(&mut self, line: u32, var: &str, ty: &Ty, (turn, value): (u32, u32)) {
+    /// `steps` holds the whole position of each item step of the walked list's path (see
+    /// `walk_positions`).
+    pub(super) fn loop_event(
+        &mut self,
+        line: u32,
+        var: &str,
+        ty: &Ty,
+        (turn, value): (u32, u32),
+        steps: &[u32],
+    ) {
         self.ev_open(line, "loop");
         self.ev_key("name");
         self.ev_fixed_text(var);
         self.ev_key("turn");
         self.ev_int_from_slot(turn);
+        self.ev_positions(steps);
         self.ev_key("value");
         self.ev_value_from_slot(value, ty);
         self.ev_close();
+    }
+
+    /// In a trace build, when `list` is a path (a name, a field of a path or an item of a path)
+    /// with item steps: works out each step's whole position once, outermost first, into hidden
+    /// slots that live as long as the loop's statement. They are read from the slots `fix_walk`
+    /// fixed (or the literal), so they are the positions the walk uses, and a later change to a
+    /// variable in a position does not change them. Gives no slots in any other case.
+    pub(super) fn walk_positions(&mut self, list: &Expr) -> Result<Vec<u32>, Diagnostic> {
+        if self.mode != Mode::Trace || !self.walk_root(list).1 {
+            return Ok(Vec::new());
+        }
+        let mut positions = Vec::new();
+        let mut at = list;
+        while let ExprKind::Paren(of) | ExprKind::FieldOf { of, .. } | ExprKind::ItemOf { of, .. } =
+            &at.kind
+        {
+            if let ExprKind::ItemOf { position, .. } = &at.kind {
+                positions.push(&**position);
+            }
+            at = &**of;
+        }
+        let mut slots = Vec::new();
+        for position in positions.into_iter().rev() {
+            self.expr(position)?;
+            self.emit(Inst::Const(Reg::B, SCALE));
+            self.emit(Inst::Int(IntOp::Div));
+            let slot = self.new_temp();
+            self.emit(Inst::StoreSlot(slot, Reg::A));
+            slots.push(slot);
+        }
+        Ok(slots)
     }
 
     /// Writes the `enter` event of a call of `feature` whose input values are in the slots

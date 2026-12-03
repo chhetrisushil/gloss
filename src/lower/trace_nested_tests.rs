@@ -200,3 +200,88 @@ fn appending_to_a_loop_variable_names_no_target() {
         "{\"line\":4,\"event\":\"set\",\"name\":\"row\",\"item\":2,\"to\":{\"number\":\"0\"}}";
     assert_eq!(ev, want, "{out}");
 }
+
+/// The `loop` events of a trace of `text`, each cut off before its `value`.
+fn walks(text: &str) -> Vec<String> {
+    let out = traced(text);
+    let cut = |l: &str| l.split(",\"value\"").next().unwrap().to_string();
+    let loops: Vec<String> = out
+        .lines()
+        .filter(|l| l.contains("\"loop\""))
+        .map(cut)
+        .collect();
+    assert!(!loops.is_empty(), "{out}");
+    loops
+}
+
+const CUBE: &str = "feature make\n  give list of 1, 2\n\nfeature rows\n  give list of (list of 1, 2)\n\nrecord R\n  xs as list of number\n\n\
+                    feature start\n  set cube to list of (list of (list of 1, 2), (list of 3, 4))\n  \
+                    set i to 2\n  set xs to list of 5, 6\n  set r to R with xs (list of 7, 8)\n  \
+                    set rs to list of r, r\n";
+
+fn line(n: u32, turn: u32, name: &str, positions: &str) -> String {
+    format!("{{\"line\":{n},\"event\":\"loop\",\"name\":\"{name}\",\"turn\":{turn}{positions}")
+}
+
+#[test]
+fn a_loop_over_an_item_records_its_name_position() {
+    let got = walks(&format!(
+        "{CUBE}  for each c in item i of item 1 of cube\n    show c\n"
+    ));
+    let want = [
+        line(16, 1, "c", ",\"positions\":[1,2]"),
+        line(16, 2, "c", ",\"positions\":[1,2]"),
+    ];
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_parenthesised_position_is_recorded_as_evaluated() {
+    let got = walks(&format!(
+        "{CUBE}  for each c in item (count of xs) of item 1 of cube\n    show c\n"
+    ));
+    assert_eq!(got[0], line(16, 1, "c", ",\"positions\":[1,2]"));
+}
+
+#[test]
+fn a_nested_list_writes_the_outer_position_first() {
+    let text = format!("{CUBE}  for each c in item 2 of item 1 of cube\n    show c\n");
+    assert_eq!(walks(&text)[0], line(16, 1, "c", ",\"positions\":[1,2]"));
+    let text = format!("{CUBE}  for each c in item 1 of item 1 of cube\n    show c\n");
+    assert_eq!(walks(&text)[1], line(16, 2, "c", ",\"positions\":[1,1]"));
+}
+
+#[test]
+fn a_field_path_without_an_item_step_has_no_positions() {
+    let got = walks(&format!("{CUBE}  for each x in xs of r\n    show x\n"));
+    assert_eq!(got[0], line(16, 1, "x", ""));
+    let got = walks(&format!(
+        "{CUBE}  for each x in xs of item 2 of rs\n    show x\n"
+    ));
+    assert_eq!(got[0], line(16, 1, "x", ",\"positions\":[2]"));
+}
+
+#[test]
+fn a_call_result_and_a_range_have_no_positions() {
+    let got = walks(&format!("{CUBE}  for each x in make\n    show x\n"));
+    assert_eq!(got[0], line(16, 1, "x", ""));
+    let got = walks(&format!(
+        "{CUBE}  for each x in item 1 of rows\n    show x\n"
+    ));
+    assert_eq!(got[0], line(16, 1, "x", ""));
+    let got = walks(&format!("{CUBE}  for each x from 1 to 2\n    show x\n"));
+    assert_eq!(got[0], line(16, 1, "x", ""));
+}
+
+#[test]
+fn positions_stay_the_walked_values_when_a_variable_changes() {
+    let text = format!("{CUBE}  for each c in item i of item 1 of cube\n    set i to 1\n");
+    let got = walks(&text);
+    assert_eq!(
+        got,
+        [
+            line(16, 1, "c", ",\"positions\":[1,2]"),
+            line(16, 2, "c", ",\"positions\":[1,2]")
+        ]
+    );
+}

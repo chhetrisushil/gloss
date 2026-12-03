@@ -428,6 +428,7 @@ impl Lowerer<'_> {
         let at = self.new_temp();
         let mark = self.pending.len();
         let path = self.fix_walk(list)?;
+        let steps = self.walk_positions(list)?;
         self.emit(Inst::Const(Reg::A, 0));
         self.emit(Inst::StoreSlot(at, Reg::A));
         let (top, next, exit) = (self.new_label(), self.new_label(), self.new_label());
@@ -458,7 +459,7 @@ impl Lowerer<'_> {
             self.emit(Inst::LoadSlot(Reg::A, self.slots[var]));
             self.load_a();
             self.emit(Inst::StoreSlot(value, Reg::A));
-            self.loop_event(line, var, &item, (turn, value));
+            self.loop_event(line, var, &item, (turn, value), &steps);
         }
         let walk = Walk {
             list: list.clone(),
