@@ -183,6 +183,23 @@ fn the_css_has_a_dark_scheme_and_a_sticky_toolbar() {
     assert!(rule(".chartpanel {").contains("overflow: auto"));
     assert!(rule(".toolbar {").contains("flex-wrap: wrap"));
     assert!(rule(":root {").contains("color-scheme: light dark"));
+    // B2: two columns at wide widths only; the base layout is one column.
+    let wide = &css[css
+        .find("@media (min-width: 70rem)")
+        .expect("a wide-window rule")..];
+    let wide = &wide[..wide.find("\n}").unwrap()];
+    assert!(
+        wide.contains(".columns {") && wide.contains("display: grid"),
+        "{wide}"
+    );
+    assert!(
+        wide.contains("grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)"),
+        "{wide}"
+    );
+    assert!(
+        !css[..css.find("@media").unwrap()].contains("grid"),
+        "grid outside the query"
+    );
     // The dark block holds real declarations: a page colour, a current row and a lit chart frame.
     let dark = &css[css.find("@media (prefers-color-scheme: dark)").unwrap()..];
     let decl = |sel: &str, prop: &str| {
