@@ -902,10 +902,24 @@ function playCheck(GlossModel, GlossView) {
   for (let i = 0; i < 12; i++) press(p.slider, "+");
   assert.deepStrictEqual([p.speed.value, sched.log.slice(-1)[0]], ["10", ["set", 100]]);
   assert.strictEqual(sched.live.size, 1);
+  // Where floor and round differ: 1000 / 6 is 166.67, so 167. An empty or odd value is ignored.
+  speed(6);
+  assert.deepStrictEqual(sched.log.slice(-2), [["clear"], ["set", 167]]);
+  const kept = sched.log.length;
+  for (const bad of ["", "abc"]) {
+    p.speed.value = bad;
+    p.speed.dispatch("input");
+  }
+  assert.strictEqual(sched.log.length, kept, "a NaN speed changes nothing");
+  press(p.slider, "+");
+  assert.deepStrictEqual(sched.log.slice(-1), [["set", 143]]);
   // Space toggles; elsewhere it is prevented (no scroll). On a button the browser's click
   // toggles, and the key itself must not, or one press would toggle twice.
   ({ sched, p } = make());
   assert.ok(press(p.slider, " ").defaultPrevented);
+  assert.deepStrictEqual([p.play.textContent, sched.log], ["pause", [["set", 200]]]);
+  // A held space (auto-repeat) is prevented but toggles nothing.
+  assert.ok(press(p.slider, " ", { repeat: true }).defaultPrevented);
   assert.deepStrictEqual([p.play.textContent, sched.log], ["pause", [["set", 200]]]);
   assert.ok(press(p.source, " ").defaultPrevented);
   assert.deepStrictEqual([p.play.textContent, sched.log], ["play", [["set", 200], ["clear"]]]);
@@ -921,6 +935,30 @@ function playCheck(GlossModel, GlossView) {
     assert.ok(!press(p.stepbox, key).defaultPrevented);
     assert.strictEqual(sched.log.length, was);
   }
+  // Ticks over tables redraw exactly what `next` does: the same text, the same boxes replaced.
+  const num = (n) => ({ list: [{ number: String(n) }] });
+  const set = (at, name, v) => ["set", [at, name, []], at[0] === "t" ? { list: [] } : null, v];
+  const mk = (...ch) => ({ c: "", l: 1, d: 0, ch });
+  const tdata = { ...data, tables: ["A", "B"], steps: [mk(set(["f", 0], "x", { number: "1" })),
+    mk(set(["t", 0], "A", num(1))), mk(set(["t", 1], "B", num(2))), mk(set(["f", 0], "x", { number: "3" }))] };
+  const run = (move) => {
+    const s = fakeScheduler(), d = fakeDocument("");
+    GlossView.mount(d.doc, GlossModel, tdata, s);
+    const q = parts(d.app, 4);
+    let before = q.values.children.slice(1);
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      move(q, s);
+      const now = q.values.children.slice(1);
+      seen.push([q.values.textContent, q.label.textContent, now.map((b, k) => b !== before[k])]);
+      before = now;
+    }
+    return seen;
+  };
+  const viaNext = run((q) => q.next.dispatch("click"));
+  const viaTicks = run((q, s) => { if (s.live.size === 0) q.play.dispatch("click"); s.tick(); });
+  assert.deepStrictEqual(viaTicks, viaNext);
+  assert.deepStrictEqual(viaNext.map((s) => s[2]), [[false, false], [true, false], [false, true], [false, false]]);
   // A trace with no steps has nothing to play.
   const e = fakeScheduler(), fd = fakeDocument("");
   GlossView.mount(fd.doc, GlossModel, { ...data, steps: [] }, e);
@@ -960,8 +998,13 @@ function pageWalk(file, data, states) {
   // A browser has structuredClone, which the model needs; a bare vm context does not.
   // The page's own mount line takes the context's timers: a fake, so no real interval can start.
   const sched = fakeScheduler();
-  const context = vm.createContext({ document: doc, structuredClone, setInterval: sched.setTimer,
-    clearInterval: sched.clearTimer });
+  // As in a browser, they throw "Illegal invocation" when called as a method of another object.
+  const bound = (fn) => function (...a) {
+    if (this !== undefined && this !== context) throw new TypeError("Illegal invocation");
+    return fn(...a);
+  };
+  const context = vm.createContext({ document: doc, structuredClone, setInterval: bound(sched.setTimer),
+    clearInterval: bound(sched.clearTimer) });
   for (const code of scripts) vm.runInContext(code, context);
   assert.deepStrictEqual(JSON.parse(dataText), data, "the page carries the case's data");
   walk(app, doc, data, states);
