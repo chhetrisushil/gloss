@@ -300,6 +300,9 @@ impl Builder<'_> {
             Event::Leave { feature, .. } => self.leave(&mut changes, line, &feature)?,
             Event::Show { text, .. } => {
                 self.at_top(&mut changes, line)?;
+                // The caption is the shown text exactly (R29); only the narrator's own
+                // sentences are trimmed.
+                caption = text.clone();
                 let out = OutLine {
                     text,
                     answer: false,
@@ -372,8 +375,8 @@ impl Builder<'_> {
             } => {
                 self.at_top(&mut changes, line)?;
                 // The narrator writes the failure to its error stream as `line N: failure F:
-                // MESSAGE`; the caption is the message, trimmed like the others (R2).
-                caption = message.trim().to_string();
+                // MESSAGE`; the caption is the message exactly (R29).
+                caption = message.clone();
                 self.emit(&mut changes, Change::Fail(Failure { failure, message }))?;
             }
             Event::Set {
@@ -1067,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fail_sets_the_failure_and_its_caption_is_the_trimmed_message() {
+    fn a_fail_sets_the_failure_and_its_caption_is_the_exact_message() {
         let fail = r#"{"line":8,"event":"fail","failure":4,"message":" no "}"#;
         let t = tables(&[fail]).unwrap();
         let failure = Failure {
@@ -1075,7 +1078,15 @@ mod tests {
             message: " no ".to_string(),
         };
         assert_eq!(replay_to(&t, 1).fail, Some(failure));
-        assert_eq!(t.steps[0].caption, "no");
+        assert_eq!(t.steps[0].caption, " no ");
+    }
+
+    #[test]
+    fn a_show_caption_is_the_exact_text_with_its_edge_spaces() {
+        let show = r#"{"line":8,"event":"show","text":"  total \n"}"#;
+        let t = tables(&[show]).unwrap();
+        assert_eq!(t.steps[0].caption, "  total \n");
+        assert_eq!(replay_to(&t, 1).output[0].text, "  total \n");
     }
 
     fn set(name: &str, extra: &str, to: &str) -> String {

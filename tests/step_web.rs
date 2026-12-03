@@ -9,7 +9,25 @@ use std::process::{Command, Output};
 
 use run_support::TempDir;
 
-include!("step_sweep.inc");
+/// `trace_sweep.inc` is shared with harnesses that use the deep case; this one does not.
+#[allow(dead_code)]
+mod sweep {
+    use std::path::{Path, PathBuf};
+
+    include!("trace_sweep.inc");
+
+    pub const MIN_CASES: usize = MIN_TRACE_CASES;
+
+    pub fn sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
+        trace_sweep(dir)
+    }
+}
+use sweep::{MIN_CASES as MIN_TRACE_CASES, sweep as trace_sweep};
+
+/// Every trace case's program: the JS twin and the view must agree with Rust on all of them (M1).
+fn trace_cases() -> Vec<PathBuf> {
+    trace_sweep(&root().join("tests/trace_cases")).unwrap()
+}
 
 #[derive(Debug, PartialEq)]
 enum NodePolicy {
@@ -165,11 +183,11 @@ fn a_wrong_mount_line_in_the_page_is_caught() {
 }
 
 #[test]
-fn every_step_case_runs_forwards_and_back_under_node() {
+fn every_trace_case_runs_forwards_and_back_under_node() {
     if !node_runs() {
         return;
     }
-    let cases = step_case_sweep(&root().join("tests/step_cases")).unwrap();
+    let cases = trace_cases();
     let mut ran = 0;
     let mut failures = Vec::new();
     for program in &cases {
@@ -182,15 +200,15 @@ fn every_step_case_runs_forwards_and_back_under_node() {
         ran += 1;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(ran >= MIN_STEP_CASES, "only {ran} step cases ran");
+    assert!(ran >= MIN_TRACE_CASES, "only {ran} trace cases ran");
 }
 
 #[test]
-fn every_step_case_renders_its_source_panel_under_node() {
+fn every_trace_case_renders_its_page_under_node() {
     if !node_runs() {
         return;
     }
-    let cases = step_case_sweep(&root().join("tests/step_cases")).unwrap();
+    let cases = trace_cases();
     let mut failures = Vec::new();
     for (ran, program) in cases.iter().enumerate() {
         let dir = TempDir::new(&format!("step-web-view-{ran}"));
@@ -202,8 +220,8 @@ fn every_step_case_renders_its_source_panel_under_node() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
-        cases.len() >= MIN_STEP_CASES,
-        "only {} step cases ran",
+        cases.len() >= MIN_TRACE_CASES,
+        "only {} trace cases ran",
         cases.len()
     );
 }

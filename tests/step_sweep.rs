@@ -92,13 +92,14 @@ fn check(case: &Path) -> Result<(), String> {
             return Err(format!("step {}: depth {got}, events say {depth}", i + 1));
         }
         let (want, line) = match &event {
-            Event::Fail { line, message, .. } => (message.trim().to_string(), *line),
+            // A fail caption is the message and a show caption the text, exactly (R29).
+            Event::Fail { line, message, .. } => (message.clone(), *line),
+            Event::Show { line, text, .. } => (text.clone(), *line),
             Event::Set { line, .. }
             | Event::Check { line, .. }
             | Event::Loop { line, .. }
             | Event::Enter { line, .. }
             | Event::Leave { line, .. }
-            | Event::Show { line, .. }
             | Event::Ask { line, .. }
             | Event::File { line, .. } => {
                 let said = String::from_utf8(out).map_err(|e| format!("narrator text: {e}"))?;
