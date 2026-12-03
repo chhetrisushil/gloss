@@ -468,7 +468,46 @@ impl Builder<'_> {
         } else {
             self.model.value(&at).cloned()
         };
-        self.emit(changes, Change::Set { at, old, new })
+        let alias = self.alias(&at);
+        let change = Change::Set {
+            at,
+            old,
+            new: new.clone(),
+        };
+        self.emit(changes, change)?;
+        if let Some(at) = alias {
+            let old = self.model.value(&at).cloned();
+            self.emit(changes, Change::Set { at, old, new })?;
+        }
+        Ok(())
+    }
+
+    /// The other name of what `at` changes (P8): a loop variable stands for the walked list's
+    /// item at the current turn. A change through one is a change through the other, once.
+    fn alias(&self, at: &Loc) -> Option<Loc> {
+        let top = Root::Frame(self.open());
+        self.open[self.open()].iter().rev().find_map(|l| {
+            let list = l.list.as_ref()?;
+            let mut item = list.path.clone();
+            item.push(Seg::Item(l.turn));
+            if at.root == top && at.name == l.var {
+                item.extend(at.path.iter().cloned());
+                let (root, name) = (list.root.clone(), list.name.clone());
+                return Some(Loc {
+                    root,
+                    name,
+                    path: item,
+                });
+            }
+            let inside = at.root == list.root && at.name == list.name;
+            inside
+                .then(|| at.path.strip_prefix(item.as_slice()))?
+                .map(|rest| Loc {
+                    root: top.clone(),
+                    name: l.var.clone(),
+                    path: rest.to_vec(),
+                })
+        })
     }
 
     fn enter(
@@ -1756,5 +1795,86 @@ mod tests {
         assert_eq!(both(9), [(1, 1)]);
         assert_eq!(both(10), [(1, 2)]);
         assert_eq!(both(12), []);
+    }
+
+    fn at(name: &str, path: Vec<Seg>) -> Loc {
+        let name = name.to_string();
+        Loc {
+            root: Root::Frame(0),
+            name,
+            path,
+        }
+    }
+
+    fn int(n: i64) -> Option<Value> {
+        Some(Value::Number(n.to_string()))
+    }
+
+    #[test]
+    fn a_set_through_the_loop_variable_changes_the_walked_item_too() {
+        let program = include_str!("../../tests/trace_cases/set_field_in_loop.gloss");
+        let trace = include_str!("../../tests/trace_cases/set_field_in_loop.trace");
+        let t = timeline_in(program, trace.trim_end()).unwrap();
+        let amount = |p: usize, n: usize| {
+            let path = vec![Seg::Item(n), Seg::Field("amount".to_string())];
+            replay_to(&t, p).value(&at("expenses", path)).cloned()
+        };
+        // Turn 1 sets 12 through `e`: the list's item 1 changes on the same step.
+        assert_eq!((amount(3, 1), amount(3, 2)), (int(12), int(3)));
+        assert_eq!((amount(5, 1), amount(5, 2)), (int(12), int(12)));
+        let [_, _, Change::Set { old, .. }] = &t.steps[2].changes[..] else {
+            panic!("not line, set, set")
+        };
+        assert_eq!(*old, int(10));
+    }
+
+    // The language forbids changing a walked list inside its loop, so the next two traces are
+    // written by hand: the builder only follows what the events say.
+    #[test]
+    fn a_change_of_the_walked_item_by_position_changes_the_loop_variable() {
+        let program = include_str!("../../tests/trace_cases/set_field_in_loop.gloss");
+        let real = include_str!("../../tests/trace_cases/set_field_in_loop.trace");
+        let by = |n: i64, from: i64, to: i64| {
+            format!(
+                r#"{{"line":8,"event":"set","name":"expenses","item":{n},"field":"amount","from":{{"number":"{from}"}},"to":{{"number":"{to}"}}}}"#
+            )
+        };
+        let mut trace: Vec<String> = real.lines().take(2).map(String::from).collect();
+        trace.extend([by(1, 10, 12), by(2, 3, 5)]);
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        let amount = |p: usize| {
+            let path = vec![Seg::Field("amount".to_string())];
+            replay_to(&t, p).value(&at("e", path)).cloned()
+        };
+        assert_eq!(
+            (amount(2), amount(3), amount(4)),
+            (int(10), int(12), int(12))
+        );
+        // Item 2 is not the walked one: one set, and the variable is not touched.
+        assert_eq!((t.steps[2].changes.len(), t.steps[3].changes.len()), (3, 2));
+    }
+
+    #[test]
+    fn a_change_inside_the_walked_item_of_a_nested_list_changes_the_loop_variable() {
+        let sets = [
+            r#"{"line":2,"event":"set","name":"grid","to":{"list":[{"list":[{"number":"1"},{"number":"2"}]},{"list":[{"number":"3"},{"number":"4"}]}]}}"#,
+            r#"{"line":3,"event":"set","name":"xs","to":{"list":[{"number":"1"}]}}"#,
+        ];
+        // The loop walks item i of grid with i at 2, so its list is item 2 of grid.
+        let cell = r#"{"line":6,"event":"set","name":"grid","target":"item k of item i of grid","positions":[2,1],"from":{"number":"3"},"to":{"number":"9"}}"#;
+        let trace = [
+            sets[0].to_string(),
+            sets[1].to_string(),
+            put(4, "i", 2),
+            lp(5, "x", 1, r#","positions":[2]"#, 3),
+            cell.to_string(),
+        ];
+        let t = timeline_in(POSITIONS, &trace.join("\n")).unwrap();
+        // Turn 1 walks item 1 of item 2, so that cell is the loop variable.
+        assert_eq!(replay_to(&t, 4).value(&at("x", vec![])).cloned(), int(3));
+        assert_eq!(replay_to(&t, 5).value(&at("x", vec![])).cloned(), int(9));
+        let path = vec![Seg::Item(2), Seg::Item(1)];
+        assert_eq!(replay_to(&t, 5).value(&at("grid", path)).cloned(), int(9));
+        assert_eq!(t.steps[4].changes.len(), 3);
     }
 }
