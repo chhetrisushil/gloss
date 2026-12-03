@@ -81,6 +81,13 @@ function element(tag) {
     el.children.push(c);
     return c;
   };
+  el.removeChild = (c) => {
+    const at = el.children.indexOf(c);
+    assert.ok(at >= 0, "removeChild: a known child");
+    el.children.splice(at, 1);
+    c.parent = null;
+    return c;
+  };
   el.replaceChild = (c, old) => {
     const at = el.children.indexOf(old);
     assert.ok(at >= 0 && !c.parent, "replaceChild: a known child, a new one");
@@ -1044,6 +1051,45 @@ function pageWalk(file, data, states) {
   }
 }
 
+// P19: the output panel keeps the line elements it has. A move adds or removes lines at the end
+// only, so an existing line is the same node after a move, forwards or back, and a jump.
+function outputIdentityCheck(GlossModel, GlossView) {
+  const mk = (...ch) => ({ c: "", d: 0, ch });
+  const data = { source: ["a"], features: [{ name: "start", line: 1 }], tables: [],
+    steps: [mk(["out", ["one", 0]]), mk(["out", ["two", 1]]), mk(["fail", [1, "boom"]]), mk(),
+      mk(["out", ["three", 0]])] };
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  const p = parts(app, 5);
+  const go = (n) => { p.slider.value = String(n); p.slider.dispatch("input"); };
+  const lines = () => p.output.children.slice();
+  const texts = () => lines().map((s) => s.textContent);
+  p.next.dispatch("click");
+  const [one] = lines();
+  p.next.dispatch("click");
+  const [one2, two] = lines();
+  assert.ok(one2 === one, "the first line is the same node after a move");
+  p.next.dispatch("click");
+  p.next.dispatch("click");
+  assert.ok(lines()[0] === one && lines()[1] === two, "a failure and a quiet step keep the lines");
+  assert.strictEqual(p.failure.textContent, "failure 1: boom");
+  p.next.dispatch("click");
+  assert.ok(lines()[0] === one && lines()[1] === two, "a new line keeps the old ones");
+  assert.deepStrictEqual(texts(), ["one", "two", "three"]);
+  p.back.dispatch("click");
+  p.back.dispatch("click");
+  p.back.dispatch("click");
+  assert.deepStrictEqual([lines().length, lines()[0] === one, lines()[1] === two, p.failure.textContent],
+    [2, true, true, ""], "going back drops from the end");
+  p.back.dispatch("click");
+  assert.ok(lines().length === 1 && lines()[0] === one, "going back over a line removes it");
+  go(5);
+  assert.ok(lines()[0] === one, "a jump keeps the lines it can");
+  assert.deepStrictEqual(texts(), ["one", "two", "three"]);
+  go(0);
+  assert.deepStrictEqual(texts(), []);
+}
+
 // R22: data that makes the model throw stops the page. The reason is shown, play stops, and no
 // later move, key or jump does anything; data that does not parse leaves the reason in #app.
 function corruptCheck(GlossModel, GlossView, page) {
@@ -1112,6 +1158,7 @@ function main() {
   markupCheck(GlossModel, GlossView);
   playCheck(GlossModel, GlossView);
   corruptCheck(GlossModel, GlossView, page);
+  outputIdentityCheck(GlossModel, GlossView);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
   console.log("frames most " + most);
