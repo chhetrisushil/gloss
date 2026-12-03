@@ -1,0 +1,4 @@
+body { font-family: system-ui, sans-serif; margin: 1rem; }
+#app { max-width: 60rem; }
+.caption { margin: 0.5rem 0; }
+.chart[hidden] { display: none; }
