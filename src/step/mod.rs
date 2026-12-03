@@ -1,6 +1,7 @@
 //! The step engine: the model a trace is replayed into, and the changes that move it.
 
 mod build;
+mod data;
 mod dump;
 mod json;
 pub mod model;
