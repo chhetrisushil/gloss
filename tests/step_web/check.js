@@ -175,6 +175,18 @@ function compare(dataFile, statesFile) {
     differs(p, "over", GlossModel.over(data, p), want.over[p]);
     differs(p, "out", GlossModel.out(data, p), want.out[p]);
   }
+  // A single jump over every position gives the same states as walking.
+  GlossModel.step(m, n);
+  differs(n, "jump forward", GlossModel.dump(m.state), want.states[n]);
+  GlossModel.step(m, 0);
+  differs(0, "jump back", GlossModel.dump(m.state), want.states[0]);
+  // P3 clamps a position past the end to n and one before the start to 0.
+  const clamps = [[n + 5, n], [-1, 0]];
+  for (const [at, as] of clamps) {
+    differs(at, "depth clamp", GlossModel.depthAt(data, at), want.depth[as]);
+    differs(at, "over clamp", GlossModel.over(data, at), want.over[as]);
+    differs(at, "out clamp", GlossModel.out(data, at), want.out[as]);
+  }
   console.log("case ok");
 }
 
