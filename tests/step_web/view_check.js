@@ -113,8 +113,10 @@ const ACTIONS = [["first", "|<"], ["back", "<"], ["next", ">"], ["over", ">>"], 
 
 // The elements the view makes, after checking they carry text and only fixed attributes.
 function parts(app, last) {
-  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol"]);
-  const [label, caption, bar, source] = app.children;
+  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "div", "ol", "ol"]);
+  const [label, caption, bar, source, calls] = app.children;
+  assert.deepStrictEqual(calls.attrs, { class: "calls", id: "calls" });
+  assert.strictEqual(app.querySelector("#calls"), calls);
   for (const c of [label, bar]) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
   assert.deepStrictEqual(caption.attrs, { class: "caption", "aria-live": "polite" });
   assert.deepStrictEqual(Object.keys(source.attrs), ["class", "id"]);
@@ -133,7 +135,21 @@ function parts(app, last) {
   assert.strictEqual(app.querySelector("#stepbox"), stepbox);
   assert.deepStrictEqual([slider.attrs.type, slider.attrs.min, slider.attrs.max], ["range", "0", String(last)]);
   assert.strictEqual(stepbox.attrs.type, "text");
-  return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, source };
+  return { label, caption, buttons, back: buttons.back, next: buttons.next, slider, stepbox, source,
+    calls, sel: null, most: 0 };
+}
+
+// The calls panel is one row per frame, start first, and only the clicked one is selected.
+function panels(p0, state) {
+  const frames = state.frames;
+  assert.strictEqual(p0.calls.children.length, frames.length, "one call row per frame");
+  p0.most = Math.max(p0.most, frames.length);
+  p0.calls.children.forEach((row, i) => {
+    assert.strictEqual(row.tag, "li");
+    assert.strictEqual(row.attrs.class, i === p0.sel ? "frame selected" : "frame", "call row " + i + " classes");
+    const kids = row.children.map((c) => [c.attrs.class, c.textContent]);
+    assert.deepStrictEqual(kids, [["name", frames[i].f]].concat(i > 0 ? [["at", "line " + frames[i].c]] : []));
+  });
 }
 
 // Checks the rendered text at position p; `states` is the Rust model's dump per position.
@@ -168,6 +184,7 @@ function verify(p, p0, data, states) {
   const want = now.map((_, i) => before[i] + (i + 1 === current ? 1 : 0));
   assert.deepStrictEqual(now, want, "scrollIntoView calls per row");
   p0.scrolls = now;
+  panels(p0, state);
   const mine = rows[current - 1];
   // JSON text, because an object made inside the page's vm context has another prototype.
   if (mine) assert.strictEqual(JSON.stringify(mine.scrolled[mine.scrolled.length - 1]),
@@ -192,6 +209,35 @@ function walk(app, doc, data, states) {
   p0.back.dispatch("click");
   at(0);
   controls(p0, doc, data, states, at);
+  selecting(p0, data, states, at);
+  return p0.most;
+}
+
+// From every position, clicks each call row: it alone is selected. Then one move (next) puts the
+// selection back to none.
+function selecting(p0, data, states, at) {
+  const last = data.steps.length;
+  for (let p = 0; p <= last; p++) {
+    for (let i = 0; i < states.states[p].frames.length; i++) {
+      p0.sel = null;
+      p0.slider.value = String(p);
+      p0.slider.dispatch("input");
+      at(p, " (slider)");
+      p0.calls.children[i].dispatch("click");
+      p0.sel = i;
+      // A click redraws the panels only: the source does not scroll.
+      const line = states.states[p].cursor[0];
+      if (p0.rows[line - 1]) p0.scrolls[line - 1] -= 1;
+      at(p, " after clicking call row " + i);
+      p0.next.dispatch("click");
+      p0.sel = null;
+      at(Math.min(last, p + 1), " after a move from a click on call row " + i);
+    }
+  }
+  p0.slider.value = "0";
+  p0.slider.dispatch("input");
+  p0.sel = null;
+  at(0, " (slider)");
 }
 
 // Every button and key from every position lands where Rust's arrays say; the whole view is
@@ -334,8 +380,9 @@ function main() {
   moduleCheck(GlossModel, GlossView);
   const { app, doc } = fakeDocument("");
   GlossView.mount(doc, GlossModel, data);
-  walk(app, doc, data, states);
+  const most = walk(app, doc, data, states);
   pageWalk(page, data, states);
+  console.log("frames most " + most);
   console.log("view ok");
 }
 
