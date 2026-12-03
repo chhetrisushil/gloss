@@ -147,7 +147,7 @@ impl Checked {
             .into_iter()
             .map(|c| (c.feature, c.svg))
             .collect();
-        step::page::page(name, &timeline.data_json(name), &charts)
+        step::page::page(name, &timeline.data_json(), &charts)
     }
 
     /// The steps of a trace of this program.

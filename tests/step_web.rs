@@ -75,7 +75,7 @@ fn write_case(program: &Path, dir: &Path) {
     let t = checked
         .timeline(&read(program.with_extension("trace")))
         .unwrap_or_else(|e| panic!("{name} does not build: {e:?}"));
-    std::fs::write(dir.join("data.json"), t.data_json(&stem)).unwrap();
+    std::fs::write(dir.join("data.json"), t.data_json()).unwrap();
     std::fs::write(dir.join("page.html"), checked.step_page(&stem, &t)).unwrap();
     let mut model = t.initial();
     let mut dumps = vec![model.dump()];
