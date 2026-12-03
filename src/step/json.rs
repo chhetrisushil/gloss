@@ -316,7 +316,8 @@ mod tests {
                     path: vec![Seg::Field(h.clone()), Seg::Item(1)],
                 },
                 Some(1),
-            );
+            )
+            .unwrap();
             m.condition = Some(Cond {
                 line: 1,
                 text: h.clone(),
@@ -467,7 +468,8 @@ mod tests {
         let build = |order: [usize; 3]| {
             let mut m = Model::new(1, &[]);
             for i in order {
-                m.set_mark(0, &at(marks[i].0.clone()), Some(marks[i].1));
+                m.set_mark(0, &at(marks[i].0.clone()), Some(marks[i].1))
+                    .unwrap();
             }
             m.dump()
         };
