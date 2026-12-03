@@ -1638,4 +1638,55 @@ mod tests {
         assert_eq!(m, replay_to(&t, 5));
         assert_eq!(m.marks.len(), 1);
     }
+
+    fn show_at(line: u32, text: &str) -> String {
+        format!(r#"{{"line":{line},"event":"show","text":"{text}"}}"#)
+    }
+
+    #[test]
+    fn two_loops_over_one_list_share_a_mark_and_the_inner_close_gives_the_turn_back() {
+        let program = "feature start\n  set xs to list of 1, 2\n  for each a in xs\n    for each b in xs\n      show b\n    show a\n  show \"done\"\n";
+        let xs = num_list(&["1", "2"]);
+        let mut trace = vec![format!(
+            r#"{{"line":2,"event":"set","name":"xs","to":{{{xs}}}}}"#
+        )];
+        for a in 1..=2 {
+            trace.push(lp(3, "a", a, "", a as i64));
+            for b in 1..=2 {
+                trace.push(lp(4, "b", b, "", b as i64));
+                trace.push(show_at(5, "b"));
+            }
+            trace.push(show_at(6, "a"));
+        }
+        trace.push(show_at(7, "done"));
+        // Every undo goes through `timeline_in`'s reversibility check.
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        let item = |p: usize| {
+            replay_to(&t, p)
+                .marks
+                .iter()
+                .map(|m| m.item)
+                .collect::<Vec<_>>()
+        };
+        // The inner loop moves the one mark; after it closes, the outer turn is back (I1).
+        assert_eq!((item(2), item(3), item(5)), (vec![1], vec![1], vec![2]));
+        assert_eq!((item(6), item(7)), (vec![2], vec![1]));
+        assert_eq!((item(8), item(9), item(13)), (vec![2], vec![1], vec![2]));
+        assert_eq!(item(14), Vec::<usize>::new());
+        let Change::Marker { old, new, .. } = &t.steps[6].changes[0] else {
+            panic!("no marker")
+        };
+        assert_eq!((*old, *new), (Some(2), Some(1)));
+    }
+
+    #[test]
+    fn a_loop_stays_open_through_the_last_line_of_its_if_otherwise_and_repeat_while_bodies() {
+        let branches = "feature start\n  set n to 1\n  for each i from 1 to 2\n    if n is 1\n      set n to 2\n    otherwise\n      set n to 3\n";
+        let waiting = "feature start\n  set n to 0\n  for each i from 1 to 2\n    repeat while n is less than 2\n      add 1 to n\n";
+        for (program, last, name) in [(branches, 7, "otherwise"), (waiting, 5, "while")] {
+            let trace = [put(2, "n", 1), lp(3, "i", 1, "", 1), put(last, "n", 3)];
+            let t = timeline_in(program, &trace.join("\n")).unwrap();
+            assert_eq!(var_names(&t, 3), ["n", "i"], "{name}");
+        }
+    }
 }
