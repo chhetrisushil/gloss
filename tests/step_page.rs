@@ -14,7 +14,7 @@ fn build(name: &str, gloss: &str, trace: &str) -> (String, String) {
     let (diags, checked) = gloss::check_program(gloss);
     let checked = checked.unwrap_or_else(|| panic!("does not check: {diags:?}"));
     let t = checked.timeline(trace).unwrap_or_else(|e| panic!("{e:?}"));
-    (checked.step_page(name, &t), t.data_json(name))
+    (checked.step_page(name, &t), t.data_json())
 }
 
 fn case(stem: &str) -> (String, String) {

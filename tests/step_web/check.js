@@ -21,7 +21,7 @@ const people = [["t", 0], "people", []];
 const wide = String.fromCodePoint(0x1f600);
 const bad = String.fromCodePoint(0xfffd);
 
-// Each step is { c, l, d, ch } as in the page data.
+// Each step is { c, d, ch } as in the page data.
 const loopTurn = [
   line(2, 3),
   ["set", f(0, "it"), null, rec(1)],
@@ -41,8 +41,8 @@ const steps = [
   [["set", f(1, "p"), n(1), n(2)], ["set", people, { list: [] }, { list: [n(9)] }],
     ["mark", 1, people, null, 1], ["out", ["hi", 0]]],
   [["pop", frame1(2)], ["fail", [2, "boom"]], ["out", ["Bo", 1]]],
-].map((ch, i) => ({ c: "step " + (i + 1), l: i + 1, d: 0, ch }));
-const SRC = JSON.stringify({ title: "t", source: [], features: [{ name: "start", line: 1 }],
+].map((ch, i) => ({ c: "step " + (i + 1), d: 0, ch }));
+const SRC = JSON.stringify({ source: [], features: [{ name: "start", line: 1 }],
   tables: ["people"], steps });
 // Fresh data per call, so a model that edits the data cannot hide behind a shared object.
 const data = () => JSON.parse(SRC);
@@ -105,6 +105,9 @@ function selfTest() {
     cursor: [1, "start", 0], frames: [{ f: "start", c: null, v: [] }],
     tables: [["people", { list: [] }]], marks: [], cond: null, out: [], fail: null,
   });
+  // With no start feature the cursor begins on line 0, as Timeline::initial does.
+  const noStart = GlossModel.load({ source: [], features: [], tables: [], steps: [] });
+  assert.deepStrictEqual(GlossModel.dump(noStart.state).cursor, [0, "start", 0]);
   const seen = [start];
   for (let p = 1; p <= steps.length; p++) {
     GlossModel.step(m, p);

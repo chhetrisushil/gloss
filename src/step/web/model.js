@@ -186,7 +186,7 @@ var GlossModel = (function () {
       data: data,
       pos: 0,
       state: {
-        cursor: [start ? start.line : 1, "start", 0],
+        cursor: [start ? start.line : 0, "start", 0],
         frames: [{ f: "start", c: null, v: [] }],
         tables: data.tables.map(function (t) { return [t, { list: [] }]; }),
         marks: [], cond: null, out: [], fail: null
