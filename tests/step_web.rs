@@ -124,6 +124,55 @@ fn the_models_self_test_passes_under_node() {
 }
 
 #[test]
+fn the_view_shows_the_step_and_its_caption_and_moves_with_next_and_back() {
+    if !node_runs() {
+        return;
+    }
+    let dir = TempDir::new("step-web-view");
+    let out = view_check(&shown_page(&dir.0, |p| p));
+    assert!(out.status.success(), "view check failed: {}", text(&out));
+    assert!(text(&out).contains("view ok"), "{}", text(&out));
+}
+
+/// Writes the step page of `show_markup`, after `change`, into `dir`.
+fn shown_page(dir: &Path, change: impl Fn(String) -> String) -> PathBuf {
+    let program = case("show_markup");
+    let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
+    let (_, checked) = gloss::check_program(&read(program.clone()));
+    let checked = checked.unwrap();
+    let t = checked
+        .timeline(&read(program.with_extension("trace")))
+        .unwrap();
+    let file = dir.join("page.html");
+    std::fs::write(&file, change(checked.step_page("show_markup", &t))).unwrap();
+    file
+}
+
+fn view_check(page: &Path) -> Output {
+    Command::new("node")
+        .arg("tests/step_web/view_check.js")
+        .arg(page)
+        .current_dir(root())
+        .output()
+        .expect("node starts")
+}
+
+#[test]
+fn a_wrong_mount_line_in_the_page_is_caught() {
+    if !node_runs() {
+        return;
+    }
+    let from = "getElementById(\"gloss-data\")";
+    let dir = TempDir::new("step-web-view-mut");
+    let page = shown_page(&dir.0, |p| {
+        assert_eq!(p.matches(from).count(), 1, "the mount line occurs once");
+        p.replace(from, "getElementById(\"gloss-dat\")")
+    });
+    let out = view_check(&page);
+    assert!(!out.status.success(), "a wrong id passed: {}", text(&out));
+}
+
+#[test]
 fn every_step_case_runs_forwards_and_back_under_node() {
     if !node_runs() {
         return;
