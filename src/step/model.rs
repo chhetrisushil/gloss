@@ -1009,9 +1009,28 @@ mod tests {
                 name: "b".into(),
                 old: num("2"),
             },
+            Change::Marker {
+                frame: 0,
+                at: var("a"),
+                old: None,
+                new: Some(1),
+            },
+            Change::Condition {
+                old: None,
+                new: cond(3, true),
+            },
             Change::Output(OutLine {
                 text: "hi".into(),
                 answer: true,
+            }),
+            Change::Fail(Failure {
+                failure: 2,
+                message: "boom".into(),
+            }),
+            Change::Pop(Frame {
+                feature: "f".into(),
+                call_line: Some(2),
+                vars: vec![],
             }),
         ];
         for c in &changes {
@@ -1123,6 +1142,87 @@ mod tests {
         let mut m = base();
         m.fail = Some(f(1, "a"));
         refused(m, Change::Fail(f(2, "a")), true);
+    }
+
+    #[test]
+    fn table_root_set_and_marker_round_trip() {
+        let people = || loc(Root::Table(0), "people", &[]);
+        round_trip(
+            base(),
+            Change::Set {
+                at: people(),
+                old: Some(Value::List(vec![])),
+                new: Value::List(vec![num("1")]),
+            },
+        );
+        let mk = |old, new| Change::Marker {
+            frame: 0,
+            at: people(),
+            old,
+            new,
+        };
+        round_trip(base(), mk(None, Some(1)));
+        let mut m = base();
+        m.set_mark(0, &people(), Some(1)).unwrap();
+        round_trip(m.clone(), mk(Some(1), Some(2)));
+        round_trip(m, mk(Some(1), None));
+    }
+
+    #[test]
+    fn a_marker_replaced_in_the_middle_keeps_its_place() {
+        let mut m = base();
+        for name in ["a", "b", "c"] {
+            m.set_mark(0, &var(name), Some(1)).unwrap();
+        }
+        round_trip(
+            m,
+            Change::Marker {
+                frame: 0,
+                at: var("b"),
+                old: Some(1),
+                new: Some(7),
+            },
+        );
+    }
+
+    /// `Line` and `Condition` only replace a field, so neither can be refused.
+    #[test]
+    fn every_change_that_can_fail_leaves_the_model_unchanged() {
+        let set = |at, old, new| Change::Set { at, old, new };
+        refused(base(), set(item("a", 1), None, num("1")), false);
+        refused(base(), set(var("zz"), None, num("1")), true);
+        let forget = |frame, index, name: &str| Change::Forget {
+            frame,
+            index,
+            name: name.into(),
+            old: num("2"),
+        };
+        refused(base(), forget(0, 1, "zz"), false);
+        refused(base(), forget(0, 7, "b"), false);
+        refused(base(), forget(4, 1, "b"), false);
+        refused(base(), forget(0, 9, "b"), true);
+        refused(base(), forget(4, 1, "b"), true);
+        let marker = |frame, at| Change::Marker {
+            frame,
+            at,
+            old: Some(1),
+            new: Some(2),
+        };
+        for undo in [false, true] {
+            refused(base(), marker(5, var("a")), undo);
+            refused(base(), marker(1, var("a")), undo);
+        }
+        refused(base(), Change::Push(frame("f")), true);
+        refused(base(), Change::Pop(frame("f")), false);
+        refused(base(), Change::Output(line("a")), true);
+        refused(
+            base(),
+            Change::Fail(Failure {
+                failure: 1,
+                message: "a".into(),
+            }),
+            true,
+        );
     }
 
     #[cfg(debug_assertions)]
