@@ -2,7 +2,7 @@
 
 use super::Timeline;
 use super::json;
-use super::model::{Change, Cond, Cursor, Frame, Loc, Root, Seg, Value};
+use super::model::{Change, Cond, Cursor, Frame, Loc, Root, Value, written};
 
 fn val(v: &Value) -> String {
     let mut o = String::new();
@@ -28,11 +28,13 @@ fn path(at: &Loc) -> String {
         Root::Frame(i) => ('f', i),
         Root::Table(i) => ('t', i),
     };
-    let steps = at.path.iter().rev().map(|s| match s {
-        Seg::Item(n) => format!("item {n} of "),
-        Seg::Field(f) => format!("{f} of "),
-    });
-    format!("{}{tag}{i}.{}", steps.collect::<String>(), at.name)
+    // The path as the model writes it, with the root's tag in front of the name.
+    let tagged = Loc {
+        root: at.root.clone(),
+        name: format!("{tag}{i}.{}", at.name),
+        path: at.path.clone(),
+    };
+    written(&tagged, tagged.path.len())
 }
 
 fn cursor(c: &Cursor) -> String {
@@ -119,7 +121,7 @@ impl Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::{Change, Failure, OutLine, Step};
+    use crate::step::{Change, Failure, OutLine, Seg, Step};
 
     fn dump(caption: &str, changes: Vec<Change>) -> String {
         let step = Step {

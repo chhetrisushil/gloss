@@ -9,7 +9,9 @@ const MODEL_JS: &str = include_str!("web/model.js");
 const VIEW_JS: &str = include_str!("web/view.js");
 
 /// `& < > " '` as character references, so the text is safe in element text and in attributes.
-pub(crate) fn html_escape(text: &str) -> String {
+/// Not the flowchart's `svg::escape`: that one stays at four characters because the `.svg` files
+/// `gloss flowchart` writes must not change a byte (D82), and an SVG title needs no more.
+fn html_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

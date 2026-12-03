@@ -4,12 +4,12 @@
 use super::model::{Cond, Cursor, Failure, Frame, Loc, Model, OutLine, Root, Seg, Value};
 use std::fmt::Write;
 
-pub(crate) fn num(out: &mut String, n: impl std::fmt::Display) {
+pub(super) fn num(out: &mut String, n: impl std::fmt::Display) {
     let _ = write!(out, "{n}");
 }
 
 /// Writes `items` separated by commas, each through `one`.
-fn seq<T>(out: &mut String, items: &[T], mut one: impl FnMut(&mut String, &T)) {
+pub(super) fn seq<T>(out: &mut String, items: &[T], mut one: impl FnMut(&mut String, &T)) {
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -33,7 +33,7 @@ fn pairs(out: &mut String, items: &[(String, Value)]) {
 }
 
 /// `"…"` with every character that could end a script or a string escaped.
-pub(crate) fn string(out: &mut String, s: &str) {
+pub(super) fn string(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -53,7 +53,7 @@ pub(crate) fn string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-pub(crate) fn value(out: &mut String, v: &Value) {
+pub(super) fn value(out: &mut String, v: &Value) {
     match v {
         Value::Number(n) => tagged(out, "number", n),
         Value::Text(t) => tagged(out, "text", t),
@@ -86,7 +86,7 @@ fn tagged(out: &mut String, tag: &str, s: &str) {
     out.push('}');
 }
 
-pub(crate) fn loc(out: &mut String, l: &Loc) {
+pub(super) fn loc(out: &mut String, l: &Loc) {
     out.push_str(match l.root {
         Root::Frame(_) => "[[\"f\",",
         Root::Table(_) => "[[\"t\",",
@@ -111,7 +111,7 @@ pub(crate) fn loc(out: &mut String, l: &Loc) {
     out.push_str("]]");
 }
 
-pub(crate) fn cursor(out: &mut String, c: &Cursor) {
+pub(super) fn cursor(out: &mut String, c: &Cursor) {
     out.push('[');
     num(out, c.line);
     out.push(',');
@@ -121,7 +121,7 @@ pub(crate) fn cursor(out: &mut String, c: &Cursor) {
     out.push(']');
 }
 
-pub(crate) fn frame(out: &mut String, f: &Frame) {
+pub(super) fn frame(out: &mut String, f: &Frame) {
     out.push_str("{\"f\":");
     string(out, &f.feature);
     out.push_str(",\"c\":");
@@ -134,7 +134,7 @@ pub(crate) fn frame(out: &mut String, f: &Frame) {
     out.push('}');
 }
 
-pub(crate) fn cond(out: &mut String, c: &Cond) {
+pub(super) fn cond(out: &mut String, c: &Cond) {
     out.push('[');
     num(out, c.line);
     out.push(',');
@@ -146,7 +146,7 @@ pub(crate) fn cond(out: &mut String, c: &Cond) {
     out.push(']');
 }
 
-pub(crate) fn out_line(out: &mut String, o: &OutLine) {
+pub(super) fn out_line(out: &mut String, o: &OutLine) {
     out.push('[');
     string(out, &o.text);
     out.push(',');
@@ -154,7 +154,7 @@ pub(crate) fn out_line(out: &mut String, o: &OutLine) {
     out.push(']');
 }
 
-pub(crate) fn failure(out: &mut String, f: &Failure) {
+pub(super) fn failure(out: &mut String, f: &Failure) {
     out.push('[');
     num(out, f.failure);
     out.push(',');

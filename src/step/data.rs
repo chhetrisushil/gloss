@@ -1,7 +1,7 @@
 //! The page's data: the whole timeline as one compact JSON object, safe inside a `<script>`
 //! element. Every piece of text goes through `json::string`, so no `<`, `>` or `&` is raw.
 
-use super::json::{cond, cursor, failure, frame, loc, num, out_line, string, value};
+use super::json::{cond, cursor, failure, frame, loc, num, out_line, seq, string, value};
 use super::{Change, Timeline};
 use std::fmt::Write;
 
@@ -100,44 +100,23 @@ impl Timeline {
     /// with a snapshot of the model per step.
     pub fn data_json(&self) -> String {
         let mut o = String::from("{\"source\":[");
-        for (i, line) in self.source.iter().enumerate() {
-            if i > 0 {
-                o.push(',');
-            }
-            string(&mut o, line);
-        }
+        seq(&mut o, &self.source, |o, line| string(o, line));
         o.push_str("],\"features\":[");
-        for (i, f) in self.features.iter().enumerate() {
-            if i > 0 {
-                o.push(',');
-            }
+        seq(&mut o, &self.features, |o, f| {
             o.push_str("{\"name\":");
-            string(&mut o, &f.name);
+            string(o, &f.name);
             let _ = write!(o, ",\"line\":{}}}", f.line);
-        }
+        });
         o.push_str("],\"tables\":[");
-        for (i, t) in self.tables.iter().enumerate() {
-            if i > 0 {
-                o.push(',');
-            }
-            string(&mut o, t);
-        }
+        seq(&mut o, &self.tables, |o, t| string(o, t));
         o.push_str("],\"steps\":[");
-        for (i, s) in self.steps.iter().enumerate() {
-            if i > 0 {
-                o.push(',');
-            }
+        seq(&mut o, &self.steps, |o, s| {
             o.push_str("{\"c\":");
-            string(&mut o, &s.caption);
+            string(o, &s.caption);
             let _ = write!(o, ",\"d\":{},\"ch\":[", s.depth);
-            for (j, c) in s.changes.iter().enumerate() {
-                if j > 0 {
-                    o.push(',');
-                }
-                change(&mut o, c);
-            }
+            seq(o, &s.changes, change);
             o.push_str("]}");
-        }
+        });
         o.push_str("]}");
         o
     }
