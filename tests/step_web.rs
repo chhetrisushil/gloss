@@ -65,16 +65,18 @@ fn text(out: &Output) -> String {
     )
 }
 
-/// Writes `data.json` and `states.json` for the case `program` into `dir`.
+/// Writes `data.json`, `states.json` and `page.html` for the case `program` into `dir`.
 fn write_case(program: &Path, dir: &Path) {
     let name = program.display();
+    let stem = program.file_stem().unwrap().to_string_lossy().into_owned();
     let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (diags, checked) = gloss::check_program(&read(program.into()));
     let checked = checked.unwrap_or_else(|| panic!("{name} does not check: {diags:?}"));
     let t = checked
         .timeline(&read(program.with_extension("trace")))
         .unwrap_or_else(|e| panic!("{name} does not build: {e:?}"));
-    std::fs::write(dir.join("data.json"), t.data_json("case")).unwrap();
+    std::fs::write(dir.join("data.json"), t.data_json(&stem)).unwrap();
+    std::fs::write(dir.join("page.html"), checked.step_page(&stem, &t)).unwrap();
     let mut model = t.initial();
     let mut dumps = vec![model.dump()];
     for (i, s) in t.steps.iter().enumerate() {
@@ -129,29 +131,18 @@ fn the_view_shows_the_step_and_its_caption_and_moves_with_next_and_back() {
         return;
     }
     let dir = TempDir::new("step-web-view");
-    let out = view_check(&shown_page(&dir.0, |p| p));
+    write_case(&case("show_markup"), &dir.0);
+    let out = view_check(&dir.0, &[]);
     assert!(out.status.success(), "view check failed: {}", text(&out));
     assert!(text(&out).contains("view ok"), "{}", text(&out));
 }
 
-/// Writes the step page of `show_markup`, after `change`, into `dir`.
-fn shown_page(dir: &Path, change: impl Fn(String) -> String) -> PathBuf {
-    let program = case("show_markup");
-    let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
-    let (_, checked) = gloss::check_program(&read(program.clone()));
-    let checked = checked.unwrap();
-    let t = checked
-        .timeline(&read(program.with_extension("trace")))
-        .unwrap();
-    let file = dir.join("page.html");
-    std::fs::write(&file, change(checked.step_page("show_markup", &t))).unwrap();
-    file
-}
-
-fn view_check(page: &Path) -> Output {
+/// Runs `view_check.js` on the case files in `dir`, then the extra arguments (model.js, view.js).
+fn view_check(dir: &Path, extra: &[&Path]) -> Output {
     Command::new("node")
         .arg("tests/step_web/view_check.js")
-        .arg(page)
+        .args(["data.json", "states.json", "page.html"].map(|f| dir.join(f)))
+        .args(extra)
         .current_dir(root())
         .output()
         .expect("node starts")
@@ -164,11 +155,12 @@ fn a_wrong_mount_line_in_the_page_is_caught() {
     }
     let from = "getElementById(\"gloss-data\")";
     let dir = TempDir::new("step-web-view-mut");
-    let page = shown_page(&dir.0, |p| {
-        assert_eq!(p.matches(from).count(), 1, "the mount line occurs once");
-        p.replace(from, "getElementById(\"gloss-dat\")")
-    });
-    let out = view_check(&page);
+    write_case(&case("show_markup"), &dir.0);
+    let page = dir.0.join("page.html");
+    let html = std::fs::read_to_string(&page).unwrap();
+    assert_eq!(html.matches(from).count(), 1, "the mount line occurs once");
+    std::fs::write(&page, html.replace(from, "getElementById(\"gloss-dat\")")).unwrap();
+    let out = view_check(&dir.0, &[]);
     assert!(!out.status.success(), "a wrong id passed: {}", text(&out));
 }
 
@@ -191,6 +183,29 @@ fn every_step_case_runs_forwards_and_back_under_node() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(ran >= MIN_STEP_CASES, "only {ran} step cases ran");
+}
+
+#[test]
+fn every_step_case_walks_its_view_under_node() {
+    if !node_runs() {
+        return;
+    }
+    let cases = step_case_sweep(&root().join("tests/step_cases")).unwrap();
+    let mut failures = Vec::new();
+    for (ran, program) in cases.iter().enumerate() {
+        let dir = TempDir::new(&format!("step-web-view-{ran}"));
+        write_case(program, &dir.0);
+        let out = view_check(&dir.0, &[]);
+        if !out.status.success() {
+            failures.push(format!("{}: {}", program.display(), text(&out)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        cases.len() >= MIN_STEP_CASES,
+        "only {} step cases ran",
+        cases.len()
+    );
 }
 
 /// Runs `check.js` on `name` with a copy of model.js in which `from` is replaced by `to` (once).
