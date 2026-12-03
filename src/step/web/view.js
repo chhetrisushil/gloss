@@ -190,12 +190,22 @@ var GlossView = (function () {
       });
       make(cond, "span", "result", c[3] ? "yes" : "no");
     }
+    // The output only grows or shrinks at its end, so only the lines that differ are touched
+    // (P19), and the failure is written only when its text changes.
+    var outLines = [], failText = null;
+    function showFailure(text) {
+      failText = text;
+      failure.textContent = text === null ? "" : text;
+      if (text === null) failure.classList.add("hidden"); else failure.classList.remove("hidden");
+    }
     function outputs() {
-      output.textContent = "";
-      m.state.out.forEach(function (o) { make(output, "span", o[1] ? "answer" : "line", o[0]); });
-      var f = m.state.fail;
-      failure.textContent = f === null ? "" : "failure " + f[0] + ": " + f[1];
-      if (f === null) failure.classList.add("hidden"); else failure.classList.remove("hidden");
+      var out = m.state.out;
+      while (outLines.length > out.length) output.removeChild(outLines.pop());
+      for (var i = outLines.length; i < out.length; i++) {
+        outLines.push(make(output, "span", out[i][1] ? "answer" : "line", out[i][0]));
+      }
+      var f = m.state.fail, text = f === null ? null : "failure " + f[0] + ": " + f[1];
+      if (text !== failText) showFailure(text);
     }
     // Lists the reader opened, by Loc: it holds the frame's index for a frame's list.
     var expanded = {}, frameSet = "";
@@ -355,8 +365,7 @@ var GlossView = (function () {
       } catch (e) {
         broken = true;
         setPlaying(false);
-        failure.textContent = "the page data is corrupt: " + (e && e.message !== undefined ? e.message : String(e));
-        failure.classList.remove("hidden");
+        showFailure("the page data is corrupt: " + (e && e.message !== undefined ? e.message : String(e)));
       }
     }
     function show(to) { guarded(function () { move(to); }); }
