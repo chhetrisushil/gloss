@@ -4,7 +4,9 @@
 const SHOWN_ENDS = 5;
 const SHOWN_MAX = 12;
 var GlossView = (function () {
-  function mount(doc, model, data) {
+  // The scheduler is {setTimer, clearTimer}; the page passes its own, a test passes a fake.
+  function mount(doc, model, data, scheduler) {
+    var sched = scheduler || { setTimer: function () { return null; }, clearTimer: function () {} };
     var app = doc.getElementById("app");
     var m = model.load(data);
     var last = data.steps.length;
@@ -41,6 +43,46 @@ var GlossView = (function () {
     stepbox.setAttribute("type", "text");
     stepbox.setAttribute("id", "stepbox");
     stepbox.setAttribute("aria-label", "go to step");
+    var playBtn = make(bar, "button", "btn play", "play");
+    playBtn.setAttribute("type", "button");
+    playBtn.setAttribute("data-action", "play");
+    playBtn.setAttribute("aria-label", "play or pause");
+    playBtn.addEventListener("click", function () { toggle(); });
+    var speedBox = make(bar, "input", "speed");
+    speedBox.setAttribute("type", "range");
+    speedBox.setAttribute("id", "speed");
+    speedBox.setAttribute("min", "1");
+    speedBox.setAttribute("max", "10");
+    speedBox.setAttribute("value", "5");
+    speedBox.setAttribute("aria-label", "speed");
+    // Play: one timer at most. A tick is a step forward; the last step stops it.
+    var playing = false, timer = null, speed = 5;
+    function stopTimer() {
+      if (timer !== null) sched.clearTimer(timer);
+      timer = null;
+    }
+    function startTimer() {
+      stopTimer();
+      timer = sched.setTimer(function () { show(m.pos + 1); }, Math.round(1000 / speed));
+    }
+    function setPlaying(on) {
+      playing = on;
+      playBtn.textContent = on ? "pause" : "play";
+      if (on) startTimer(); else stopTimer();
+    }
+    function toggle() {
+      if (playing) return setPlaying(false);
+      if (last === 0) return;
+      if (m.pos >= last) show(0);
+      setPlaying(true);
+    }
+    function setSpeed(to) {
+      var next = Math.max(1, Math.min(10, to));
+      if (next === speed) return;
+      speed = next;
+      speedBox.value = String(speed);
+      if (playing) startTimer();
+    }
     // The source: one row per line, a number cell and a text cell, built once.
     var source = make(app, "ol", "source");
     source.setAttribute("id", "source");
@@ -288,6 +330,7 @@ var GlossView = (function () {
       condition();
       outputs();
       panels(moved);
+      if (playing && m.pos >= last) setPlaying(false);
     }
     // Where each action goes; over and out come from the model (P3), first and last are 0 and N.
     function act(name) {
@@ -295,7 +338,7 @@ var GlossView = (function () {
         over: model.over(data, m.pos), out: model.out(data, m.pos) }[name];
       show(to);
     }
-    // The terminal's keys (D83); play's keys come with play.
+    // The terminal's keys (D83), then play's: space toggles, + and - move the speed by 1.
     var KEYS = { n: "next", ArrowRight: "next", b: "back", ArrowLeft: "back", o: "over", u: "out",
       g: "first", G: "last" };
     doc.addEventListener("keydown", function (e) {
@@ -304,11 +347,24 @@ var GlossView = (function () {
       var t = e.target;
       if (t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && t.type === "text"))) return;
       if (t && t.tagName === "INPUT" && t.type === "range" && e.key.indexOf("Arrow") === 0) return;
+      if (e.key === "+" || e.key === "-") {
+        e.preventDefault();
+        setSpeed(speed + (e.key === "+" ? 1 : -1));
+        return;
+      }
+      if (e.key === " ") {
+        // A focused button is clicked by the browser: toggling here too would toggle twice.
+        if (t && t.tagName === "BUTTON") return;
+        e.preventDefault();
+        toggle();
+        return;
+      }
       if (!Object.prototype.hasOwnProperty.call(KEYS, e.key)) return;
       e.preventDefault();
       act(KEYS[e.key]);
     });
     slider.addEventListener("input", function () { show(Number(slider.value)); });
+    speedBox.addEventListener("input", function () { setSpeed(Number(speedBox.value)); });
     // Enter jumps to the number in the box, spaces around it ignored; anything else is rewritten.
     stepbox.addEventListener("keydown", function (e) {
       if (e.key !== "Enter") return;
@@ -322,7 +378,7 @@ var GlossView = (function () {
   return { mount: mount };
 })();
 if (typeof document !== "undefined") {
-  GlossView.mount(document, GlossModel, JSON.parse(document.getElementById("gloss-data").textContent));
+  GlossView.mount(document, GlossModel, JSON.parse(document.getElementById("gloss-data").textContent), typeof setInterval === "function" ? { setTimer: setInterval, clearTimer: clearInterval } : undefined);
 } else {
   module.exports = GlossView;
 }

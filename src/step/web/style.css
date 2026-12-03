@@ -2,6 +2,7 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
 #app { max-width: 60rem; }
 .caption { margin: 0.5rem 0; }
 .toolbar { display: flex; gap: 0.25rem; align-items: center; }
+.toolbar .speed { width: 6rem; }
 .toolbar .slider { flex: 1; }
 .toolbar .stepbox { width: 4rem; }
 .hidden { display: none; }

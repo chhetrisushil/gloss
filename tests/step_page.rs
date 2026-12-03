@@ -153,3 +153,20 @@ fn a_page_of_a_trace_with_no_events_has_zero_steps() {
     assert!(data.contains("\"steps\":[]"), "{data}");
     assert_eq!(data_block(&page), data);
 }
+
+#[test]
+fn only_the_mount_line_names_a_timer() {
+    let js = read("src/step/web/view.js");
+    let lines: Vec<&str> = js
+        .lines()
+        .filter(|l| l.contains("setInterval") || l.contains("setTimeout"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let l = lines[0];
+    assert!(
+        l.starts_with("  GlossView.mount(document, GlossModel,"),
+        "{l}"
+    );
+    assert!(l.contains("typeof setInterval === \"function\""), "{l}");
+    assert!(!js.contains("setTimeout"));
+}
