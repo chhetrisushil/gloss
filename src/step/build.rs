@@ -1,8 +1,60 @@
 //! Builds a `Timeline` from a trace: each event becomes a step of reversible changes.
 
 use super::*;
+use crate::ast::stmt::{Stmt, StmtKind};
+use crate::ast::{Expr, ExprKind};
 use crate::trace::event::{Event, FileAction, decode};
 use crate::trace::narrate::Narrator;
+use std::collections::HashMap;
+
+/// A loop that has begun and not closed (P8). `turn` is the turn its mark shows.
+struct OpenLoop {
+    var: String,
+    first: u32,
+    list: Option<Loc>,
+    turn: usize,
+}
+
+/// The loops of the program by their line, with the list each walks.
+type Loops<'p> = HashMap<u32, Option<&'p Expr>>;
+
+fn collect_loops<'p>(stmts: &'p [Stmt], into: &mut Loops<'p>) {
+    for s in stmts {
+        match &s.kind {
+            StmtKind::ForEachIn { list, body, .. } => {
+                into.insert(s.line, Some(list));
+                collect_loops(body, into);
+            }
+            StmtKind::ForEachRange { body, .. } => {
+                into.insert(s.line, None);
+                collect_loops(body, into);
+            }
+            StmtKind::RepeatWhile { body, .. } => collect_loops(body, into),
+            StmtKind::If {
+                branches,
+                otherwise,
+            } => {
+                let bodies = branches.iter().map(|(_, b)| b);
+                bodies.chain(otherwise).for_each(|b| collect_loops(b, into));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The name a list path starts from, and its steps: `Some(field)` or `None` for an item.
+fn spine(e: &Expr) -> Option<(String, Vec<Option<String>>)> {
+    let (of, step) = match &e.kind {
+        ExprKind::Paren(x) => return spine(x),
+        ExprKind::Name(n) => return Some((n.clone(), vec![])),
+        ExprKind::FieldOf { field, of } => (of, Some(field.clone())),
+        ExprKind::ItemOf { of, .. } => (of, None),
+        _ => return None,
+    };
+    let (name, mut steps) = spine(of)?;
+    steps.push(step);
+    Some((name, steps))
+}
 
 pub(super) fn build(
     program: &Program,
@@ -31,10 +83,16 @@ pub(super) fn build(
     } else {
         count
     };
+    let mut loops = Loops::new();
+    program
+        .features()
+        .for_each(|f| collect_loops(&f.body, &mut loops));
     let mut builder = Builder {
         model: Model::new(start.line, &tables),
         narrator: Narrator::new(program),
         features: &features,
+        loops,
+        open: vec![vec![]],
         last_line,
         at: 0,
     };
@@ -131,6 +189,9 @@ struct Builder<'p> {
     model: Model,
     narrator: Narrator<'p>,
     features: &'p [FeatureInfo],
+    loops: Loops<'p>,
+    /// The open loops of each frame, outermost first.
+    open: Vec<Vec<OpenLoop>>,
     last_line: u32,
     /// The 1-based number of the trace line being read.
     at: usize,
@@ -176,13 +237,6 @@ impl Builder<'_> {
     fn at_top(&mut self, changes: &mut Vec<Change>, line: u32) -> Result<(), StepError> {
         let feature = self.model.frames[self.open()].feature.clone();
         self.go(changes, line, feature, false)
-    }
-
-    fn unhandled(&self, kind: &str) -> StepError {
-        self.error(
-            ErrorKind::NoFit,
-            format!("{kind} events are not handled yet"),
-        )
     }
 
     fn step(&mut self, raw: &str) -> Result<Step, StepError> {
@@ -311,7 +365,16 @@ impl Builder<'_> {
                     to,
                 )?;
             }
-            Event::Loop { .. } => return Err(self.unhandled("loop")),
+            Event::Loop {
+                name,
+                turn,
+                positions,
+                value,
+                ..
+            } => {
+                self.at_top(&mut changes, line)?;
+                self.turn(&mut changes, line, name, (turn, positions), value)?;
+            }
         }
         // An enter and its leave belong to the caller; what is between them is one deeper.
         let depth = self.open() - usize::from(entering);
@@ -394,7 +457,108 @@ impl Builder<'_> {
             call_line: Some(line),
             vars: inputs,
         };
-        self.emit(changes, Change::Push(frame))
+        self.emit(changes, Change::Push(frame))?;
+        self.open.push(vec![]);
+        Ok(())
+    }
+
+    /// One turn of a loop: on the first, the loop opens and its list is located (R17).
+    fn turn(
+        &mut self,
+        changes: &mut Vec<Change>,
+        line: u32,
+        var: String,
+        (turn, positions): (i64, Option<Vec<i64>>),
+        value: Value,
+    ) -> Result<(), StepError> {
+        let frame = self.open();
+        let Some(&list) = self.loops.get(&line) else {
+            return Err(self.error(ErrorKind::NoFit, format!("no loop at line {line}")));
+        };
+        let turn = usize::try_from(turn)
+            .map_err(|_| self.error(ErrorKind::NoFit, format!("turn {turn} is not a number")))?;
+        let again = self.open[frame]
+            .last()
+            .is_some_and(|l| l.var == var && l.first == line);
+        let (before, list) = match (again, list) {
+            (true, _) => {
+                let l = self.open[frame].last().expect("the loop is open");
+                (Some(l.turn), l.list.clone())
+            }
+            (false, Some(e)) => (None, self.list_loc(e, positions.as_deref())?),
+            (false, None) => (None, None),
+        };
+        let at = Loc {
+            root: Root::Frame(frame),
+            name: var.clone(),
+            path: vec![],
+        };
+        let old = self.model.value(&at).cloned();
+        self.emit(
+            changes,
+            Change::Set {
+                at,
+                old,
+                new: value,
+            },
+        )?;
+        if let Some(at) = list.clone() {
+            let (old, new) = (before, Some(turn));
+            self.emit(
+                changes,
+                Change::Marker {
+                    frame,
+                    at,
+                    old,
+                    new,
+                },
+            )?;
+        }
+        let open = &mut self.open[frame];
+        match again {
+            true => open.last_mut().expect("the loop is open").turn = turn,
+            false => open.push(OpenLoop {
+                var,
+                first: line,
+                list,
+                turn,
+            }),
+        }
+        Ok(())
+    }
+
+    /// Where the list of a loop is, when it is a path: only its shape is read from the program,
+    /// and each item step takes its number from the event's `positions` (R17).
+    fn list_loc(&self, e: &Expr, positions: Option<&[i64]>) -> Result<Option<Loc>, StepError> {
+        let Some((name, steps)) = spine(e) else {
+            return Ok(None);
+        };
+        let given = positions.unwrap_or(&[]);
+        let items = steps.iter().filter(|s| s.is_none()).count();
+        if items != given.len() {
+            let why = format!(
+                "the loop's list has {items} item steps but the event gives {} positions",
+                given.len()
+            );
+            return Err(self.error(ErrorKind::Unreadable, why));
+        }
+        let Some(root) = self.resolve(&name) else {
+            return Ok(None);
+        };
+        let mut next = given.iter();
+        let mut path = vec![];
+        for step in steps {
+            path.push(match step {
+                Some(field) => Seg::Field(field),
+                None => {
+                    let p = *next.next().expect("the counts match");
+                    let at = usize::try_from(p).ok().filter(|&p| p >= 1);
+                    let why = format!("position {p} is below 1");
+                    Seg::Item(at.ok_or_else(|| self.error(ErrorKind::NoFit, why))?)
+                }
+            });
+        }
+        Ok(Some(Loc { root, name, path }))
     }
 
     fn leave(
@@ -425,7 +589,9 @@ impl Builder<'_> {
         for clear in clears {
             self.emit(changes, clear)?;
         }
-        self.emit(changes, Change::Pop(frame))
+        self.emit(changes, Change::Pop(frame))?;
+        self.open.pop();
+        Ok(())
     }
 }
 
@@ -619,6 +785,8 @@ mod tests {
             model: Model::new(5, &[]),
             narrator: Narrator::new(program),
             features: &features,
+            loops: Loops::new(),
+            open: vec![vec![]],
             last_line: 8,
             at: 1,
         };
@@ -1195,7 +1363,7 @@ mod tests {
     }
 
     #[test]
-    fn set_and_loop_events_wait_for_their_tasks() {
+    fn a_loop_event_on_a_line_with_no_loop_is_nofit() {
         let looped = r#"{"line":8,"event":"loop","name":"x","turn":1,"value":{"number":"1"}}"#;
         fails_in(TABLES, looped, 1, ErrorKind::NoFit);
     }
