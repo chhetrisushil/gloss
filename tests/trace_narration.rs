@@ -2,28 +2,12 @@
 //! `<name>.gloss`: standard output must equal `<name>.out`, and standard error must be written
 //! exactly when the case fails. Needs no runner, so it runs on every host.
 
-use std::path::{Path, PathBuf};
+mod step_support;
+
+use std::path::Path;
 
 use gloss::trace::narrate::Narrator;
-
-/// `trace_sweep.inc` is shared with harnesses that use the deep case; this one does not.
-#[allow(dead_code)]
-mod sweep {
-    use std::path::{Path, PathBuf};
-
-    include!("trace_sweep.inc");
-
-    pub const MIN_CASES: usize = MIN_TRACE_CASES;
-
-    pub fn sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
-        trace_sweep(dir)
-    }
-}
-use sweep::{MIN_CASES as MIN_TRACE_CASES, sweep as trace_sweep};
-
-fn cases() -> Vec<PathBuf> {
-    trace_sweep(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trace_cases")).unwrap()
-}
+use step_support::{MIN_TRACE_CASES, trace_cases as cases};
 
 /// The narration of one case: (stdout, stderr).
 fn narrate(case: &Path) -> (String, String) {
