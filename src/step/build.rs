@@ -1374,4 +1374,82 @@ mod tests {
         assert_eq!(timeline_str(&trace).unwrap().steps.len(), 2);
         fails(&format!("{SHOW}\n\n{SHOW}"), 2, ErrorKind::Unreadable);
     }
+
+    const LOOP_LIST: &str = include_str!("../../tests/trace_cases/loop_list.gloss");
+
+    fn lp(line: u32, var: &str, turn: u32, positions: &str, to: i64) -> String {
+        format!(
+            r#"{{"line":{line},"event":"loop","name":"{var}","turn":{turn}{positions},"value":{{"number":"{to}"}}}}"#
+        )
+    }
+
+    fn prices() -> String {
+        let to = num_list(&["150", "20"]);
+        format!(r#"{{"line":2,"event":"set","name":"prices","to":{{{to}}}}}"#)
+    }
+
+    fn mark(frame: usize, name: &str, path: Vec<Seg>, item: usize) -> Mark {
+        let root = Root::Frame(frame);
+        let at = Loc {
+            root,
+            name: name.to_string(),
+            path,
+        };
+        Mark { frame, at, item }
+    }
+
+    #[test]
+    fn a_loop_sets_its_variable_and_marks_the_turn() {
+        let trace = [prices(), lp(3, "price", 1, "", 150)];
+        let t = timeline_in(LOOP_LIST, &trace.join("\n")).unwrap();
+        let m = replay_to(&t, 2);
+        let price = ("price".to_string(), Value::Number("150".to_string()));
+        assert_eq!(m.frames[0].vars[1], price);
+        assert_eq!(m.marks, vec![mark(0, "prices", vec![], 1)]);
+        assert_eq!(t.steps[1].changes.len(), 3);
+        assert_eq!(t.steps[1].caption, "line 3: price is 150");
+    }
+
+    fn var_names(t: &Timeline, p: usize) -> Vec<String> {
+        vars(t, p).into_iter().map(|v| v.0).collect()
+    }
+
+    #[test]
+    fn a_range_loop_has_no_mark() {
+        let program = include_str!("../../tests/trace_cases/loop_range.gloss");
+        let trace = include_str!("../../tests/trace_cases/loop_range.trace");
+        let t = timeline_in(program, trace.trim_end()).unwrap();
+        assert!((0..=t.steps.len()).all(|p| replay_to(&t, p).marks.is_empty()));
+        assert_eq!(var_names(&t, 2), ["i"]);
+    }
+
+    #[test]
+    fn a_walked_call_result_has_no_mark() {
+        let program = "feature nums\n  give list of 1, 2\n\nfeature start\n  for each n in nums\n    show n\n";
+        let result = num_list(&["1", "2"]);
+        let trace = [
+            r#"{"line":5,"event":"enter","feature":"nums","inputs":{}}"#.to_string(),
+            format!(r#"{{"line":5,"event":"leave","feature":"nums","result":{{{result}}}}}"#),
+            lp(5, "n", 1, "", 1),
+        ];
+        let t = timeline_in(program, &trace.join("\n")).unwrap();
+        assert_eq!(var_names(&t, 3), ["n"]);
+        assert!(replay_to(&t, 3).marks.is_empty());
+    }
+
+    const POSITIONS: &str = include_str!("../../tests/trace_cases/loop_positions.gloss");
+
+    #[test]
+    fn a_list_path_with_missing_or_extra_positions_is_unreadable() {
+        let sets = [
+            r#"{"line":2,"event":"set","name":"grid","to":{"list":[{"list":[{"number":"1"}]}]}}"#,
+            r#"{"line":3,"event":"set","name":"xs","to":{"list":[{"number":"1"}]}}"#,
+            r#"{"line":4,"event":"set","name":"i","to":{"number":"1"}}"#,
+        ];
+        for positions in ["", r#","positions":[1,1]"#] {
+            let trace = [&sets.join("\n"), &lp(5, "x", 1, positions, 1)];
+            let e = timeline_in(POSITIONS, &format!("{}\n{}", trace[0], trace[1])).unwrap_err();
+            assert_eq!((e.line, e.kind), (4, ErrorKind::Unreadable), "{}", e.why);
+        }
+    }
 }
