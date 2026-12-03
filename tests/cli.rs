@@ -1036,3 +1036,82 @@ fn a_large_trace_prints_its_size() {
         format!("Wrote x.step.html\n100001 steps\nthe page is {page} bytes\n")
     );
 }
+
+#[test]
+fn a_refusal_leaves_an_existing_page_alone() {
+    let p = temp_named("stepkeep", "x.gloss", ONE_SHOW);
+    std::fs::write(p.with_extension("step.html"), "OLD").unwrap();
+    let (code, _, _) = step_web(&p);
+    assert_eq!(code, 3);
+    assert_eq!(
+        std::fs::read_to_string(p.with_extension("step.html")).unwrap(),
+        "OLD"
+    );
+}
+
+#[test]
+fn a_newer_trace_is_accepted() {
+    let p = stepped("stepnewer", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 11);
+    let (code, out, err) = step_web(&p);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "Wrote x.step.html\n1 step\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_page_is_world_readable_and_a_write_failure_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = stepped("stepmode", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    assert_eq!(step_web(&p).0, 0);
+    let mode = std::fs::metadata(p.with_extension("step.html"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o644);
+    let q = stepped("stepdir", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    std::fs::create_dir(q.with_extension("step.html")).unwrap();
+    let (code, out, err) = step_web(&q);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(err.starts_with("x.step.html cannot be written: "), "{err}");
+}
+
+#[test]
+fn exactly_a_hundred_thousand_steps_print_two_lines() {
+    let trace = SHOW_EVENT.repeat(100_000);
+    let p = stepped("stepedge", ONE_SHOW, trace.as_bytes(), 10, 10);
+    let (code, out, err) = step_web(&p);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "Wrote x.step.html\n100000 steps\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_page_is_titled_with_the_file_name() {
+    let p = stepped("steptitle", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    assert_eq!(step_web(&p).0, 0);
+    let page = std::fs::read_to_string(p.with_extension("step.html")).unwrap();
+    assert!(page.starts_with("<!DOCTYPE html>"), "{page:.80}");
+    assert!(page.contains("<title>x.gloss - steps</title>"));
+}
+
+#[test]
+fn a_compile_error_is_shown_before_a_missing_trace() {
+    let p = temp_named("steporder1", "x.gloss", "feature start\n  show nope\n");
+    let (code, out, err) = step_web(&p);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(!err.contains("not found"), "{err}");
+    assert!(!err.is_empty());
+}
+
+#[test]
+fn a_stale_trace_is_refused_as_stale_even_when_it_is_not_text() {
+    let p = stepped("steporder2", ONE_SHOW, &[0xff, 0xfe], 10, 9);
+    refused(
+        &p,
+        "x.trace is older than x.gloss; run gloss trace x.gloss again\n",
+    );
+}

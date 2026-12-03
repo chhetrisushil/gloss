@@ -202,7 +202,9 @@ fn step_web(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut d
             return 3;
         }
     };
-    // P16: strictly older is stale; equal times pass.
+    // P16: strictly older is stale; equal times pass. A modified time that cannot be read
+    // (on either file) skips the check, and the trace is accepted (R24). Every refusal
+    // leaves an existing page untouched: the page is only replaced by a successful write.
     let modified = |m: &std::fs::Metadata| m.modified().ok();
     let source_time = std::fs::metadata(path).ok().and_then(|m| modified(&m));
     if let (Some(trace), Some(source)) = (modified(&trace_meta), source_time) {
