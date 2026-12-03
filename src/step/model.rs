@@ -81,6 +81,9 @@ pub enum Change {
     Push(Frame),
     /// Forward pops (the frame as it was), undo pushes it back.
     Pop(Frame),
+    /// Forward replaces or creates the spot, undo puts `old` back. Undoing a `Set` that created
+    /// a variable (`old` is `None`) removes it by name, which is exact only when undos run in
+    /// reverse order: the variable is then the one the `Set` made, and nothing was made since.
     Set {
         at: Loc,
         old: Option<Value>,
