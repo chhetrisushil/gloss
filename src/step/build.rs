@@ -1131,10 +1131,13 @@ mod tests {
         };
         assert_eq!(at.path, vec![Seg::Item(1), Seg::Field("name".into())]);
         assert_eq!(old, &Some(text("Tea")));
-        let Value::List(end) = &replay_to(&t, 3).tables[0].1 else {
-            panic!("not a list")
+        let expense = |name: &str| Value::Record {
+            name: "Expense".into(),
+            fields: vec![("name".into(), text(name))],
         };
-        assert_eq!(end.len(), 2);
+        let rows = |p: usize| replay_to(&t, p).tables[0].1.clone();
+        assert_eq!(rows(2), Value::List(vec![expense("Tea"), expense("Cake")]));
+        assert_eq!(rows(3), Value::List(vec![expense("Milk"), expense("Cake")]));
         // Undo is covered by `timeline_in`; the load step ends with both rows.
         assert_eq!(
             replay_to(&t, 1).tables[0].1,
