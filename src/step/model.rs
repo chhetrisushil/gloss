@@ -41,8 +41,8 @@ pub struct Frame {
 }
 
 /// An item of a list the viewer marks. `frame` is authoritative: it is the frame the mark
-/// belongs to, and when `at.root` is `Root::Frame(i)`, `i` must equal it (`set_mark` asserts
-/// this in debug builds). A mark on a table has `at.root = Root::Table(_)` and the frame
+/// belongs to, and when `at.root` is `Root::Frame(i)`, `i` must equal it (`set_mark` refuses
+/// a mark where it does not). A mark on a table has `at.root = Root::Table(_)` and the frame
 /// that was running.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
@@ -284,7 +284,7 @@ impl Model {
                 }
                 vars.remove(*index);
             }
-            Change::Marker { frame, at, new, .. } => self.set_mark(*frame, at, *new),
+            Change::Marker { frame, at, new, .. } => self.set_mark(*frame, at, *new)?,
             Change::Condition { new, .. } => self.condition = Some(new.clone()),
             Change::Output(o) => self.output.push(o.clone()),
             Change::Fail(f) => self.fail = Some(f.clone()),
@@ -311,7 +311,7 @@ impl Model {
                 }
                 vars.insert(*index, (name.clone(), old.clone()));
             }
-            Change::Marker { frame, at, old, .. } => self.set_mark(*frame, at, *old),
+            Change::Marker { frame, at, old, .. } => self.set_mark(*frame, at, *old)?,
             Change::Condition { old, .. } => self.condition = old.clone(),
             Change::Output(o) => {
                 if self.output.last() != Some(o) {
@@ -354,11 +354,14 @@ impl Model {
     }
 
     /// Sets (`Some`) or clears (`None`) the mark at `(frame, at)`, keeping `marks` sorted.
-    pub fn set_mark(&mut self, frame: usize, at: &Loc, item: Option<usize>) {
-        debug_assert!(
-            !matches!(at.root, Root::Frame(i) if i != frame),
-            "a mark's frame and its loc's frame differ"
-        );
+    /// Refuses, leaving the model as it was, a frame that does not exist, or a loc on another frame.
+    pub fn set_mark(&mut self, frame: usize, at: &Loc, item: Option<usize>) -> Result<(), String> {
+        if frame >= self.frames.len() {
+            return Err(format!("no frame {frame}"));
+        }
+        if matches!(at.root, Root::Frame(i) if i != frame) {
+            return Err("a mark's frame and its loc's frame differ".into());
+        }
         let found = self
             .marks
             .binary_search_by(|m| m.frame.cmp(&frame).then_with(|| cmp_loc(&m.at, at)));
@@ -375,6 +378,7 @@ impl Model {
             ),
             (Err(_), None) => {}
         }
+        Ok(())
     }
 }
 
@@ -622,8 +626,9 @@ mod tests {
             order.reverse();
             order.rotate_left(rotate);
             let mut m = Model::new(1, &[]);
+            m.frames.push(frame("g"));
             for (n, (frame, at)) in order.iter().enumerate() {
-                m.set_mark(*frame, at, Some(n));
+                m.set_mark(*frame, at, Some(n)).unwrap();
             }
             let got: Vec<_> = m.marks.iter().map(|k| (k.frame, k.at.clone())).collect();
             assert_eq!(got, want, "rotated by {rotate}");
@@ -633,21 +638,43 @@ mod tests {
     #[test]
     fn undoing_a_mark_removal_restores_an_equal_model() {
         let mut m = Model::new(1, &[]);
+        m.frames.push(frame("g"));
         for (n, (frame, at)) in sorted_locs().iter().enumerate().rev() {
-            m.set_mark(*frame, at, Some(n + 1));
+            m.set_mark(*frame, at, Some(n + 1)).unwrap();
         }
         let full = m.clone();
         let (frame, middle) = &sorted_locs()[4];
-        m.set_mark(*frame, middle, None);
+        m.set_mark(*frame, middle, None).unwrap();
         assert_eq!(m.marks.len(), full.marks.len() - 1);
-        m.set_mark(*frame, middle, Some(5));
+        m.set_mark(*frame, middle, Some(5)).unwrap();
         assert_eq!(m, full);
         // setting an existing mark changes its item in place; clearing an absent one does nothing
-        m.set_mark(0, &var("a"), Some(99));
+        m.set_mark(0, &var("a"), Some(99)).unwrap();
         assert_eq!((m.marks.len(), m.marks[0].item), (full.marks.len(), 99));
         let before = m.clone();
-        m.set_mark(0, &var("absent"), None);
+        m.set_mark(0, &var("absent"), None).unwrap();
         assert_eq!(m, before);
+    }
+
+    #[test]
+    fn a_mark_on_a_missing_frame_or_another_frame_is_refused() {
+        let mut m = base();
+        let before = m.clone();
+        assert_eq!(m.set_mark(3, &var("a"), Some(1)), Err("no frame 3".into()));
+        let mut other = var("a");
+        other.root = Root::Frame(1);
+        m.frames.push(frame("g"));
+        let before_two = m.clone();
+        assert_eq!(
+            m.set_mark(0, &other, Some(1)),
+            Err("a mark's frame and its loc's frame differ".into())
+        );
+        assert_eq!(m, before_two);
+        assert_ne!(m, before);
+        // A table mark still needs the frame that was running.
+        let table = loc(Root::Table(0), "people", &[]);
+        assert_eq!(m.set_mark(2, &table, Some(1)), Err("no frame 2".into()));
+        assert_eq!(m, before_two);
     }
 
     fn record(fields: &[(&str, Value)]) -> Value {
@@ -903,7 +930,7 @@ mod tests {
         };
         round_trip(base(), mk(None, Some(1)));
         let mut m = base();
-        m.set_mark(0, &at, Some(1));
+        m.set_mark(0, &at, Some(1)).unwrap();
         round_trip(m.clone(), mk(Some(1), Some(2)));
         round_trip(m, mk(Some(1), None));
     }
@@ -912,7 +939,7 @@ mod tests {
     fn a_marker_removed_from_the_middle_comes_back_in_place() {
         let mut m = base();
         for name in ["a", "b", "c"] {
-            m.set_mark(0, &var(name), Some(1));
+            m.set_mark(0, &var(name), Some(1)).unwrap();
         }
         round_trip(
             m,

@@ -51,7 +51,12 @@ var GlossModel = (function () {
   function cmpMark(m, frame, at) {
     return cmpNum(m[0], frame) || cmpLoc(m[1], at);
   }
+  // Refuses, as Rust does, a frame that does not exist and a loc on another frame.
   function setMark(state, frame, at, item) {
+    if (!state.frames[frame]) throw new Error("no frame " + frame);
+    if (at[0][0] === "f" && at[0][1] !== frame) {
+      throw new Error("a mark's frame and its loc's frame differ");
+    }
     var lo = 0, hi = state.marks.length;
     while (lo < hi) {
       var mid = (lo + hi) >> 1;
