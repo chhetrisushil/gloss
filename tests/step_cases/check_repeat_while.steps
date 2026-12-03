@@ -1,0 +1,19 @@
+steps 6
+step 1 depth 0 line 2: "line 2: n is 0"
+  cursor 1 start -> 2 start
+  set f0.n: none -> {"number":"0"}
+step 2 depth 0 line 3: "line 3: 0 is less than 2, so the loop runs"
+  cursor 2 start -> 3 start
+  condition none -> line 3: "n is less than 2" n={"number":"0"} = yes
+step 3 depth 0 line 4: "line 4: n becomes 1"
+  cursor 3 start -> 4 start
+  set f0.n: {"number":"0"} -> {"number":"1"}
+step 4 depth 0 line 3: "line 3: 1 is less than 2, so the loop runs"
+  cursor 4 start -> 3 start
+  condition line 3: "n is less than 2" n={"number":"0"} = yes -> line 3: "n is less than 2" n={"number":"1"} = yes
+step 5 depth 0 line 4: "line 4: n becomes 2"
+  cursor 3 start -> 4 start
+  set f0.n: {"number":"1"} -> {"number":"2"}
+step 6 depth 0 line 3: "line 3: 2 is less than 2 is no, so the loop ends"
+  cursor 4 start -> 3 start
+  condition line 3: "n is less than 2" n={"number":"1"} = yes -> line 3: "n is less than 2" n={"number":"2"} = no

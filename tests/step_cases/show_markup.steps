@@ -1,0 +1,4 @@
+steps 1
+step 1 depth 0 line 2: "\u003c/script\u003e\u003cb\u003ex"
+  cursor 1 start -> 2 start
+  output "\u003c/script\u003e\u003cb\u003ex"
