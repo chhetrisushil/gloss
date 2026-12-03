@@ -104,20 +104,41 @@ function fakeDocument(dataText) {
   return { app, doc };
 }
 
-// The four elements the view makes, after checking they carry text and only a class.
+// The five elements the view makes, after checking they carry text and only fixed attributes.
 function parts(app) {
-  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "button", "button"]);
-  for (const c of app.children) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
-  const [label, caption, back, next] = app.children;
+  assert.deepStrictEqual(app.children.map((c) => c.tag), ["p", "p", "button", "button", "ol"]);
+  const [label, caption, back, next, source] = app.children;
+  for (const c of [label, caption, back, next]) assert.deepStrictEqual(Object.keys(c.attrs), ["class"]);
+  assert.deepStrictEqual(Object.keys(source.attrs), ["class", "id"]);
+  assert.strictEqual(app.querySelector("#source"), source);
   assert.deepStrictEqual([back.textContent, next.textContent], ["back", "next"]);
-  return { label, caption, back, next };
+  return { label, caption, back, next, source };
 }
 
 // Checks the rendered text at position p; `states` is the Rust model's dump per position.
 function verify(p, p0, data, states) {
-  const { label, caption } = p0;
+  const { label, caption, source } = p0;
   assert.strictEqual(label.textContent, "step " + p + " of " + data.steps.length, "label");
   assert.strictEqual(caption.textContent, p === 0 ? "" : data.steps[p - 1].c, "caption");
+  // P4: the cursor's line is current; every open frame but start waits on its call line.
+  const state = states.states[p];
+  const current = state.cursor[0];
+  const waiting = state.frames.slice(1).map((f) => f.c);
+  assert.strictEqual(source.children.length, data.source.length, "one row per source line");
+  source.children.forEach((row, i) => {
+    const [no, code] = row.children;
+    assert.deepStrictEqual([no.textContent, code.textContent], [String(i + 1), data.source[i]],
+      "row " + (i + 1) + " text");
+    const want = ["row"].concat(waiting.includes(i + 1) ? ["waiting"] : [],
+      i + 1 === current ? ["current"] : []);
+    const got = row.attrs.class.split(" ").sort();
+    assert.deepStrictEqual(got, want.sort(),
+      "row " + (i + 1) + " classes (current " + current + ", waiting " + waiting + ")");
+  });
+  const scrolled = source.children[current - 1] && source.children[current - 1].scrolled;
+  // JSON text, because an object made inside the page's vm context has another prototype.
+  if (scrolled) assert.strictEqual(JSON.stringify(scrolled[scrolled.length - 1]),
+    '{"block":"nearest"}', "scroll");
 }
 
 // Walks forwards over every position, one more next at the end, then back to 0 and one more back.
@@ -126,8 +147,7 @@ function walk(app, data, states) {
   const p0 = parts(app);
   const at = (p) => {
     try { verify(p, p0, data, states); } catch (e) {
-      e.message = "position " + p + ": " + e.message;
-      throw e;
+      throw new Error("view differs at position " + p + ": " + e.message);
     }
   };
   const last = data.steps.length;

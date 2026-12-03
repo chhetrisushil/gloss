@@ -186,7 +186,7 @@ fn every_step_case_runs_forwards_and_back_under_node() {
 }
 
 #[test]
-fn every_step_case_walks_its_view_under_node() {
+fn every_step_case_renders_its_source_panel_under_node() {
     if !node_runs() {
         return;
     }
@@ -241,4 +241,61 @@ fn a_changed_model_js_is_caught() {
     // A wrong `over`: it stops on a call's own depth, not one at most as deep.
     let msg = mutated_check("call_recursion", "d <= here", "d < here");
     assert!(msg.contains("(over)"), "{msg}");
+}
+
+/// Runs `view_check.js` on `name` with a copy of view.js in which `from` is replaced by `to`
+/// (once); the check must fail, and its text is returned.
+fn mutated_view(name: &str, from: &str, to: &str) -> String {
+    let src = std::fs::read_to_string(root().join("src/step/web/view.js")).unwrap();
+    assert_eq!(
+        src.matches(from).count(),
+        1,
+        "{from} occurs once in view.js"
+    );
+    let dir = TempDir::new(&format!("step-web-view-mut-{name}"));
+    let changed = dir.0.join("view.js");
+    std::fs::write(&changed, src.replace(from, to)).unwrap();
+    write_case(&case(name), &dir.0);
+    let model = root().join("src/step/web/model.js");
+    let out = view_check(&dir.0, &[&model, &changed]);
+    assert!(!out.status.success(), "a changed view.js passed on {name}");
+    text(&out)
+}
+
+#[test]
+fn markup_assignment_is_caught() {
+    if !node_runs() {
+        return;
+    }
+    let msg = mutated_view(
+        "show_markup",
+        "label.textContent = ",
+        "app.innerHTML = \"x\"; label.textContent = ",
+    );
+    assert!(msg.contains("markup written"), "{msg}");
+}
+
+#[test]
+fn the_current_row_is_the_cursors_line_at_every_position() {
+    if !node_runs() {
+        return;
+    }
+    // The current mark moves one line down: the check names the position and the rows.
+    let msg = mutated_view(
+        "loop_list",
+        "mark(m.state.cursor[0], \"current\")",
+        "mark(m.state.cursor[0] + 1, \"current\")",
+    );
+    assert!(msg.contains("view differs at position 0: row"), "{msg}");
+    assert!(msg.contains("(current "), "{msg}");
+}
+
+#[test]
+fn waiting_rows_are_every_open_calls_line_not_only_the_top() {
+    if !node_runs() {
+        return;
+    }
+    // Only the top frame's call line is marked: single calls pass, call_recursion's three do not.
+    let msg = mutated_view("call_recursion", "var i = 1;", "var i = frames.length - 1;");
+    assert!(msg.contains("waiting "), "{msg}");
 }

@@ -2,3 +2,8 @@ body { font-family: system-ui, sans-serif; margin: 1rem; }
 #app { max-width: 60rem; }
 .caption { margin: 0.5rem 0; }
 .chart[hidden] { display: none; }
+.source { list-style: none; margin: 0.5rem 0; padding: 0; font-family: ui-monospace, monospace; }
+.source .row { display: flex; white-space: pre; border-left: 0.25rem solid transparent; }
+.source .no { width: 3rem; padding-right: 0.5rem; text-align: right; color: #888; }
+.source .row.waiting { background: #fff6d6; border-left-color: #e0b000; }
+.source .row.current { background: #cfe8ff; border-left-color: #1a6fd1; }
