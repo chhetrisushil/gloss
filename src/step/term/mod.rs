@@ -3,6 +3,7 @@
 pub mod fake;
 pub mod grid;
 pub mod player;
+pub mod screen;
 pub mod session;
 #[allow(unsafe_code)]
 mod signals;
