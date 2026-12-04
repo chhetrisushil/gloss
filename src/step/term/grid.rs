@@ -227,35 +227,70 @@ impl Grid {
     }
 }
 
-/// Check that `bytes` holds only what the viewer may write (P6): UTF-8 in
-/// which every escape is `ESC [` then digits, `;` or `?`, then one of `H m J
-/// l h`, and every other character is one `clean` leaves alone (so no other
-/// control, bidirectional or invisible character, no tab, no newline). Used by
-/// the unit tests here and by the integration sweep.
+/// Check that `bytes` holds only what the viewer may write (P6, R8): UTF-8 in
+/// which every escape is exactly `ESC [ r ; c H` (digits), `ESC [ 2 J`,
+/// `ESC [ ? 1049 | 25 | 7 h` or `l`, or `ESC [ <sgr> m` (empty, or `0 1 2 7 31
+/// 33 36` joined by `;`), and every other character is printable: no C0
+/// control, `DEL`, C1 control (so no 8-bit CSI), and none of the invisible or
+/// bidirectional characters of P6. It does not call `clean`, so it stays an
+/// independent oracle. Used by the unit tests here and by the integration sweep.
 #[doc(hidden)]
 pub fn only_known_escapes(bytes: &[u8]) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
     let mut chars = text.chars().enumerate();
     while let Some((at, c)) = chars.next() {
-        if c == '\u{1b}' {
-            if !matches!(chars.next(), Some((_, '['))) {
-                return Err(format!("escape at {at} is not followed by `[`"));
+        if c != '\u{1b}' {
+            if !printable(c) {
+                return Err(format!("character {c:?} at {at} would drive the terminal"));
             }
-            loop {
-                match chars.next() {
-                    Some((_, '0'..='9' | ';' | '?')) => {}
-                    Some((_, 'H' | 'm' | 'J' | 'l' | 'h')) => break,
-                    Some((i, other)) => {
-                        return Err(format!("escape at {at}: unexpected {other:?} at {i}"));
-                    }
-                    None => return Err(format!("escape at {at} is cut short")),
+            continue;
+        }
+        if !matches!(chars.next(), Some((_, '['))) {
+            return Err(format!("escape at {at} is not followed by `[`"));
+        }
+        let mut params = String::new();
+        let last = loop {
+            match chars.next() {
+                Some((_, p @ ('0'..='9' | ';' | '?'))) => params.push(p),
+                Some((_, f @ ('H' | 'J' | 'h' | 'l' | 'm'))) => break f,
+                Some((i, other)) => {
+                    return Err(format!("escape at {at}: unexpected {other:?} at {i}"));
                 }
+                None => return Err(format!("escape at {at} is cut short")),
             }
-        } else if clean(c) != c {
-            return Err(format!("character {c:?} at {at} would drive the terminal"));
+        };
+        let known = match last {
+            'H' => matches!(params.split_once(';'), Some((r, c)) if digits(r) && digits(c)),
+            'J' => params == "2",
+            'h' | 'l' => matches!(params.as_str(), "?1049" | "?25" | "?7"),
+            _ => {
+                params.is_empty()
+                    || params
+                        .split(';')
+                        .all(|p| matches!(p, "0" | "1" | "2" | "7" | "31" | "33" | "36"))
+            }
+        };
+        if !known {
+            return Err(format!(
+                "escape at {at}: `ESC [ {params} {last}` is not one the viewer writes"
+            ));
         }
     }
     Ok(())
+}
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A character that may appear in output as itself. Written out apart from
+/// `clean` and `INVISIBLE` on purpose (the checker is the oracle for them).
+fn printable(c: char) -> bool {
+    !matches!(c as u32,
+        0..=0x1f | 0x7f..=0x9f | 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891
+        | 0x8e2 | 0x180e | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x2064
+        | 0x2066..=0x206f | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f
+        | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f)
 }
 
 #[cfg(test)]
@@ -576,6 +611,97 @@ mod tests {
         }
         // Answer is plain without colour: no SGR between `d` and `e`.
         assert!(off.contains("\x1b[0md\x1b[0m\x1b[2me"));
+    }
+
+    #[test]
+    fn the_checker_accepts_exactly_what_the_viewer_writes() {
+        use super::super::session::{ENTER, LEAVE};
+        for ok in [
+            "\x1b[1;1H",
+            "\x1b[24;80H",
+            "\x1b[2J",
+            "\x1b[?1049h",
+            "\x1b[?1049l",
+            "\x1b[?25h",
+            "\x1b[?25l",
+            "\x1b[?7h",
+            "\x1b[?7l",
+            "\x1b[m",
+            "\x1b[0m",
+            "\x1b[7m",
+            "\x1b[2m",
+            "\x1b[1m",
+            "\x1b[33m",
+            "\x1b[1;36m",
+            "\x1b[1;31m",
+            "\x1b[0;1;2;7;31;33;36m",
+            "é·…日 ~",
+            ENTER,
+            LEAVE,
+        ] {
+            assert_eq!(only_known_escapes(ok.as_bytes()), Ok(()), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn the_checker_rejects_modes_erasures_and_malformed_escapes() {
+        for bad in [
+            "\x1b[2h",
+            "\x1b[4h",
+            "\x1b[12l",
+            "\x1b[20h",
+            "\x1b[3J",
+            "\x1b[J",
+            "\x1b[0J",
+            "\x1b[?1000h",
+            "\x1b[?1003h",
+            "\x1b[?25",
+            "\x1b[1?m",
+            "\x1b[?7m",
+            "\x1b[?2J",
+            "\x1b[4m",
+            "\x1b[38;5;1m",
+            "\x1b[1;;36m",
+            "\x1b[;m",
+            "\x1b[H",
+            "\x1b[1H",
+            "\x1b[1;H",
+            "\x1b[?1;1H",
+            "\x1b[1;1;1H",
+            "\x1b[3A",
+            "\x1b[1\x1b[2J",
+        ] {
+            assert!(only_known_escapes(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_checker_rejects_other_introducers_and_truncated_escapes() {
+        for bad in [
+            "\x1bP1$r\x1b\\",
+            "\x1b]0;t\x07",
+            "\x1bX",
+            "\x1b^",
+            "\x1b_",
+            "\x1bc",
+            "\x1b7",
+            "\x1b8",
+            "\x1b",
+            "\x1b[",
+            "\x1b[2",
+            "\x1b[1;",
+            "a\x1b",
+        ] {
+            assert!(only_known_escapes(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_checker_rejects_8_bit_c1_controls_even_in_utf8_form() {
+        for u in 0x80u32..=0x9f {
+            let s = format!("a{}b", char::from_u32(u).unwrap());
+            assert!(only_known_escapes(s.as_bytes()).is_err(), "U+{u:04X}");
+        }
     }
 
     #[test]
