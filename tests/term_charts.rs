@@ -5,7 +5,33 @@
 mod term_support;
 
 use gloss::TextChart;
-use term_support::{all_charts, check_chart};
+use term_support::{all_charts, check_against_svg, check_chart};
+
+/// The first feature's chart and its SVG flowchart.
+fn pair(text: &str) -> (TextChart, String) {
+    let checked = gloss::check_program(text).1.unwrap();
+    let svg = checked.flowcharts("x.gloss").remove(0).1;
+    (checked.text_charts().remove(0), svg)
+}
+
+fn svg_fails_with(c: &TextChart, svg: &str, what: &str) {
+    let e = check_against_svg(c, svg).unwrap_err();
+    assert!(e.contains(what), "wanted {what:?} in {e:?}\n{}", c.text());
+}
+
+/// The index of the first box whose first label line starts with `start`.
+fn box_at(c: &TextChart, start: &str) -> usize {
+    c.boxes
+        .iter()
+        .position(|b| b.label[0].starts_with(start))
+        .unwrap()
+}
+
+/// Writes `ch` at column `k`, row `r` of box `i`.
+fn put(c: &mut TextChart, i: usize, k: usize, r: usize, ch: char) {
+    let b = &c.boxes[i];
+    c.cells[(b.row + r) * c.width + b.col + k] = ch;
+}
 
 /// The number of charts the sweep finds today (14 examples and the flowchart cases), as a floor.
 const MIN_CHARTS_CHECKED: usize = 60;
@@ -65,11 +91,41 @@ fn a_broken_side_is_found() {
 }
 
 #[test]
+fn a_broken_decision_corner_is_found() {
+    let mut c = chart(LOOPS);
+    let i = box_at(&c, "for each x");
+    put(&mut c, i, 1, 0, '─');
+    fails_with(&c, "corner");
+}
+
+#[test]
+fn a_broken_decision_edge_is_found() {
+    let mut c = chart(LOOPS);
+    let i = box_at(&c, "for each x");
+    let h = c.boxes[i].h;
+    put(&mut c, i, 4, h - 1, ' ');
+    fails_with(&c, "side");
+}
+
+#[test]
+fn a_swapped_sideways_head_is_found() {
+    let mut c = chart(LOOPS);
+    let (col, row) = c
+        .arrows
+        .iter()
+        .map(|a| a.head)
+        .find(|&(col, row)| c.cell(col, row) == '▶')
+        .unwrap();
+    c.cells[row * c.width + col] = '◀';
+    fails_with(&c, "does not point");
+}
+
+#[test]
 fn a_missing_head_is_found() {
     let mut c = chart(LOOPS);
     let (col, row) = c.arrows[0].head;
     c.cells[row * c.width + col] = '│';
-    fails_with(&c, "head");
+    fails_with(&c, "ends in");
 }
 
 #[test]
@@ -78,13 +134,20 @@ fn a_wrong_head_is_found() {
     let (col, row) = c.arrows[0].head;
     let at = row * c.width + col;
     c.cells[at] = if c.cells[at] == '▼' { '▲' } else { '▼' };
-    fails_with(&c, "head");
+    fails_with(&c, "does not point");
 }
 
 #[test]
 fn a_stray_head_is_found() {
     let mut c = chart(LOOPS);
-    c.cells[c.width - 1] = '▼';
+    let blank = (0..c.cells.len()).find(|&at| {
+        let (col, row) = (at % c.width, at / c.width);
+        let free = |b: &gloss::ChartBox| {
+            (b.col..b.col + b.w).contains(&col) && (b.row..b.row + b.h).contains(&row)
+        };
+        c.cells[at] == ' ' && !c.boxes.iter().any(free)
+    });
+    c.cells[blank.unwrap()] = '▼';
     fails_with(&c, "heads");
 }
 
@@ -136,19 +199,32 @@ fn every_example_and_flowchart_case_chart_is_sound() {
     assert!(all.len() >= MIN_CHARTS_CHECKED, "{}", all.len());
     let bad: Vec<String> = all
         .iter()
-        .filter_map(|(n, c)| check_chart(c).err().map(|e| format!("{n}: {e}")))
+        .filter_map(|(n, c, svg)| check_against_svg(c, svg).err().map(|e| format!("{n}: {e}")))
         .collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]
-fn a_broken_decision_corner_is_found() {
-    let mut c = chart(LOOPS);
-    let b = c
-        .boxes
-        .iter()
-        .find(|b| b.label[0].starts_with("for each x"))
-        .unwrap();
-    c.cells[b.row * c.width + b.col + 1] = '─';
-    fails_with(&c, "corner");
+fn a_dropped_arrow_is_found() {
+    let (mut c, svg) = pair(LOOPS);
+    c.arrows.pop();
+    svg_fails_with(&c, &svg, "cross-check: arrows");
+}
+
+#[test]
+fn a_dropped_box_is_found() {
+    let (mut c, svg) = pair(LOOPS);
+    c.boxes.pop();
+    svg_fails_with(&c, &svg, "cross-check: boxes");
+}
+
+#[test]
+fn a_dropped_word_is_found() {
+    let (mut c, svg) = pair(LOOPS);
+    c.arrows
+        .iter_mut()
+        .find(|a| a.label.is_some())
+        .unwrap()
+        .label = None;
+    svg_fails_with(&c, &svg, "cross-check: words");
 }
