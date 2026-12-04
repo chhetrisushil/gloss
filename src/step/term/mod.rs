@@ -2,5 +2,7 @@
 
 pub mod fake;
 pub mod session;
+#[allow(unsafe_code)]
+mod signals;
 pub mod std_tty;
 pub mod tty;
