@@ -11,6 +11,51 @@ use super::screen;
 use crate::flowchart::TextChart;
 use crate::step::Timeline;
 
+/// P12: every key, the key column padded to 13.
+const HELP: [(&str, &str); 13] = [
+    ("n or Right", "next step"),
+    ("b or Left", "back one step"),
+    ("o", "over: next step at the same depth or shallower"),
+    ("u", "out: next step in the caller"),
+    ("g, G", "first, last step"),
+    (":", "type a step number, then Enter"),
+    ("space", "play or pause"),
+    ("+, -", "speed"),
+    ("H J K L", "scroll the chart left, down, up, right"),
+    ("f", "follow the running box"),
+    ("Tab", "flowchart or values (below 120 columns)"),
+    ("?", "this help"),
+    ("q", "quit"),
+];
+
+/// The help panel fills the body rows between the status and hint lines.
+fn help(g: &mut Grid, w: usize, h: usize) {
+    screen::frame(
+        g,
+        Rect {
+            col: 0,
+            row: 1,
+            w,
+            h: h - 2,
+        },
+        "help",
+    );
+    let inside = Rect {
+        col: 1,
+        row: 2,
+        w: w - 2,
+        h: h - 4,
+    };
+    for (k, (key, what)) in HELP.iter().enumerate() {
+        g.put_clipped(
+            inside,
+            inside.row + k,
+            &format!("{key:<13}{what}"),
+            Style::Plain,
+        );
+    }
+}
+
 pub struct Viewer {
     player: Player,
     charts: Vec<TextChart>,
@@ -66,7 +111,11 @@ impl Viewer {
         g.put(0, 0, &format!("step {pos} of {len}"), Style::Heading);
         let jump = self.app.jump().map(|d| (d, len));
         g.put(0, h - 1, &screen::hint_line(w, jump), Style::Plain);
-        self.panels(&mut g, w, h);
+        if self.app.help() {
+            help(&mut g, w, h);
+        } else {
+            self.panels(&mut g, w, h);
+        }
         g
     }
 
@@ -273,6 +322,48 @@ mod tests {
             }
         }
         assert!(off_window > 0, "no case lights a box past a 38 by 20 view");
+    }
+
+    const HELP: [&str; 13] = [
+        "n or Right   next step",
+        "b or Left    back one step",
+        "o            over: next step at the same depth or shallower",
+        "u            out: next step in the caller",
+        "g, G         first, last step",
+        ":            type a step number, then Enter",
+        "space        play or pause",
+        "+, -         speed",
+        "H J K L      scroll the chart left, down, up, right",
+        "f            follow the running box",
+        "Tab          flowchart or values (below 120 columns)",
+        "?            this help",
+        "q            quit",
+    ];
+
+    #[test]
+    fn help_replaces_the_panels_and_any_key_returns() {
+        let mut v = viewer("call_recursion", 5);
+        assert_eq!(v.key(Key::Char('?')), Ok(Effect::Redraw));
+        for (w, h) in [(80, 24), (120, 40)] {
+            let r = rows(&v.screen(w, h));
+            assert!(r[0].starts_with("step 5 of 10 | "), "{}", r[0]);
+            assert_eq!(r[h - 1].trim_end(), screen::HINT);
+            assert!(r[1].starts_with("\u{250c} help \u{2500}"), "{}", r[1]);
+            assert!(r[h - 2].starts_with("\u{2514}"), "{}", r[h - 2]);
+            for (k, want) in HELP.iter().enumerate() {
+                let got: String = r[2 + k].chars().skip(1).take(w - 2).collect();
+                assert_eq!(got.trim_end(), *want);
+            }
+            assert!(
+                !r.iter()
+                    .any(|l| l.contains(" source ") || l.contains(" calls "))
+            );
+        }
+        assert_eq!(v.key(Key::Char('n')), Ok(Effect::Redraw));
+        assert_eq!(v.pos(), 5, "the key that closes help does nothing else");
+        assert!(rows(&v.screen(80, 24))[1].starts_with("\u{250c} source"));
+        v.key(Key::Char('?')).unwrap();
+        assert_eq!(v.key(Key::Char('q')), Ok(Effect::Quit));
     }
 
     #[test]
