@@ -80,6 +80,7 @@ pub fn draw_calls(g: &mut Grid, r: Rect, frames: &[Frame]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step::term::player::Player;
 
     const R: Rect = Rect {
         col: 0,
@@ -124,6 +125,49 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_call_line_is_marked_and_dim() {
+        let g = source_grid(10, 3, &[2, 3]);
+        assert_eq!(rows(&g)[2], " ~  2 set a to 2");
+        assert!(styles(&g, 2).iter().all(|s| *s == Style::Dim));
+        assert_eq!(rows(&g)[3], " >  3 set a to 3");
+        assert!(styles(&g, 3).iter().all(|s| *s == Style::Reverse));
+    }
+
+    #[test]
+    fn the_window_is_paged() {
+        for line in 1..=10u32 {
+            let g = source_grid(10, line, &[]);
+            let want = ((line as usize - 1) / 6 * 6).min(4) + 1;
+            assert!(
+                rows(&g)[1].ends_with(&format!("{want:>2} set a to {want}")),
+                "line {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_cut_with_an_ellipsis() {
+        let mut g = Grid::new(24, 8);
+        let s = vec!["abcdefghijklmnopqrstuvwxyz".to_string()];
+        draw_source(&mut g, R, &s, 1, &[]);
+        assert_eq!(rows(&g)[1], " >  1 abcdefghijklmnop\u{2026}");
+    }
+
+    #[test]
+    fn line_numbers_widen_for_a_hundred_lines() {
+        let g = source_grid(120, 1, &[]);
+        assert_eq!(rows(&g)[1], " >   1 set a to 1");
+    }
+
+    #[test]
+    fn a_cursor_line_past_the_source_draws_no_marker() {
+        let g = source_grid(3, 9, &[]);
+        assert_eq!(rows(&g)[1], "    1 set a to 1");
+        assert!(rows(&g).iter().all(|r| !r.contains('>')));
+        assert!(styles(&g, 1).iter().all(|s| *s == Style::Plain));
+    }
+
+    #[test]
     fn calls_list_frames_bottom_up_with_the_top_marked() {
         let frames = [
             frame("start", None),
@@ -136,6 +180,82 @@ mod tests {
         assert_eq!(
             &r[1..4],
             ["   start", "   gcd  (line 8)", " > gcd  (line 3)"]
+        );
+    }
+
+    #[test]
+    fn the_real_recursion_at_step_five_has_four_frames() {
+        let case = format!(
+            "{}/tests/trace_cases/call_recursion",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(format!("{case}.gloss")).unwrap();
+        let trace = std::fs::read_to_string(format!("{case}.trace")).unwrap();
+        let t = crate::check_program(&text)
+            .1
+            .unwrap()
+            .timeline(&trace)
+            .unwrap();
+        let mut p = Player::new(t);
+        p.goto(5).unwrap();
+        let mut g = Grid::new(24, 8);
+        draw_calls(&mut g, R, &p.model().frames);
+        assert_eq!(
+            &rows(&g)[1..5],
+            [
+                "   start",
+                "   gcd  (line 8)",
+                "   gcd  (line 5)",
+                " > gcd  (line 5)"
+            ]
+        );
+        let waiting: Vec<u32> = p
+            .model()
+            .frames
+            .iter()
+            .filter_map(|f| f.call_line)
+            .collect();
+        assert_eq!(waiting, [8, 5, 5]);
+        let mut g = Grid::new(24, 8);
+        draw_source(
+            &mut g,
+            R,
+            &p.timeline().source,
+            p.model().cursor.line,
+            &waiting,
+        );
+        let r = rows(&g);
+        assert!(r[1].starts_with(" >  1 feature gcd"), "{r:?}");
+        assert!(r[5].starts_with(" ~  5 "), "{r:?}");
+    }
+
+    #[test]
+    fn too_many_frames_show_a_count_first() {
+        let frames: Vec<Frame> = (0..6).map(|i| frame(&format!("f{i}"), Some(i))).collect();
+        let r3 = Rect { h: 5, ..R };
+        let mut g = Grid::new(24, 8);
+        draw_calls(&mut g, r3, &frames);
+        assert_eq!(
+            &rows(&g)[1..4],
+            [" \u{2026} 4 more", "   f4  (line 4)", " > f5  (line 5)"]
+        );
+    }
+
+    #[test]
+    fn hostile_text_is_cleaned_on_the_grid() {
+        let mut g = Grid::new(24, 8);
+        let s = vec!["a\x1b[31mb\u{202e}c".to_string()];
+        draw_source(&mut g, R, &s, 1, &[]);
+        draw_calls(
+            &mut g,
+            Rect { row: 4, h: 4, ..R },
+            &[frame("x\x1b[2Jy\u{202e}z", None)],
+        );
+        let t = g.text();
+        assert!(!t.contains('\x1b') && !t.contains('\u{202e}'), "{t:?}");
+        assert!(
+            t.contains("a\u{b7}[31mb\u{b7}c") && t.contains("x\u{b7}[2Jy\u{b7}z"),
+            "{t:?}"
         );
     }
 }
