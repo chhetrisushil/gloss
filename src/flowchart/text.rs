@@ -3,6 +3,8 @@
 // Removed in task 15, when TextChart is public.
 #![allow(dead_code)]
 
+use super::graph::{Graph, Shape};
+use super::layout::Layout;
 use std::collections::BTreeMap;
 
 /// Pixels a terminal column stands for.
@@ -46,11 +48,187 @@ pub(super) fn axis(values: &[i32], unit: i32, needs: &[Need]) -> BTreeMap<i32, i
     cells
 }
 
+/// The cell grid a chart is drawn into: glyphs, line bits (task 14), locked cells, and the count
+/// of writes that hit a locked or non-blank cell (P17).
+pub(super) struct Canvas {
+    pub w: usize,
+    pub h: usize,
+    pub ch: Vec<char>,
+    pub mask: Vec<u8>,
+    pub locked: Vec<bool>,
+    pub conflicts: usize,
+}
+
+impl Canvas {
+    pub fn new(w: usize, h: usize) -> Canvas {
+        Canvas {
+            w,
+            h,
+            ch: vec![' '; w * h],
+            mask: vec![0; w * h],
+            locked: vec![false; w * h],
+            conflicts: 0,
+        }
+    }
+
+    /// Writes a box cell: a locked or non-blank cell is left alone and counted as a conflict.
+    pub fn put(&mut self, col: usize, row: usize, c: char) {
+        if col >= self.w || row >= self.h {
+            return;
+        }
+        let i = row * self.w + col;
+        if self.locked[i] || self.ch[i] != ' ' {
+            self.conflicts += 1;
+        } else {
+            self.ch[i] = c;
+            self.locked[i] = true;
+        }
+    }
+
+    /// The rows, right-trimmed, each ending in a newline.
+    pub fn text(&self) -> String {
+        let rows = self.ch.chunks(self.w.max(1));
+        rows.map(|r| r.iter().collect::<String>().trim_end().to_string() + "\n")
+            .collect()
+    }
+}
+
+/// A box as drawn: `w` and `h` count cells, borders included.
+#[derive(Clone, Debug)]
+pub struct ChartBox {
+    pub line: u32,
+    pub end: bool,
+    pub col: usize,
+    pub row: usize,
+    pub w: usize,
+    pub h: usize,
+    pub label: Vec<String>,
+}
+
+/// Draws a box (P17, X12): every cell is written once; a decision's two outer corner cells of its
+/// first and last rows stay blank and unlocked. Label chars are put through as given (the graph's
+/// labels are already spelled), except control characters, which become blanks.
+pub(super) fn draw_box(c: &mut Canvas, b: &ChartBox, shape: Shape, calls: bool) {
+    let label: Vec<Vec<char>> = b.label.iter().map(|l| l.chars().collect()).collect();
+    let decision = shape == Shape::Decision;
+    let tip_row = 1 + b.label.len().saturating_sub(1) / 2;
+    let side = if calls { '║' } else { '│' };
+    for r in 0..b.h {
+        for k in 0..b.w {
+            let (first, last) = (r == 0, r + 1 == b.h);
+            let (left, right) = (k == 0, k + 1 == b.w);
+            let edge = left || right;
+            let ch = if decision && (first || last) {
+                match (left || right, k == 1, k + 2 == b.w) {
+                    (true, _, _) => continue,
+                    (_, true, _) => {
+                        if first {
+                            '╱'
+                        } else {
+                            '╲'
+                        }
+                    }
+                    (_, _, true) => {
+                        if first {
+                            '╲'
+                        } else {
+                            '╱'
+                        }
+                    }
+                    _ => '─',
+                }
+            } else if decision && edge {
+                match (r == tip_row, left) {
+                    (true, true) => '<',
+                    (true, false) => '>',
+                    _ => '│',
+                }
+            } else if decision && calls && r == tip_row && (k == 1 || k + 2 == b.w) {
+                '║'
+            } else if first || last {
+                match (left, right, first) {
+                    (true, _, true) => '┌',
+                    (_, true, true) => '┐',
+                    (true, _, false) => '└',
+                    (_, true, false) => '┘',
+                    _ => '─',
+                }
+            } else if edge {
+                side
+            } else {
+                let at = |l: &Vec<char>| l.get(k.wrapping_sub(2)).copied();
+                let ch = label.get(r - 1).and_then(at).unwrap_or(' ');
+                if ch.is_control() { ' ' } else { ch }
+            };
+            c.put(b.col + k, b.row + r, ch);
+        }
+    }
+}
+
+fn label_width(label: &[String]) -> usize {
+    label.iter().map(|l| l.chars().count()).max().unwrap_or(0)
+}
+
+/// The column and row needs of every box (P16): `label width + 3` columns and `lines + 1` rows
+/// from edge to edge.
+pub(super) fn boxes(g: &Graph, l: &Layout) -> (Vec<Need>, Vec<Need>) {
+    let (mut cols, mut rows) = (Vec::new(), Vec::new());
+    for (n, r) in g.nodes.iter().zip(&l.boxes) {
+        let need = |from, to, cells: usize| Need {
+            from,
+            to,
+            cells: cells as i32,
+        };
+        cols.push(need(r.x, r.x + r.w, label_width(&n.label) + 3));
+        rows.push(need(r.y, r.y + r.h, n.label.len() + 1));
+    }
+    (cols, rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::layout::layout;
     use super::super::test_support::graph_of;
     use super::*;
+
+    fn chart_box(label: &[&str]) -> ChartBox {
+        let lw = label.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        ChartBox {
+            line: 1,
+            end: false,
+            col: 0,
+            row: 0,
+            w: lw + 4,
+            h: label.len() + 2,
+            label: label.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn draw_one(shape: Shape, calls: bool, label: &[&str]) -> String {
+        let b = chart_box(label);
+        let mut c = Canvas::new(b.w, b.h);
+        draw_box(&mut c, &b, shape, calls);
+        assert_eq!(c.conflicts, 0);
+        c.text()
+    }
+
+    #[test]
+    fn a_step_box_is_a_rectangle() {
+        let want = "┌────────┐\n│ show 1 │\n└────────┘\n";
+        assert_eq!(draw_one(Shape::Step, false, &["show 1"]), want);
+    }
+
+    #[test]
+    fn a_call_has_bars_for_sides() {
+        let want = "┌───────┐\n║ run f ║\n└───────┘\n";
+        assert_eq!(draw_one(Shape::Step, true, &["run f"]), want);
+    }
+
+    #[test]
+    fn a_decision_has_pointed_ends() {
+        let want = " ╱────╲\n< if x >\n ╲────╱\n";
+        assert_eq!(draw_one(Shape::Decision, false, &["if x"]), want);
+    }
 
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
         m.iter().map(|(a, b)| (*a, *b)).collect()
