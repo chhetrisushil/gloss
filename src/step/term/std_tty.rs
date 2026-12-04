@@ -5,6 +5,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use super::signals::Handlers;
 use super::tty::{Read, Terminal};
 
 /// One `stty` request.
@@ -83,6 +84,7 @@ pub struct StdTerminal {
     stdin: fn() -> Stdio,
     now: Box<dyn FnMut() -> Instant>,
     quick_zeros: u32,
+    handlers: Option<Handlers>,
 }
 
 impl StdTerminal {
@@ -94,6 +96,7 @@ impl StdTerminal {
             stdin: Stdio::inherit,
             now: Box::new(Instant::now),
             quick_zeros: 0,
+            handlers: None,
         }
     }
 
@@ -163,6 +166,21 @@ impl Terminal for StdTerminal {
         out.write_all(bytes)
             .and_then(|()| out.flush())
             .map_err(|e| e.to_string())
+    }
+    fn install_signals(&mut self) -> Result<(), String> {
+        if let Some(old) = self.handlers.take() {
+            old.uninstall();
+        }
+        self.handlers = Some(Handlers::install()?);
+        Ok(())
+    }
+    fn pending_signal(&self) -> Option<i32> {
+        super::signals::pending()
+    }
+    fn uninstall_signals(&mut self) {
+        if let Some(handlers) = self.handlers.take() {
+            handlers.uninstall();
+        }
     }
 }
 

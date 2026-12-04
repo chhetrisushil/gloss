@@ -3,14 +3,13 @@
 //! One C call, `signal`. The handler stores the signal number into a static
 //! atomic and returns; the viewer reads the flag between reads and `session`
 //! exits 128 plus the number after the terminal is restored.
-// Nothing calls this until the `Terminal` seam does (the next branch).
-#![allow(dead_code)]
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
 pub(crate) const SIGHUP: i32 = 1;
 pub(crate) const SIGINT: i32 = 2;
 pub(crate) const SIGTERM: i32 = 15;
+#[cfg(test)]
 const SIG_DFL: usize = 0;
 const SIG_IGN: usize = 1;
 const SIG_ERR: usize = usize::MAX;
