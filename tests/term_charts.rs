@@ -2,11 +2,13 @@
 //! example and flowchart case. The checker is `term_support::check_chart`; its own tests corrupt
 //! one thing in a real chart each and must see it fail.
 
+mod golden_support;
 mod term_support;
 
 use std::path::{Path, PathBuf};
 
 use gloss::TextChart;
+use golden_support::blessing;
 use term_support::{all_charts, check_against_svg, check_chart, check_goldens};
 
 /// The flowchart cases that have goldens in `tests/term_charts/`.
@@ -19,10 +21,6 @@ const CASES: &[&str] = &[
     "calls",
     "nested_linked_list",
 ];
-
-fn blessing() -> bool {
-    std::env::var_os("GLOSS_BLESS").is_some_and(|v| v == "1")
-}
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/term_charts")
@@ -66,6 +64,7 @@ const FACTS: &[(&str, &[&str], &[&str], usize)] = &[
     (
         "if_chain.gloss:start",
         &[
+            "feature start",
             "set n to 5",
             "if n is 1",
             "otherwise if n is 2",
@@ -73,6 +72,7 @@ const FACTS: &[(&str, &[&str], &[&str], usize)] = &[
             "show \"two\"",
             "show \"many\"",
             "show \"done\"",
+            "end",
         ],
         &["yes", "no"],
         0,
@@ -164,6 +164,7 @@ const FACTS: &[(&str, &[&str], &[&str], usize)] = &[
             "feature start",
             "set head to nothing as Cell",
             "set head to Cell with value 3, next head",
+            "set head to Cell with value 2, next head",
             "set head to Cell with value 1, next head",
             "set c to head",
             "repeat while c is not nothing",
@@ -200,7 +201,7 @@ fn goldens_agree_with_the_programs() {
 }
 
 #[test]
-fn straight_charts_match_their_goldens() {
+fn every_case_chart_matches_its_golden() {
     check_goldens(&golden_dir(), &case_charts(), blessing()).unwrap();
 }
 
