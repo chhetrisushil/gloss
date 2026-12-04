@@ -97,6 +97,16 @@ impl Viewer {
             let lit = chart
                 .map(|c| c.lit(cursor.line, cursor.end))
                 .unwrap_or_default();
+            // P13: follow the lit box, then keep the scroll inside the chart.
+            let view = (r.w.saturating_sub(2), r.h.saturating_sub(2));
+            if let (true, Some(c)) = (self.app.follow(), chart) {
+                let s = panels::follow_scroll(c, &lit, view, self.app.scroll());
+                self.app.set_scroll_to(s.0, s.1);
+            }
+            if let Some(c) = chart {
+                let max = panels::max_scroll(c, view);
+                self.app.clamp_scroll(max.0, max.1);
+            }
             panels::draw_chart(g, r, chart, &lit, self.app.scroll());
         }
     }
@@ -182,5 +192,101 @@ mod tests {
             assert!(r.iter().all(|l| l.chars().count() <= w));
             assert_eq!(viewer("call_recursion", 5).screen(w, h).height(), h);
         }
+    }
+
+    #[test]
+    fn the_calls_panel_has_four_rows_at_position_5() {
+        let r = screen("call_recursion", 5, 80, 24);
+        let at = r.iter().position(|l| l.contains(" calls ")).unwrap();
+        let got: Vec<String> = (1..5)
+            .map(|k| r[at + k].chars().take(39).collect::<String>())
+            .map(|s| s.trim_end().to_string())
+            .collect();
+        let want = [
+            "  start",
+            "  gcd  (line 8)",
+            "  gcd  (line 5)",
+            "> gcd  (line 5)",
+        ];
+        assert_eq!(got, want.map(|s| format!("\u{2502}{s}")));
+    }
+
+    #[test]
+    fn the_current_source_line_is_marked_and_reverse() {
+        let g = viewer("call_recursion", 5).screen(80, 24);
+        let r = rows(&g);
+        assert!(r[2].starts_with("\u{2502}>  1 feature gcd"), "{}", r[2]);
+        assert!((1..39).all(|c| g.cell(c, 2).style == Style::Reverse));
+        assert_eq!(g.cell(1, 3).style, Style::Plain);
+    }
+
+    #[test]
+    fn tab_swaps_chart_for_values_at_80_and_not_at_120() {
+        let mut v = viewer("call_recursion", 5);
+        assert_eq!(v.key(Key::Tab), Ok(Effect::Redraw));
+        let r = rows(&v.screen(80, 24));
+        assert!(
+            r[1].contains(" values ") && !r[1].contains("flowchart"),
+            "{}",
+            r[1]
+        );
+        assert!(r.iter().any(|l| l.contains(" output ")));
+        let r = rows(&v.screen(120, 40));
+        assert!(r[1].contains(" flowchart gcd"), "{}", r[1]);
+        assert!(r.iter().any(|l| l.contains(" values ")));
+    }
+
+    /// The running box is reverse inside the chart panel's inside (cols 41 to 78, rows 2 to 21
+    /// at 80 by 24), at every step of every case, even when it lies past the unscrolled view.
+    #[test]
+    fn the_running_box_is_reverse_in_the_chart_even_off_the_window() {
+        let dir = format!("{}/tests/step_cases", env!("CARGO_MANIFEST_DIR"));
+        let mut off_window = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if path.extension().is_none_or(|e| e != "gloss") {
+                continue;
+            }
+            let len = viewer(name, 0).player.len();
+            for pos in 0..=len {
+                let mut v = viewer(name, pos);
+                let (cur, c) = (v.player.model().cursor.clone(), v.charts.clone());
+                let chart = c.iter().find(|c| c.feature == cur.feature).unwrap();
+                let lit = chart.lit(cur.line, cur.end);
+                off_window += lit.iter().any(|&i| {
+                    let b = &chart.boxes[i];
+                    b.col + b.w > 38 || b.row + b.h > 20
+                }) as usize;
+                let g = v.screen(80, 24);
+                let cells = |f: &dyn Fn(usize, usize) -> bool| {
+                    (1..23)
+                        .flat_map(|r| (40..80).map(move |c| (c, r)))
+                        .filter(|&(c, r)| g.cell(c, r).style == Style::Reverse && f(c, r))
+                        .count()
+                };
+                let inside = cells(&|c, r| (41..79).contains(&c) && (2..22).contains(&r));
+                assert_eq!(cells(&|_, _| true), inside, "{name} step {pos}");
+                assert_eq!(inside > 0, !lit.is_empty(), "{name} step {pos}");
+            }
+        }
+        assert!(off_window > 0, "no case lights a box past a 38 by 20 view");
+    }
+
+    #[test]
+    fn a_screen_has_no_control_characters_or_markup_effects() {
+        let mut v = viewer("show_markup", 0);
+        v.key(Key::Char('G')).unwrap();
+        v.key(Key::Tab).unwrap();
+        let g = v.screen(80, 24);
+        let out = rows(&g)[1..]
+            .iter()
+            .find(|l| l.contains("\u{2502}</script>"))
+            .unwrap()
+            .clone();
+        assert!(out.contains("\u{2502}</script><b>x"), "{out}");
+        assert!(!g.text().chars().any(|c| c.is_control() && c != '\n'));
     }
 }
