@@ -103,6 +103,25 @@ impl Canvas {
         }
     }
 
+    /// Writes an arrowhead over a blank or line cell and locks it (P17); the same head again is
+    /// fine, anything else locked or any text is a conflict.
+    pub fn head(&mut self, col: usize, row: usize, c: char) {
+        if col >= self.w || row >= self.h {
+            debug_assert!(false, "a write outside the canvas");
+            return;
+        }
+        let i = row * self.w + col;
+        if self.locked[i] && self.ch[i] == c {
+            return;
+        }
+        if self.locked[i] || (self.ch[i] != ' ' && self.mask[i] == 0) {
+            self.conflicts += 1;
+        } else {
+            self.ch[i] = c;
+            self.locked[i] = true;
+        }
+    }
+
     /// The rows, right-trimmed, each ending in a newline.
     pub fn text(&self) -> String {
         let rows = self.ch.chunks(self.w.max(1));
@@ -324,6 +343,69 @@ pub(super) fn place(g: &Graph, l: &Layout) -> Vec<ChartBox> {
         });
     }
     out
+}
+
+/// An arrow as drawn: its line cells in order (the last is the head), and its word with the
+/// column and row it starts at.
+#[derive(Clone, Debug)]
+pub struct ChartArrow {
+    pub from: usize,
+    pub to: usize,
+    pub cells: Vec<(usize, usize)>,
+    pub head: (usize, usize),
+    pub label: Option<(String, usize, usize)>,
+}
+
+/// The head of an arrow whose last cell has the one bit toward its start (P17).
+fn head_glyph(last: u8) -> char {
+    match last {
+        N => '▼',
+        S => '▲',
+        W => '▶',
+        _ => '◀',
+    }
+}
+
+/// Every box and route (with its head) drawn on a canvas sized for all of them (loop lanes run past the
+/// boxes).
+pub(super) fn draw(g: &Graph, l: &Layout) -> (Canvas, Vec<ChartBox>, Vec<ChartArrow>) {
+    let (cols, rows) = axes(g, l);
+    let boxes = place(g, l);
+    let routes: Vec<_> = l
+        .routes
+        .iter()
+        .map(|r| route_cells(r, &cols, &rows))
+        .collect();
+    let (mut arrows, mut lines) = (Vec::new(), Vec::new());
+    for (a, cells) in g.arrows.iter().zip(&routes) {
+        let Some(last) = cells.last() else {
+            debug_assert!(false, "a route has at least its head's cell");
+            continue;
+        };
+        arrows.push(ChartArrow {
+            from: a.from,
+            to: a.to,
+            cells: cells.iter().map(|c| (c.0, c.1)).collect(),
+            head: (last.0, last.1),
+            label: None,
+        });
+        lines.push((cells, last.2));
+    }
+    let w = boxes.iter().map(|b| b.col + b.w);
+    let h = boxes.iter().map(|b| b.row + b.h);
+    let cells = arrows.iter().flat_map(|a| a.cells.iter());
+    let w = w.chain(cells.clone().map(|c| c.0 + 2));
+    let h = h.chain(cells.map(|c| c.1 + 2));
+    let mut c = Canvas::new(w.max().unwrap_or(0), h.max().unwrap_or(0));
+    for (b, n) in boxes.iter().zip(&g.nodes) {
+        draw_box(&mut c, b, n.shape, n.calls);
+    }
+    for (cells, last) in &lines {
+        let n = cells.len() - 1;
+        c.line(&cells[..n]);
+        c.head(cells[n].0, cells[n].1, head_glyph(*last));
+    }
+    (c, boxes, arrows)
 }
 
 #[cfg(test)]
@@ -711,6 +793,50 @@ mod tests {
             back += 1;
         }
         assert!(back > 0, "the loops case has back arrows");
+    }
+
+    fn chart_of(src: &str) -> (Canvas, Vec<ChartBox>, Vec<ChartArrow>, Layout) {
+        let g = graph_of(src);
+        let l = layout(&g);
+        let (c, b, a) = draw(&g, &l);
+        (c, b, a, l)
+    }
+
+    fn at(c: &Canvas, (col, row): (usize, usize)) -> char {
+        c.ch[row * c.w + col]
+    }
+
+    #[test]
+    fn a_two_box_chart_is_exact() {
+        let (c, ..) = chart_of("feature start\n  show 1\n");
+        // Hand-written from P17: three rectangles, one cell between each pair for the head.
+        // (The start box reads `feature start`; boxes are centred on the arrows' column.)
+        let want = "┌───────────────┐\n│ feature start │\n└───────────────┘\n        ▼\n   ┌────────┐\n   │ show 1 │\n   └────────┘\n        ▼\n     ┌─────┐\n     │ end │\n     └─────┘\n";
+        assert_eq!((c.text().as_str(), c.conflicts), (want, 0));
+    }
+
+    #[test]
+    fn heads_point_the_way_the_arrow_goes() {
+        let mut seen = String::new();
+        for src in CASES {
+            let (c, _, arrows, l) = chart_of(src);
+            for (a, route) in arrows.iter().zip(&l.routes) {
+                let [.., p, q] = route.as_slice() else {
+                    panic!()
+                };
+                let want = match ((q.0 - p.0).signum(), (q.1 - p.1).signum()) {
+                    (0, 1) => '▼',
+                    (0, -1) => '▲',
+                    (1, 0) => '▶',
+                    _ => '◀',
+                };
+                assert_eq!(at(&c, a.head), want, "{a:?}");
+                assert!(c.locked[a.head.1 * c.w + a.head.0]);
+                seen.push(want);
+            }
+        }
+        // Mutant: every head a `▼` fails on the back arrows into a left border.
+        assert!(seen.contains('▶') && seen.contains('▼'));
     }
 
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
