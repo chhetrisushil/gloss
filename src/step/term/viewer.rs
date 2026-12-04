@@ -1,0 +1,186 @@
+//! The whole screen of the terminal view (P5, P8 to P11, P13, P15): the status
+//! line, the panels and the hint line, drawn into one `Grid`. Program text
+//! reaches the grid only through the panels and the grid's put functions.
+
+use super::app::{App, Effect};
+use super::grid::{Grid, Rect, Style};
+use super::keys::Key;
+use super::panels;
+use super::player::Player;
+use super::screen;
+use crate::flowchart::TextChart;
+use crate::step::Timeline;
+
+pub struct Viewer {
+    player: Player,
+    charts: Vec<TextChart>,
+    app: App,
+}
+
+impl Viewer {
+    pub fn new(timeline: Timeline, charts: Vec<TextChart>) -> Viewer {
+        Viewer {
+            player: Player::new(timeline),
+            charts,
+            app: App::new(),
+        }
+    }
+
+    pub fn key(&mut self, key: Key) -> Result<Effect, String> {
+        self.app.key(key, &mut self.player)
+    }
+
+    pub fn tick(&mut self) -> Result<Effect, String> {
+        self.app.tick(&mut self.player)
+    }
+
+    pub fn goto(&mut self, pos: usize) -> Result<(), String> {
+        self.player.goto(pos)
+    }
+
+    pub fn playing(&self) -> bool {
+        self.app.playing()
+    }
+
+    pub fn pos(&self) -> usize {
+        self.player.pos()
+    }
+
+    /// The screen at `w` by `h`: exactly that size, or the P5 notice below 80 by 24.
+    pub fn screen(&mut self, w: usize, h: usize) -> Grid {
+        let mut g = Grid::new(w, h);
+        if w < 80 || h < 24 {
+            let all = Rect {
+                col: 0,
+                row: 0,
+                w,
+                h,
+            };
+            g.put_clipped(all, 0, &screen::too_small(w, h), Style::Plain);
+            return g;
+        }
+        let (pos, len) = (self.player.pos(), self.player.len());
+        let playing = self.app.playing().then(|| self.app.speed());
+        let line = screen::status_line(w, pos, len, self.player.caption(), playing);
+        g.put(0, 0, &line, Style::Plain);
+        g.put(0, 0, &format!("step {pos} of {len}"), Style::Heading);
+        let jump = self.app.jump().map(|d| (d, len));
+        g.put(0, h - 1, &screen::hint_line(w, jump), Style::Plain);
+        self.panels(&mut g, w, h);
+        g
+    }
+
+    fn panels(&mut self, g: &mut Grid, w: usize, h: usize) {
+        let model = self.player.model();
+        let p = screen::panels(w, h, self.app.show_values());
+        let cursor = &model.cursor;
+        let waiting: Vec<u32> = model.frames.iter().filter_map(|f| f.call_line).collect();
+        screen::frame(g, p.source, "source");
+        let src = &self.player.timeline().source;
+        panels::draw_source(g, p.source, src, cursor.line, &waiting);
+        screen::frame(g, p.calls, "calls");
+        panels::draw_calls(g, p.calls, &model.frames);
+        screen::frame(g, p.condition, "condition");
+        panels::draw_condition(g, p.condition, model);
+        if let Some(r) = p.values {
+            screen::frame(g, r, "values");
+            panels::draw_values(g, r, model);
+        }
+        if let Some(r) = p.output {
+            screen::frame(g, r, "output");
+            panels::draw_output(g, r, model);
+        }
+        if let Some(r) = p.chart {
+            let title = panels::chart_title(&cursor.feature, self.app.follow());
+            screen::frame(g, r, &title);
+            let chart = self.charts.iter().find(|c| c.feature == cursor.feature);
+            let lit = chart
+                .map(|c| c.lit(cursor.line, cursor.end))
+                .unwrap_or_default();
+            panels::draw_chart(g, r, chart, &lit, self.app.scroll());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn viewer(name: &str, pos: usize) -> Viewer {
+        let dir = format!("{}/tests/step_cases/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(format!("{dir}.gloss")).unwrap();
+        let trace = std::fs::read_to_string(format!("{dir}.trace")).unwrap();
+        let checked = crate::check_program(&text).1.unwrap();
+        let mut v = Viewer::new(checked.timeline(&trace).unwrap(), checked.text_charts());
+        v.goto(pos).unwrap();
+        v
+    }
+
+    fn rows(g: &Grid) -> Vec<String> {
+        g.text().lines().map(String::from).collect()
+    }
+
+    fn screen(name: &str, pos: usize, w: usize, h: usize) -> Vec<String> {
+        rows(&viewer(name, pos).screen(w, h))
+    }
+
+    #[test]
+    fn the_status_line_is_the_first_row() {
+        let r = screen("call_recursion", 5, 80, 24);
+        let want = "step 5 of 10 | line 5: calling gcd with a = 12, b = 0 | paused";
+        assert_eq!(r[0].trim_end(), want);
+        let g = viewer("call_recursion", 5).screen(80, 24);
+        assert_eq!(g.cell(0, 0).style, Style::Heading);
+        assert_eq!(g.cell(13, 0).style, Style::Plain);
+    }
+
+    #[test]
+    fn the_hint_is_the_last_row_and_the_jump_prompt_replaces_it() {
+        assert_eq!(
+            screen("call_recursion", 5, 80, 24)[23].trim_end(),
+            screen::HINT
+        );
+        let mut v = viewer("call_recursion", 5);
+        for k in [Key::Char(':'), Key::Char('1'), Key::Char('2')] {
+            v.key(k).unwrap();
+        }
+        let last = rows(&v.screen(80, 24))[23].clone();
+        assert_eq!(last.trim_end(), "jump to step (0 to 10): 12");
+    }
+
+    #[test]
+    fn the_borders_have_their_titles() {
+        let r = screen("call_recursion", 5, 80, 24);
+        assert!(r[1].starts_with("\u{250c} source \u{2500}"), "{}", r[1]);
+        assert_eq!(r[1].chars().nth(40), Some('\u{250c}'));
+        assert!(r[1].contains(" flowchart gcd (follow) "), "{}", r[1]);
+        let r = screen("call_recursion", 5, 120, 40);
+        let title: String = r[1].chars().skip(60).take(24).collect();
+        assert_eq!(title, "\u{250c} flowchart gcd (follow)");
+        assert!(r.iter().any(|l| l.contains("\u{250c} calls ")));
+        assert!(r.iter().any(|l| l.contains("\u{250c} condition ")));
+        assert!(r.iter().any(|l| l.contains("\u{250c} values ")));
+        assert!(r.iter().any(|l| l.contains("\u{250c} output ")));
+    }
+
+    #[test]
+    fn too_small_shows_only_the_notice() {
+        for (w, h) in [(79, 24), (80, 23)] {
+            let r = screen("call_recursion", 5, w, h);
+            assert_eq!(r.len(), h, "{r:?}");
+            let want = screen::too_small(w, h);
+            assert_eq!(r[0].trim_end(), want.chars().take(w).collect::<String>());
+            assert!(r[1..].iter().all(|l| l.trim().is_empty()));
+        }
+    }
+
+    #[test]
+    fn the_screen_is_exactly_w_by_h() {
+        for (w, h) in [(80, 24), (120, 40), (200, 60)] {
+            let r = screen("call_recursion", 5, w, h);
+            assert_eq!(r.len(), h);
+            assert!(r.iter().all(|l| l.chars().count() <= w));
+            assert_eq!(viewer("call_recursion", 5).screen(w, h).height(), h);
+        }
+    }
+}

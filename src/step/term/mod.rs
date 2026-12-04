@@ -13,3 +13,6 @@ mod signals;
 pub mod std_tty;
 pub mod tty;
 pub mod values;
+pub mod viewer;
+
+pub use viewer::Viewer;
