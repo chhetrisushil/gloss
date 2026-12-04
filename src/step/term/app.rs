@@ -272,6 +272,33 @@ mod tests {
     }
 
     #[test]
+    fn the_accumulator_carries_its_remainder() {
+        let (mut p, mut a) = (player(), App::new());
+        press(&mut a, &mut p, &[Key::Char('+'); 2]);
+        assert_eq!(a.speed(), 7);
+        a.key(Key::Char(' '), &mut p).unwrap();
+        assert_eq!(ticks(&mut a, &mut p, 10), [0, 1, 2, 2, 3, 4, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn f_when_follow_is_already_on_keeps_it_on() {
+        let (mut p, mut a) = (player(), App::new());
+        assert_eq!(a.key(Key::Char('f'), &mut p), Ok(Effect::Redraw));
+        assert!(a.follow());
+    }
+
+    #[test]
+    fn g_while_playing_keeps_playing_until_the_next_step() {
+        let (mut p, mut a) = (player(), App::new());
+        a.key(Key::Char(' '), &mut p).unwrap();
+        a.key(Key::Char('G'), &mut p).unwrap();
+        assert_eq!((p.pos(), a.playing()), (10, true));
+        press(&mut a, &mut p, &[Key::Char('+'); 5]);
+        a.tick(&mut p).unwrap();
+        assert_eq!((p.pos(), a.playing()), (10, false));
+    }
+
+    #[test]
     fn play_stops_at_the_last_step_and_space_there_restarts() {
         let (mut p, mut a) = (player(), App::new());
         press(&mut a, &mut p, &[Key::Char('+'); 5]);
