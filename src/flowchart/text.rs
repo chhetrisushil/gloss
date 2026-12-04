@@ -309,6 +309,38 @@ pub(super) fn route_needs(l: &Layout) -> (Vec<Need>, Vec<Need>) {
     (cols, rows)
 }
 
+/// The needs of the arrows' words (P16): the next distinct x after a word's origin is at least
+/// `len + 2` columns right of it, and for an arrow that leaves downward the next distinct y after
+/// its start is at least 2 rows below. `xs` and `ys` are every coordinate of the axis.
+pub(super) fn label_needs(g: &Graph, l: &Layout, xs: &[i32], ys: &[i32]) -> (Vec<Need>, Vec<Need>) {
+    let (mut cols, mut rows) = (Vec::new(), Vec::new());
+    let next = |all: &[i32], v: i32| all.iter().copied().filter(|&a| a > v).min();
+    for (a, r) in g.arrows.iter().zip(&l.routes) {
+        let (Some(word), [first, rest @ ..]) = (a.kind.label(), r.as_slice()) else {
+            continue;
+        };
+        if let Some(to) = next(xs, first.0) {
+            let cells = word.chars().count() as i32 + 2;
+            cols.push(Need {
+                from: first.0,
+                to,
+                cells,
+            });
+        }
+        let down = rest
+            .first()
+            .is_some_and(|p| p.0 == first.0 && p.1 > first.1);
+        if let (true, Some(to)) = (down, next(ys, first.1)) {
+            rows.push(Need {
+                from: first.1,
+                to,
+                cells: 2,
+            });
+        }
+    }
+    (cols, rows)
+}
+
 /// The column and row maps of the whole chart: box edges and route vertices, with every need.
 pub(super) fn axes(g: &Graph, l: &Layout) -> (BTreeMap<i32, i32>, BTreeMap<i32, i32>) {
     let (mut col_needs, mut row_needs) = boxes(g, l);
@@ -320,6 +352,9 @@ pub(super) fn axes(g: &Graph, l: &Layout) -> (BTreeMap<i32, i32>, BTreeMap<i32, 
     let mut ys: Vec<i32> = l.boxes.iter().flat_map(|r| [r.y, r.y + r.h]).collect();
     xs.extend(vertices.clone().map(|p| p.0));
     ys.extend(vertices.map(|p| p.1));
+    let (wc, wr) = label_needs(g, l, &xs, &ys);
+    col_needs.extend(wc);
+    row_needs.extend(wr);
     (axis(&xs, COL_PX, &col_needs), axis(&ys, ROW_PX, &row_needs))
 }
 
@@ -366,7 +401,7 @@ fn head_glyph(last: u8) -> char {
     }
 }
 
-/// Every box and route (with its head) drawn on a canvas sized for all of them (loop lanes run past the
+/// Every box, route and word drawn on a canvas sized for all of them (loop lanes run past the
 /// boxes).
 pub(super) fn draw(g: &Graph, l: &Layout) -> (Canvas, Vec<ChartBox>, Vec<ChartArrow>) {
     let (cols, rows) = axes(g, l);
@@ -377,25 +412,32 @@ pub(super) fn draw(g: &Graph, l: &Layout) -> (Canvas, Vec<ChartBox>, Vec<ChartAr
         .map(|r| route_cells(r, &cols, &rows))
         .collect();
     let (mut arrows, mut lines) = (Vec::new(), Vec::new());
-    for (a, cells) in g.arrows.iter().zip(&routes) {
-        let Some(last) = cells.last() else {
+    for ((a, route), cells) in g.arrows.iter().zip(&l.routes).zip(&routes) {
+        let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
             debug_assert!(false, "a route has at least its head's cell");
             continue;
         };
+        let at = (rows[&route[0].1] as usize + 1, first.0 + 1);
         arrows.push(ChartArrow {
             from: a.from,
             to: a.to,
             cells: cells.iter().map(|c| (c.0, c.1)).collect(),
             head: (last.0, last.1),
-            label: None,
+            label: a.kind.label().map(|w| (w.to_string(), at.1, at.0)),
         });
         lines.push((cells, last.2));
     }
     let w = boxes.iter().map(|b| b.col + b.w);
     let h = boxes.iter().map(|b| b.row + b.h);
-    let cells = arrows.iter().flat_map(|a| a.cells.iter());
+    let (cells, words) = (
+        arrows.iter().flat_map(|a| a.cells.iter()),
+        arrows.iter().filter_map(|a| a.label.as_ref()),
+    );
     let w = w.chain(cells.clone().map(|c| c.0 + 2));
-    let h = h.chain(cells.map(|c| c.1 + 2));
+    let w = w.chain(words.clone().map(|k| k.1 + k.0.chars().count()));
+    let h = h
+        .chain(cells.map(|c| c.1 + 2))
+        .chain(words.map(|k| k.2 + 1));
     let mut c = Canvas::new(w.max().unwrap_or(0), h.max().unwrap_or(0));
     for (b, n) in boxes.iter().zip(&g.nodes) {
         draw_box(&mut c, b, n.shape, n.calls);
@@ -404,6 +446,11 @@ pub(super) fn draw(g: &Graph, l: &Layout) -> (Canvas, Vec<ChartBox>, Vec<ChartAr
         let n = cells.len() - 1;
         c.line(&cells[..n]);
         c.head(cells[n].0, cells[n].1, head_glyph(*last));
+    }
+    for (word, col, row) in arrows.iter().filter_map(|a| a.label.as_ref()) {
+        for (k, ch) in word.chars().enumerate() {
+            c.put(col + k, *row, ch);
+        }
     }
     (c, boxes, arrows)
 }
@@ -816,6 +863,29 @@ mod tests {
     }
 
     #[test]
+    fn a_decision_chart_has_its_labels_and_heads() {
+        let (c, boxes, arrows, _) = chart_of("feature start\n  if 1 is 1\n    show 1\n");
+        assert_eq!(c.conflicts, 0);
+        let word = |a: &ChartArrow| a.label.clone().map(|l| l.0);
+        let yes = arrows.iter().find(|a| word(a).as_deref() == Some("yes"));
+        let no = arrows.iter().find(|a| word(a).as_deref() == Some("no"));
+        let (yes, no) = (yes.expect("a yes arrow"), no.expect("a no arrow"));
+        // `yes` leaves the bottom tip down: right of its first cell, one row below the start.
+        let (word, col, row) = yes.label.clone().unwrap();
+        assert_eq!((col, row), (yes.cells[0].0 + 1, yes.cells[0].1));
+        assert_eq!(at(&c, (col, row)), word.chars().next().unwrap());
+        assert_eq!(at(&c, yes.head), '▼');
+        // `no` leaves the right tip: its first cell is right of the box, its word one row below.
+        let d = boxes.iter().find(|b| b.label[0].starts_with("if")).unwrap();
+        assert_eq!(no.cells[0].0, d.col + d.w);
+        let (word, col, row) = no.label.clone().unwrap();
+        assert_eq!((col, row), (no.cells[0].0 + 1, no.cells[0].1 + 1));
+        assert_eq!(at(&c, (col, row)), 'n');
+        assert_eq!(c.text().matches(&word).count(), 1);
+        assert!("▼▲▶◀".contains(at(&c, no.head)));
+    }
+
+    #[test]
     fn heads_point_the_way_the_arrow_goes() {
         let mut seen = String::new();
         for src in CASES {
@@ -837,6 +907,36 @@ mod tests {
         }
         // Mutant: every head a `▼` fails on the back arrows into a left border.
         assert!(seen.contains('▶') && seen.contains('▼'));
+    }
+
+    #[test]
+    fn labels_sit_on_blank_cells() {
+        for src in CASES {
+            let (c, _, arrows, _) = chart_of(src);
+            assert_eq!(c.conflicts, 0);
+            let words: Vec<_> = arrows.iter().filter_map(|a| a.label.as_ref()).collect();
+            assert!(words.len() > 3);
+            for (w, col, row) in words {
+                let got: String = (0..w.len()).map(|k| at(&c, (col + k, *row))).collect();
+                assert_eq!(&got, w);
+            }
+        }
+    }
+
+    #[test]
+    fn a_label_has_room_after_its_origin() {
+        let g = graph_of("feature start\n  if 1 is 1\n    show 1\n");
+        let l = layout(&g);
+        let xs: Vec<i32> = l.routes.iter().flatten().map(|p| p.0).collect();
+        let ys: Vec<i32> = l.routes.iter().flatten().map(|p| p.1).collect();
+        let (cols, rows) = label_needs(&g, &l, &xs, &ys);
+        let words = g.arrows.iter().filter(|a| a.kind.label().is_some()).count();
+        assert_eq!(words, 2);
+        assert!(cols.iter().any(|n| n.cells == 5), "yes: 3 + 2");
+        assert!(cols.iter().any(|n| n.cells == 4), "no: 2 + 2");
+        assert!(cols.iter().all(|n| n.to > n.from));
+        assert!(rows.iter().all(|n| n.cells == 2 && n.to > n.from));
+        assert!(!rows.is_empty(), "the yes arrow leaves downward");
     }
 
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
