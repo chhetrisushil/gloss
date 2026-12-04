@@ -99,7 +99,7 @@ fn slice(spans: &[Span], from: usize, to: usize) -> Vec<Span> {
 }
 
 /// At most `width` cells. A longer row is cut on the right with `…`, unless the first
-/// `Reverse` span (ending at `me`) would be cut: then it starts with `…` and shows the mark and
+/// run of `Reverse` spans (ending at `me`) would be cut: then it starts with `…` and shows the mark and
 /// up to three cells after it (`me + min(3, width - 3)`), ending in `…` if more follows.
 pub fn fit(spans: Vec<Span>, width: usize) -> Vec<Span> {
     let total: usize = spans.iter().map(|s| s.text.chars().count()).sum();
@@ -112,10 +112,12 @@ pub fn fit(spans: Vec<Span>, width: usize) -> Vec<Span> {
     let mut me = 0;
     let mut pos = 0;
     for s in &spans {
+        if s.style != Style::Reverse && me > 0 {
+            break;
+        }
         pos += s.text.chars().count();
         if s.style == Style::Reverse {
             me = pos;
-            break;
         }
     }
     let dots = span("…", Style::Plain);
@@ -282,6 +284,53 @@ mod tests {
                 assert_eq!(reversed(&s), vec![want.as_str()], "width {width} mark {m}");
             }
         }
+    }
+
+    #[test]
+    fn fit_keeps_a_marked_record_whole_when_it_fits() {
+        let at = loc();
+        let rows = (1..=4).map(|i| expense("Tea", &i.to_string())).collect();
+        let s = spans(&Value::List(rows), &at, &[mark(at.clone(), 3)]);
+        let want = "(Expense with name \"Tea\", amount 3)";
+        assert_eq!(reversed(&s).concat(), want);
+        let cut = fit(s, 50);
+        assert!(plain(&cut).chars().count() <= 50);
+        assert_eq!(reversed(&cut).concat(), want);
+    }
+
+    #[test]
+    fn fit_follows_the_first_of_two_marks() {
+        let at = loc();
+        let v = Value::List((10..22).map(|i| n(&i.to_string())).collect());
+        let s = spans(&v, &at, &[mark(at.clone(), 11), mark(at.clone(), 3)]);
+        assert_eq!(reversed(&fit(s, 20)), vec!["12"]);
+    }
+
+    #[test]
+    fn fit_keeps_a_long_mark_whole_up_to_width_minus_five() {
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWX";
+        for width in 6..=40 {
+            for m in 0..=(60 - (width - 5)) {
+                let s = fit(one(text, Some(m..m + width - 5)), width);
+                assert!(plain(&s).chars().count() <= width, "width {width} mark {m}");
+                let want: String = text.chars().skip(m).take(width - 5).collect();
+                assert_eq!(reversed(&s).concat(), want, "width {width} mark {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn spans_do_not_cut_long_lists_or_texts() {
+        let items: Vec<Value> = (1..=5).map(|i| n(&i.to_string())).collect();
+        assert_eq!(
+            plain(&spans(&Value::List(items), &loc(), &[])),
+            "list of 1, 2, 3, 4, 5"
+        );
+        let long = "x".repeat(70);
+        assert_eq!(
+            plain(&spans(&Value::Text(long.clone()), &loc(), &[])),
+            format!("\"{long}\"")
+        );
     }
 
     #[test]
