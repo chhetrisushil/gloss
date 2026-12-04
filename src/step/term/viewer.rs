@@ -380,4 +380,160 @@ mod tests {
         assert!(out.contains("\u{2502}</script><b>x"), "{out}");
         assert!(!g.text().chars().any(|c| c.is_control() && c != '\n'));
     }
+
+    const CASES: [&str; 13] = [
+        "ask_then_set",
+        "call_recursion",
+        "check_repeat_while",
+        "fail_item",
+        "file_load_bad_row",
+        "file_load_rows",
+        "loop_feature_root",
+        "loop_list",
+        "loop_table",
+        "nested_grid",
+        "nested_linked_list",
+        "set_field_in_loop",
+        "show_markup",
+    ];
+
+    /// The cursor chart's maximum scroll in the 80 by 24 chart view (38 by 20).
+    fn max_at(v: &Viewer) -> (usize, usize) {
+        let cur = &v.player.model().cursor;
+        let c = v.charts.iter().find(|c| c.feature == cur.feature).unwrap();
+        panels::max_scroll(c, (38, 20))
+    }
+
+    /// A case and last step whose chart scrolls at least `need` columns and rows.
+    fn scrolling(need: (usize, usize)) -> Viewer {
+        for name in CASES {
+            let mut v = viewer(name, 0);
+            for pos in 0..=v.player.len() {
+                v.goto(pos).unwrap();
+                let m = max_at(&v);
+                if m.0 >= need.0 && m.1 >= need.1 {
+                    return v;
+                }
+            }
+        }
+        panic!("no chart scrolls {need:?}");
+    }
+
+    fn press(v: &mut Viewer, k: char, n: usize) {
+        for _ in 0..n {
+            v.key(Key::Char(k)).unwrap();
+        }
+    }
+
+    fn title(v: &mut Viewer) -> String {
+        rows(&v.screen(80, 24))[1].clone()
+    }
+
+    #[test]
+    fn scroll_keys_leave_follow_move_by_8_and_4_and_stop_at_the_edges() {
+        let mut v = scrolling((17, 5));
+        let max = max_at(&v);
+        assert!(title(&mut v).contains("(follow)"));
+        let s0 = v.app.scroll();
+        press(&mut v, 'L', 1);
+        press(&mut v, 'J', 1);
+        let t = title(&mut v);
+        assert!(!t.contains("(follow)") && t.contains("flowchart"), "{t}");
+        assert_eq!(
+            v.app.scroll(),
+            ((s0.0 + 8).min(max.0), (s0.1 + 4).min(max.1))
+        );
+        press(&mut v, 'L', 60);
+        press(&mut v, 'J', 60);
+        title(&mut v);
+        assert_eq!(v.app.scroll(), max);
+        press(&mut v, 'H', 60);
+        press(&mut v, 'K', 60);
+        title(&mut v);
+        assert_eq!(v.app.scroll(), (0, 0));
+    }
+
+    #[test]
+    fn f_after_scrolling_away_brings_the_lit_box_back() {
+        let mut v = scrolling((17, 5));
+        press(&mut v, 'L', 60);
+        press(&mut v, 'J', 60);
+        assert!(!title(&mut v).contains("(follow)"));
+        let cur = v.player.model().cursor.clone();
+        let chart = v
+            .charts
+            .iter()
+            .find(|c| c.feature == cur.feature)
+            .unwrap()
+            .clone();
+        let lit = chart.lit(cur.line, cur.end);
+        let bx = &chart.boxes[lit[0]];
+        v.key(Key::Char('f')).unwrap();
+        assert!(title(&mut v).contains("(follow)"));
+        let s = v.app.scroll();
+        assert!(
+            bx.col >= s.0 && bx.col + bx.w <= s.0 + 38 || bx.w > 38,
+            "{s:?}"
+        );
+        assert!(
+            bx.row >= s.1 && bx.row + bx.h <= s.1 + 20 || bx.h > 20,
+            "{s:?}"
+        );
+        let g = v.screen(80, 24);
+        let reversed = (41..79).any(|c| (2..22).any(|r| g.cell(c, r).style == Style::Reverse));
+        assert!(reversed);
+    }
+
+    fn chart_reverse(g: &Grid) -> std::collections::BTreeSet<(usize, usize)> {
+        (41..79)
+            .flat_map(|c| (2..22).map(move |r| (c, r)))
+            .filter(|&(c, r)| g.cell(c, r).style == Style::Reverse)
+            .collect()
+    }
+
+    fn box_cells(
+        v: &Viewer,
+        pick: &dyn Fn(&crate::flowchart::ChartBox) -> bool,
+    ) -> Vec<(usize, usize)> {
+        let cur = &v.player.model().cursor;
+        let c = v.charts.iter().find(|c| c.feature == cur.feature).unwrap();
+        let s = v.app.scroll();
+        let mut out = vec![];
+        for b in c.boxes.iter().filter(|b| pick(b)) {
+            for (col, row) in
+                (b.col..b.col + b.w).flat_map(|c| (b.row..b.row + b.h).map(move |r| (c, r)))
+            {
+                if col >= s.0 && col < s.0 + 38 && row >= s.1 && row < s.1 + 20 {
+                    out.push((41 + col - s.0, 2 + row - s.1));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_leave_lights_only_the_end_box_and_a_line_step_only_that_lines_box() {
+        for pos in [7, 9] {
+            let mut v = viewer("call_recursion", pos);
+            let g = v.screen(80, 24);
+            let want = box_cells(&v, &|b| b.end);
+            assert!(!want.is_empty());
+            let got: Vec<_> = chart_reverse(&g).into_iter().collect();
+            let mut want = want;
+            want.sort();
+            assert_eq!(got, want, "step {pos}");
+        }
+        for (pos, line) in [(5, 1), (2, 3)] {
+            let mut v = viewer("call_recursion", pos);
+            let g = v.screen(80, 24);
+            let mut want = box_cells(&v, &|b| !b.end && b.line == line);
+            want.sort();
+            assert!(!want.is_empty(), "step {pos}");
+            assert_eq!(
+                chart_reverse(&g).into_iter().collect::<Vec<_>>(),
+                want,
+                "step {pos}"
+            );
+        }
+    }
 }
