@@ -107,13 +107,22 @@ pub fn run_in(
         }
         None => Command::new(&path),
     };
-    let mut child = cmd
-        .current_dir(&dir.0)
+    cmd.current_dir(&dir.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the runner starts");
+        .stderr(Stdio::piped());
+    // `ETXTBSY` (26): another test thread that forked while this executable was being written
+    // can hold its write end for a moment, so the spawn is retried, as `tests/run_support` does.
+    let mut tries = 0;
+    let mut child = loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(26) && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(10 << tries));
+            }
+            other => break other.expect("the runner starts"),
+        }
+    };
     let mut feed = child.stdin.take().expect("stdin");
     let input = stdin.to_vec();
     // A program may exit without reading its input: a broken pipe is not an error.
