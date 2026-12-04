@@ -123,6 +123,90 @@ mod tests {
     }
 
     #[test]
+    fn a_none_size_means_80_by_24() {
+        let mut t = FakeTerminal::new().with_input(vec![bytes("n"), bytes("q")]);
+        t.size = None;
+        go(&mut t).unwrap();
+        assert_eq!(t.log, ["size", "size"]);
+        let out = written(&t);
+        assert!(out.contains("\x1b[24;1H") && !out.contains("\x1b[25;1H"));
+        let mut t = FakeTerminal::new()
+            .with_input(vec![bytes("q")])
+            .with_size(0, 5);
+        go(&mut t).unwrap();
+        assert!(written(&t).contains("\x1b[24;1H"));
+    }
+
+    /// A size that changes after the first question.
+    struct Resizing(FakeTerminal, usize);
+
+    impl Terminal for Resizing {
+        fn is_terminal(&self) -> bool {
+            true
+        }
+        fn save(&mut self) -> Result<String, String> {
+            self.0.save()
+        }
+        fn raw(&mut self) -> Result<(), String> {
+            self.0.raw()
+        }
+        fn restore(&mut self, s: &str) -> Result<(), String> {
+            self.0.restore(s)
+        }
+        fn size(&mut self) -> Option<(usize, usize)> {
+            self.1 += 1;
+            Some(if self.1 == 1 { (80, 24) } else { (120, 40) })
+        }
+        fn read(&mut self, b: &mut [u8]) -> Result<Read, String> {
+            self.0.read(b)
+        }
+        fn write(&mut self, b: &[u8]) -> Result<(), String> {
+            self.0.write(b)
+        }
+        fn install_signals(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn pending_signal(&self) -> Option<i32> {
+            None
+        }
+        fn uninstall_signals(&mut self) {}
+    }
+
+    #[test]
+    fn a_resize_is_picked_up_at_the_next_redraw() {
+        let mut t = Resizing(
+            FakeTerminal::new().with_input(vec![bytes("n"), bytes("q")]),
+            0,
+        );
+        run_loop(&mut t, &mut viewer(), true).unwrap();
+        let out = written(&t.0);
+        assert!(out.contains("\x1b[24;1H") && out.contains("\x1b[40;1H"));
+        assert_eq!(out.matches("\x1b[1;1H").count(), 2);
+    }
+
+    #[test]
+    fn play_advances_on_timeouts_and_stops_at_the_end() {
+        let mut input = vec![bytes("+++++"), bytes(" ")];
+        input.extend((0..30).map(|_| Input::Timeout));
+        input.push(bytes("q"));
+        let mut t = FakeTerminal::new().with_input(input);
+        go(&mut t).unwrap();
+        let out = written(&t);
+        let last = &out[out.rfind("\x1b[1;1H").unwrap()..];
+        assert!(last.contains("paused") && last.contains("step 10 of 10"));
+        assert!(!out.contains("step 11"));
+    }
+
+    #[test]
+    fn a_paused_viewer_does_not_redraw_on_timeouts() {
+        let mut input: Vec<Input> = (0..20).map(|_| Input::Timeout).collect();
+        input.push(bytes("q"));
+        let mut t = FakeTerminal::new().with_input(input);
+        assert_eq!(go(&mut t), Ok(0));
+        assert_eq!(t.log, ["size"]);
+    }
+
+    #[test]
     fn a_caught_signal_ends_the_loop_promptly() {
         let mut input: Vec<Input> = (0..3).map(|_| Input::Timeout).collect();
         input.push(Input::Panic);
@@ -139,6 +223,25 @@ mod tests {
         let mut t = FakeTerminal::new().with_input(vec![Input::Bytes(vec![3]), Input::Panic]);
         assert_eq!(go(&mut t), Ok(0));
         assert_eq!(t.log, ["size"]);
+    }
+
+    #[test]
+    fn a_write_error_is_reported_as_an_error_text() {
+        let mut t = FakeTerminal::new();
+        t.fail_write = true;
+        assert_eq!(
+            go(&mut t),
+            Err("gloss step: cannot use the terminal (fake failure)".to_string())
+        );
+    }
+
+    #[test]
+    fn colour_off_writes_no_colour_codes() {
+        let mut t = FakeTerminal::new().with_input(vec![bytes("q")]);
+        run_loop(&mut t, &mut viewer(), false).unwrap();
+        let out = written(&t);
+        assert!(out.contains("\x1b[7m"), "{out:?}");
+        assert!(!out.contains("\x1b[1;36m") && !out.contains("\x1b[33m"));
     }
 
     const RESTORED: [&str; 6] = [
@@ -175,6 +278,41 @@ mod tests {
         assert_eq!(whole(&mut t), (143, String::new()));
         assert_eq!(t.log, RESTORED);
         assert!(written(&t).ends_with(LEAVE));
+    }
+
+    #[test]
+    fn a_player_error_is_an_internal_error_printed_after_the_restore() {
+        use crate::step::Change;
+        let dir = format!(
+            "{}/tests/step_cases/call_recursion",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(format!("{dir}.gloss")).unwrap();
+        let trace = std::fs::read_to_string(format!("{dir}.trace")).unwrap();
+        let checked = crate::check_program(&text).1.unwrap();
+        let mut timeline = checked.timeline(&trace).unwrap();
+        let mut frame = timeline
+            .steps
+            .iter()
+            .flat_map(|s| &s.changes)
+            .find_map(|c| match c {
+                Change::Push(f) => Some(f.clone()),
+                _ => None,
+            })
+            .unwrap();
+        frame.feature.push('?');
+        timeline.steps[0].changes.insert(0, Change::Pop(frame));
+        let mut v = Viewer::new(timeline, checked.text_charts());
+        let mut t = FakeTerminal::new().with_input(vec![bytes("n")]);
+        let mut err = Vec::new();
+        let status = session(&mut t, &mut err, |t| run_loop(t, &mut v, true));
+        let err = String::from_utf8(err).unwrap();
+        assert_eq!(status, 3);
+        assert!(err.starts_with("gloss: internal error: step 1: "), "{err}");
+        assert_eq!(err.matches('\n').count(), 1);
+        assert_eq!(t.log, RESTORED);
+        assert!(written(&t).ends_with(LEAVE));
+        assert_eq!(t.restored_after, Some(t.written.len()));
     }
 
     #[test]
