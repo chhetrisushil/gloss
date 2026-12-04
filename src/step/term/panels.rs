@@ -78,6 +78,33 @@ pub fn draw_calls(g: &mut Grid, r: Rect, frames: &[Frame]) {
     }
 }
 
+/// P11: the last rows that fit; an `ask` answer is `Answer`, a failed step ends in
+/// `failure N: MESSAGE` in `Fail`.
+pub fn draw_output(g: &mut Grid, r: Rect, model: &Model) {
+    let r = inner(r);
+    let mut lines: Vec<(String, Style)> = model
+        .output
+        .iter()
+        .map(|o| {
+            (
+                o.text.clone(),
+                if o.answer {
+                    Style::Answer
+                } else {
+                    Style::Plain
+                },
+            )
+        })
+        .collect();
+    if let Some(f) = &model.fail {
+        lines.push((format!("failure {}: {}", f.failure, f.message), Style::Fail));
+    }
+    let from = lines.len().saturating_sub(r.h);
+    for (k, (text, style)) in lines[from..].iter().enumerate() {
+        g.put_clipped(r, r.row + k, text, *style);
+    }
+}
+
 /// Put `spans` from `col` on `row`, never past the right edge of `r`. The text goes through
 /// `Grid::put`, which cleans it.
 fn put_spans(g: &mut Grid, r: Rect, row: usize, col: usize, spans: &[Span]) {
@@ -135,8 +162,8 @@ pub fn draw_values(g: &mut Grid, r: Rect, model: &Model) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::Mark;
     use crate::step::term::player::Player;
+    use crate::step::{Mark, OutLine};
 
     const VR: Rect = Rect {
         col: 0,
@@ -226,6 +253,111 @@ mod tests {
         );
         assert_eq!(reversed(&g, 2), "(Row with name \"b\", n 2)");
         assert_eq!(reversed(&g, 1), "");
+    }
+
+    #[test]
+    fn a_mark_of_another_frame_is_not_shown() {
+        let mut m = Model::new(1, &[]);
+        let xs = || ("xs".into(), Value::List(vec![num("1"), num("2")]));
+        m.frames[0].vars = vec![xs()];
+        let at = Loc {
+            root: Root::Frame(0),
+            name: "xs".into(),
+            path: vec![],
+        };
+        m.marks.push(Mark {
+            frame: 0,
+            at,
+            item: 1,
+        });
+        assert_eq!(reversed(&values_grid(&m, VR), 1), "1");
+        m.frames.push(Frame {
+            feature: "f".into(),
+            call_line: Some(2),
+            vars: vec![xs()],
+        });
+        assert_eq!(reversed(&values_grid(&m, VR), 1), "");
+    }
+
+    fn panel(f: fn(&mut Grid, Rect, &Model), m: &Model, r: Rect) -> Grid {
+        let mut g = Grid::new(r.w, r.h);
+        f(&mut g, r, m);
+        g
+    }
+
+    fn row_style(g: &Grid, row: usize) -> Style {
+        g.cell(1, row).style
+    }
+
+    const OR: Rect = Rect {
+        col: 0,
+        row: 0,
+        w: 60,
+        h: 6,
+    };
+
+    fn out(text: &str, answer: bool) -> OutLine {
+        OutLine {
+            text: text.into(),
+            answer,
+        }
+    }
+
+    #[test]
+    fn output_shows_the_last_rows_that_fit() {
+        let mut m = Model::new(1, &[]);
+        m.output = (1..=10).map(|i| out(&format!("line {i}"), false)).collect();
+        let g = panel(draw_output, &m, OR);
+        assert_eq!(
+            &rows(&g)[1..5],
+            [" line 7", " line 8", " line 9", " line 10"]
+        );
+    }
+
+    #[test]
+    fn answers_are_styled_apart() {
+        let g = panel(draw_output, case("ask_then_set", 2).model(), OR);
+        assert_eq!(&rows(&g)[1..3], [" Name?", " Bo"]);
+        assert_eq!(row_style(&g, 1), Style::Plain);
+        assert_eq!(row_style(&g, 2), Style::Answer);
+    }
+
+    #[test]
+    fn a_failure_is_the_last_row() {
+        let g = panel(draw_output, case("fail_item", 3).model(), OR);
+        assert_eq!(
+            &rows(&g)[1..3],
+            [
+                " have xs",
+                " failure 2: there is no item 7 in xs; it has 3 items"
+            ]
+        );
+        assert_eq!(row_style(&g, 1), Style::Plain);
+        assert_eq!(row_style(&g, 2), Style::Fail);
+        let mut m = Model::new(1, &[]);
+        m.output = (1..=9).map(|i| out(&format!("line {i}"), false)).collect();
+        m.fail = Some(crate::step::Failure {
+            failure: 1,
+            message: "bad".into(),
+        });
+        let g = panel(draw_output, &m, OR);
+        assert_eq!(rows(&g)[4], " failure 1: bad");
+        assert_eq!(rows(&g)[3], " line 9");
+    }
+
+    #[test]
+    fn markup_in_output_is_plain_text() {
+        let g = panel(draw_output, case("show_markup", 1).model(), OR);
+        assert_eq!(rows(&g)[1], " </script><b>x");
+    }
+
+    #[test]
+    fn hostile_output_is_cleaned_on_the_grid() {
+        let mut m = Model::new(1, &[]);
+        m.output = vec![out("a\x1b[2Jb\u{202e}c", true)];
+        let g = panel(draw_output, &m, OR);
+        assert_eq!(rows(&g)[1], " a\u{b7}[2Jb\u{b7}c");
+        crate::step::term::grid::only_known_escapes(&g.ansi(true)).unwrap();
     }
 
     #[test]
