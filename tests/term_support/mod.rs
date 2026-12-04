@@ -3,6 +3,8 @@
 //! not the drawing code's.
 #![allow(dead_code)] // shared by several test crates, each using some of it
 
+use std::path::{Path, PathBuf};
+
 use gloss::{ChartArrow, ChartBox, TextChart};
 
 const N: u8 = 1;
@@ -198,6 +200,29 @@ fn check_heads(chart: &TextChart) -> Result<(), String> {
     Ok(())
 }
 
+/// Invariant 5: an arrow's word starts right of its first path cell, one row below the source
+/// border cell its line leaves from (P17), and is in the cells.
+fn check_word(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
+    let Some((word, col, row)) = &a.label else {
+        return Ok(());
+    };
+    let from = beside(a.cells[0], &c.boxes[a.from]).ok_or("word: arrow has no source")?;
+    let want = (a.cells[0].0 + 1, from.1 + 1);
+    if (*col, *row) != want {
+        return Err(format!(
+            "word: arrow {i} {word:?} is at ({col},{row}), want {want:?}"
+        ));
+    }
+    for (k, ch) in word.chars().enumerate() {
+        if c.cell(col + k, *row) != ch {
+            return Err(format!(
+                "word: arrow {i} {word:?} is not in the cells at ({col},{row})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Checks a chart against D84: every box drawn, every arrow joined (P20).
 pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     if chart.cells.len() != chart.width * chart.height {
@@ -208,6 +233,45 @@ pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     }
     for (i, a) in chart.arrows.iter().enumerate() {
         check_arrow(chart, i, a)?;
+        check_word(chart, i, a)?;
     }
-    check_heads(chart)
+    check_heads(chart)?;
+    if chart.conflicts != 0 {
+        return Err(format!(
+            "conflicts: {} writes hit a box, a head or text",
+            chart.conflicts
+        ));
+    }
+    Ok(())
+}
+
+/// The `.gloss` files of `dir`, sorted.
+fn programs(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "gloss"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Every feature's chart of every example and flowchart case, named `FILE:FEATURE`.
+pub fn all_charts() -> Vec<(String, TextChart)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = programs(&root.join("examples"));
+    let files = files
+        .into_iter()
+        .chain(programs(&root.join("tests/flowchart_cases")));
+    let mut out = Vec::new();
+    for path in files {
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (diags, checked) = gloss::check_program(&text);
+        let checked = checked.unwrap_or_else(|| panic!("{name} does not check: {diags:?}"));
+        for chart in checked.text_charts() {
+            out.push((format!("{name}:{}", chart.feature), chart));
+        }
+    }
+    out
 }
