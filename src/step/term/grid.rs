@@ -1,9 +1,10 @@
 //! The screen grid every terminal panel draws into (P6, P7, P8).
 //!
 //! Program text, `show` output and trace values are untrusted. They enter the
-//! grid only through `Grid::put` (and what is built on it), which clean every
-//! character with [`clean`]; a `Cell` never holds a control or bidirectional
-//! character, so nothing downstream can drive the user's terminal with it.
+//! grid only through `Grid::put` and `Grid::fill` (and what is built on them),
+//! which clean every character with [`clean`]; a `Cell` never holds a control,
+//! bidirectional or invisible character, so nothing downstream can drive the
+//! user's terminal with it. Later code must not add another way to set `ch`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -36,18 +37,43 @@ pub struct Grid {
     cells: Vec<Cell>,
 }
 
-/// What a character becomes on the screen (P6): control characters (C0, `DEL`
-/// and C1) and the bidirectional and invisible format characters become `·`; a
-/// tab becomes one space; everything else is itself.
+/// Every Bidi_Control, Cf, Zl and Zp character (P6 as amended by R8), as
+/// ranges so that no Unicode table is needed. Combining marks and variation
+/// selectors are not here (the known limit, Q8).
+const INVISIBLE: [(char, char); 21] = [
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{2028}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+/// What a character becomes on the screen (P6, R8): control characters (C0,
+/// `DEL` and C1) and the invisible and bidirectional format characters become
+/// `·`; a tab becomes one space; everything else is itself.
 pub fn clean(c: char) -> char {
-    match c {
-        '\t' => ' ',
-        '\u{200b}'..='\u{200f}'
-        | '\u{202a}'..='\u{202e}'
-        | '\u{2066}'..='\u{2069}'
-        | '\u{feff}' => '\u{b7}',
-        c if c.is_control() => '\u{b7}',
-        c => c,
+    if c == '\t' {
+        ' '
+    } else if c.is_control() || INVISIBLE.iter().any(|&(lo, hi)| lo <= c && c <= hi) {
+        '\u{b7}'
+    } else {
+        c
     }
 }
 
@@ -61,7 +87,7 @@ impl Grid {
         Grid {
             w,
             h,
-            cells: vec![blank; w * h],
+            cells: vec![blank; w.checked_mul(h).expect("the grid size fits in memory")],
         }
     }
 
@@ -91,15 +117,15 @@ impl Grid {
         if row >= self.h || col >= self.w {
             return 0;
         }
-        let mut n = 0;
+        let mut written = 0;
         for (i, c) in text.chars().take(self.w - col).enumerate() {
             self.cells[row * self.w + col + i] = Cell {
                 ch: clean(c),
                 style,
             };
-            n += 1;
+            written = i + 1;
         }
-        n
+        written
     }
 
     /// Rows right-trimmed of spaces, each ending with `\n`.
@@ -133,23 +159,59 @@ mod tests {
     }
 
     #[test]
-    fn every_listed_invisible_and_control_character_is_replaced() {
+    fn every_control_character_is_replaced_and_a_tab_is_a_space() {
         let mut bad: Vec<char> = (0u32..0x20).filter_map(char::from_u32).collect();
         bad.retain(|&c| c != '\t');
         bad.push('\u{7f}');
         bad.extend('\u{80}'..='\u{9f}');
-        bad.extend('\u{200b}'..='\u{200f}');
-        bad.extend('\u{202a}'..='\u{202e}');
-        bad.extend('\u{2066}'..='\u{2069}');
-        bad.push('\u{feff}');
         for c in bad {
             assert_eq!(clean(c), '·', "U+{:04X}", c as u32);
         }
         assert_eq!(clean('\t'), ' ');
-        for c in ['a', ' ', '~', 'é', '→', '…', '日'] {
+        for c in ['a', ' ', '~', 'é', '→', '…', '日', '\u{a0}', '\u{202f}'] {
             assert_eq!(clean(c), c);
         }
     }
+
+    /// One test per range of R8: every code point in `lo..=hi` is cleaned and
+    /// the code points just outside it (which are in no other range) are kept.
+    macro_rules! range_is_cleaned {
+        ($name:ident, $lo:expr, $hi:expr) => {
+            #[test]
+            fn $name() {
+                let (lo, hi) = ($lo as u32, $hi as u32);
+                for u in lo..=hi {
+                    let c = char::from_u32(u).unwrap();
+                    assert_eq!(clean(c), '·', "U+{u:04X}");
+                }
+                for u in [lo - 1, hi + 1] {
+                    let c = char::from_u32(u).unwrap();
+                    assert_eq!(clean(c), c, "neighbour U+{u:04X}");
+                }
+            }
+        };
+    }
+    range_is_cleaned!(soft_hyphen, '\u{ad}', '\u{ad}');
+    range_is_cleaned!(arabic_number_signs, '\u{600}', '\u{605}');
+    range_is_cleaned!(arabic_letter_mark, '\u{61c}', '\u{61c}');
+    range_is_cleaned!(arabic_end_of_ayah, '\u{6dd}', '\u{6dd}');
+    range_is_cleaned!(syriac_abbreviation_mark, '\u{70f}', '\u{70f}');
+    range_is_cleaned!(arabic_pound_marks, '\u{890}', '\u{891}');
+    range_is_cleaned!(arabic_disputed_end_of_ayah, '\u{8e2}', '\u{8e2}');
+    range_is_cleaned!(mongolian_vowel_separator, '\u{180e}', '\u{180e}');
+    range_is_cleaned!(zero_width_and_marks, '\u{200b}', '\u{200f}');
+    range_is_cleaned!(separators_and_embeddings, '\u{2028}', '\u{202e}');
+    range_is_cleaned!(word_joiner_and_invisible_operators, '\u{2060}', '\u{2064}');
+    range_is_cleaned!(isolates_and_deprecated_shaping, '\u{2066}', '\u{206f}');
+    range_is_cleaned!(byte_order_mark, '\u{feff}', '\u{feff}');
+    range_is_cleaned!(interlinear_annotation, '\u{fff9}', '\u{fffb}');
+    range_is_cleaned!(kaithi_number_sign, '\u{110bd}', '\u{110bd}');
+    range_is_cleaned!(kaithi_number_sign_above, '\u{110cd}', '\u{110cd}');
+    range_is_cleaned!(egyptian_format_controls, '\u{13430}', '\u{1343f}');
+    range_is_cleaned!(shorthand_format_controls, '\u{1bca0}', '\u{1bca3}');
+    range_is_cleaned!(musical_format_controls, '\u{1d173}', '\u{1d17a}');
+    range_is_cleaned!(language_tag, '\u{e0001}', '\u{e0001}');
+    range_is_cleaned!(tag_characters, '\u{e0020}', '\u{e007f}');
 
     #[test]
     fn put_clips_at_the_edges_and_reports_the_cells_written() {
