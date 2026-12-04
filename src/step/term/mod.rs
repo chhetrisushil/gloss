@@ -6,6 +6,7 @@ pub mod grid;
 pub mod keys;
 pub mod panels;
 pub mod player;
+pub mod run;
 pub mod screen;
 pub mod session;
 #[allow(unsafe_code)]
