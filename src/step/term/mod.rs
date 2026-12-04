@@ -1,6 +1,7 @@
 //! The terminal seam (D84) and its doubles.
 
 pub mod fake;
+pub mod grid;
 pub mod session;
 #[allow(unsafe_code)]
 mod signals;
