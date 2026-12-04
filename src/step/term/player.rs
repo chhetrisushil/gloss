@@ -107,6 +107,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step::Change;
 
     fn timeline_of(case: &str) -> Timeline {
         let case = format!("{}/tests/trace_cases/{case}", env!("CARGO_MANIFEST_DIR"));
@@ -160,6 +161,46 @@ mod tests {
     }
 
     #[test]
+    fn over_and_out_use_the_engines_navigation() {
+        let t = timeline();
+        let mut p = Player::new(t.clone());
+        p.goto(1).unwrap();
+        p.over().unwrap();
+        assert_eq!((p.pos(), t.over(1)), (9, 9));
+        p.goto(4).unwrap();
+        p.out().unwrap();
+        assert_eq!((p.pos(), t.out(4)), (8, 8));
+        p.last().unwrap();
+        p.over().unwrap();
+        assert_eq!(p.pos(), p.len());
+        p.out().unwrap();
+        assert_eq!(p.pos(), p.len());
+    }
+
+    #[test]
+    fn next_and_back_stop_at_the_ends() {
+        let mut p = Player::new(timeline());
+        p.back().unwrap();
+        assert_eq!(p.pos(), 0);
+        p.next().unwrap();
+        assert_eq!(p.pos(), 1);
+        p.last().unwrap();
+        p.next().unwrap();
+        assert_eq!(p.pos(), p.len());
+        p.back().unwrap();
+        assert_eq!(p.pos(), p.len() - 1);
+        p.first().unwrap();
+        assert_eq!(p.pos(), 0);
+    }
+
+    #[test]
+    fn goto_clamps() {
+        let mut p = Player::new(timeline());
+        p.goto(99).unwrap();
+        assert_eq!(p.pos(), p.len());
+    }
+
+    #[test]
     fn one_move_applies_only_that_steps_changes() {
         let mut p = Player::new(timeline());
         p.goto(4).unwrap();
@@ -169,5 +210,34 @@ mod tests {
         let before = p.applied;
         p.goto(4).unwrap();
         assert_eq!(p.applied - before, p.timeline().steps[4].changes.len());
+    }
+
+    #[test]
+    fn the_caption_is_the_last_applied_steps() {
+        let mut p = Player::new(timeline());
+        assert_eq!(p.caption(), "");
+        p.goto(3).unwrap();
+        assert_eq!(p.caption(), p.timeline().steps[2].caption);
+    }
+
+    #[test]
+    fn a_failing_change_names_the_step_and_stops_there() {
+        let mut t = timeline();
+        let frame = t
+            .steps
+            .iter()
+            .flat_map(|s| &s.changes)
+            .find_map(|c| match c {
+                Change::Push(f) => Some(f.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let mut frame = frame;
+        frame.feature.push('?');
+        t.steps[2].changes.insert(0, Change::Pop(frame));
+        let mut p = Player::new(t);
+        let e = p.goto(5).unwrap_err();
+        assert!(e.starts_with("step 3: "), "{e}");
+        assert_eq!(p.pos(), 2);
     }
 }
