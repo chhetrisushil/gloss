@@ -1,8 +1,5 @@
 //! The text-art flowchart (D83): the layout's pixel coordinates mapped to terminal cells (P16).
 
-// Removed in task 15, when TextChart is public.
-#![allow(dead_code)]
-
 use super::graph::{Graph, Shape};
 use super::layout::Layout;
 use std::collections::BTreeMap;
@@ -123,10 +120,67 @@ impl Canvas {
     }
 
     /// The rows, right-trimmed, each ending in a newline.
+    #[cfg(test)]
     pub fn text(&self) -> String {
-        let rows = self.ch.chunks(self.w.max(1));
-        rows.map(|r| r.iter().collect::<String>().trim_end().to_string() + "\n")
-            .collect()
+        rows_text(&self.ch, self.w)
+    }
+}
+
+fn rows_text(cells: &[char], width: usize) -> String {
+    let rows = cells.chunks(width.max(1));
+    rows.map(|r| r.iter().collect::<String>().trim_end().to_string() + "\n")
+        .collect()
+}
+
+/// One feature's flowchart as terminal cells (P18): boxes and arrows as drawn, and the cells.
+#[derive(Clone, Debug)]
+pub struct TextChart {
+    /// The feature's name, raw.
+    pub feature: String,
+    pub width: usize,
+    pub height: usize,
+    /// Row-major, `width * height` of them.
+    pub cells: Vec<char>,
+    pub boxes: Vec<ChartBox>,
+    pub arrows: Vec<ChartArrow>,
+    /// Writes that hit a box cell, a locked head or text (0 for every example).
+    pub conflicts: usize,
+}
+
+impl TextChart {
+    /// The rows right-trimmed, each ending in a newline.
+    pub fn text(&self) -> String {
+        rows_text(&self.cells, self.width)
+    }
+
+    /// The cell at `col`, `row`; a blank outside the chart.
+    pub fn cell(&self, col: usize, row: usize) -> char {
+        if col >= self.width || row >= self.height {
+            return ' ';
+        }
+        self.cells[row * self.width + col]
+    }
+
+    /// The boxes a cursor lights (P15): on an end cursor the end box, otherwise every box of
+    /// that line but the end box.
+    pub fn lit(&self, line: u32, end: bool) -> Vec<usize> {
+        let on = |b: &ChartBox| if end { b.end } else { !b.end && b.line == line };
+        let boxes = self.boxes.iter().enumerate();
+        boxes.filter(|(_, b)| on(b)).map(|(i, _)| i).collect()
+    }
+}
+
+/// The chart of a feature's graph and layout.
+pub(super) fn chart(feature: &str, g: &Graph, l: &Layout) -> TextChart {
+    let (c, boxes, arrows) = draw(g, l);
+    TextChart {
+        feature: feature.to_string(),
+        width: c.w,
+        height: c.h,
+        cells: c.ch,
+        boxes,
+        arrows,
+        conflicts: c.conflicts,
     }
 }
 

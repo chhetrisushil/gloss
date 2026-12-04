@@ -7,6 +7,7 @@ pub mod cli;
 pub mod diag;
 pub(crate) mod explain;
 pub(crate) mod flowchart;
+pub use flowchart::{ChartArrow, ChartBox, TextChart};
 pub mod format;
 pub mod ir;
 #[cfg(test)]
@@ -139,6 +140,11 @@ impl Checked {
     /// tagged with its source line.
     pub fn step_charts(&self, name: &str) -> Vec<flowchart::StepChart> {
         flowchart::step_charts(&self.program, &self.written, &self.types, name)
+    }
+
+    /// The text-art flowcharts of the terminal step view: one per feature, in source order.
+    pub fn text_charts(&self) -> Vec<flowchart::TextChart> {
+        flowchart::text_charts(&self.program, &self.written, &self.types)
     }
 
     /// The step page of `timeline`, named `name`: one self-contained HTML file.
