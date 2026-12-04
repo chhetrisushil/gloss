@@ -8,6 +8,7 @@ mod route;
 mod svg;
 #[cfg(test)]
 mod test_support;
+mod text;
 
 use crate::ast::program::Program;
 use crate::check::TypeInfo;
