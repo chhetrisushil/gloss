@@ -1,0 +1,24 @@
+step 0 of 10 |  | paused
+┌ help ────────────────────────────────────────────────────────────────────────┐
+│n or Right   next step                                                        │
+│b or Left    back one step                                                    │
+│o            over: next step at the same depth or shallower                   │
+│u            out: next step in the caller                                     │
+│g, G         first, last step                                                 │
+│:            type a step number, then Enter                                   │
+│space        play or pause                                                    │
+│+, -         speed                                                            │
+│H J K L      scroll the chart left, down, up, right                           │
+│f            follow the running box                                           │
+│Tab          flowchart or values (below 120 columns)                          │
+│?            this help                                                        │
+│q            quit                                                             │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+n/b step  o over  u out  g/G ends  : jump  space play  +/- speed  ? help  q quit
