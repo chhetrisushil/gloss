@@ -36,6 +36,19 @@ pub struct Grid {
     h: usize,
     cells: Vec<Cell>,
 }
+/// The SGR for a style (P7); without colour the colours go, bold, dim and
+/// reverse stay.
+fn sgr(style: Style, colour: bool) -> &'static str {
+    match (style, colour) {
+        (Style::Plain, _) | (Style::Answer, false) => "",
+        (Style::Reverse, _) => "\x1b[7m",
+        (Style::Dim, _) => "\x1b[2m",
+        (Style::Heading, true) => "\x1b[1;36m",
+        (Style::Fail, true) => "\x1b[1;31m",
+        (Style::Heading | Style::Fail, false) => "\x1b[1m",
+        (Style::Answer, true) => "\x1b[33m",
+    }
+}
 
 /// Every Bidi_Control, Cf, Zl and Zp character (P6 as amended by R8), as
 /// ranges so that no Unicode table is needed. Combining marks and variation
@@ -176,6 +189,30 @@ impl Grid {
         }
     }
 
+    /// The grid as terminal bytes: per row `ESC [ row;1 H`, then per run of
+    /// equal style `ESC [ 0 m`, the style's SGR (P7) and the cells' characters;
+    /// last `ESC [ 0 m`. Those are the only escapes written; every other byte
+    /// is a cell's character, which `put` cleaned. No `\n`, no `\r`.
+    /// `colour == false` is `NO_COLOR`.
+    pub fn ansi(&self, colour: bool) -> Vec<u8> {
+        let mut out = String::new();
+        for row in 0..self.h {
+            out.push_str(&format!("\x1b[{};1H", row + 1));
+            let cells = &self.cells[row * self.w..(row + 1) * self.w];
+            let mut prev = None;
+            for cell in cells {
+                if prev != Some(cell.style) {
+                    out.push_str("\x1b[0m");
+                    out.push_str(sgr(cell.style, colour));
+                    prev = Some(cell.style);
+                }
+                out.push(cell.ch);
+            }
+        }
+        out.push_str("\x1b[0m");
+        out.into_bytes()
+    }
+
     /// Rows right-trimmed of spaces, each ending with `\n`.
     pub fn text(&self) -> String {
         let mut out = String::new();
@@ -188,6 +225,37 @@ impl Grid {
         }
         out
     }
+}
+
+/// Check that `bytes` holds only what the viewer may write (P6): UTF-8 in
+/// which every escape is `ESC [` then digits, `;` or `?`, then one of `H m J
+/// l h`, and every other character is one `clean` leaves alone (so no other
+/// control, bidirectional or invisible character, no tab, no newline). Used by
+/// the unit tests here and by the integration sweep.
+#[doc(hidden)]
+pub fn only_known_escapes(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+    let mut chars = text.chars().enumerate();
+    while let Some((at, c)) = chars.next() {
+        if c == '\u{1b}' {
+            if !matches!(chars.next(), Some((_, '['))) {
+                return Err(format!("escape at {at} is not followed by `[`"));
+            }
+            loop {
+                match chars.next() {
+                    Some((_, '0'..='9' | ';' | '?')) => {}
+                    Some((_, 'H' | 'm' | 'J' | 'l' | 'h')) => break,
+                    Some((i, other)) => {
+                        return Err(format!("escape at {at}: unexpected {other:?} at {i}"));
+                    }
+                    None => return Err(format!("escape at {at} is cut short")),
+                }
+            }
+        } else if clean(c) != c {
+            return Err(format!("character {c:?} at {at} would drive the terminal"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -400,5 +468,125 @@ mod tests {
             styles,
             [Style::Plain, Style::Reverse, Style::Reverse, Style::Plain]
         );
+    }
+
+    #[test]
+    fn the_only_escapes_in_the_output_are_the_ones_the_viewer_writes() {
+        let mut g = Grid::new(30, 2);
+        g.put(0, 0, "\u{1b}]0;title\u{7}\u{1b}[31mred", Style::Reverse);
+        g.put(0, 1, "x\u{9b}31m", Style::Answer);
+        assert_eq!(only_known_escapes(&g.ansi(true)), Ok(()));
+        assert_eq!(only_known_escapes(&g.ansi(false)), Ok(()));
+    }
+
+    #[test]
+    fn the_checker_itself_rejects_what_the_viewer_never_writes() {
+        assert!(only_known_escapes(b"\x1b]0;x\x07").is_err());
+        assert!(only_known_escapes(b"\x1b").is_err());
+        assert!(only_known_escapes(b"\x1b[").is_err());
+        assert!(only_known_escapes(b"\x1b[2").is_err());
+        assert!(only_known_escapes(b"\x1b[3A").is_err());
+        assert!(only_known_escapes(b"\x1b[3\x07m").is_err());
+        assert!(only_known_escapes(b"a\x07b").is_err());
+        assert!(only_known_escapes(b"a\nb").is_err());
+        assert!(only_known_escapes(b"a\rb").is_err());
+        assert!(only_known_escapes(b"a\tb").is_err());
+        assert!(only_known_escapes("a\u{9b}b".as_bytes()).is_err());
+        assert!(only_known_escapes("a\u{202e}b".as_bytes()).is_err());
+        assert!(only_known_escapes("a\u{feff}b".as_bytes()).is_err());
+        assert!(only_known_escapes(b"a\xffb").is_err());
+        for ok in [
+            "\x1b[2J",
+            "\x1b[1;1H",
+            "\x1b[0m",
+            "\x1b[?25l",
+            "\x1b[?1049h",
+            "é·…",
+        ] {
+            assert_eq!(only_known_escapes(ok.as_bytes()), Ok(()), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn hostile_text_never_reaches_the_output_raw() {
+        let hostile = [
+            "\u{1b}[2J",
+            "\u{1b}]0;title\u{7}",
+            "\u{9b}2J",
+            "\u{9d}0;t\u{9c}",
+            "a\rb",
+            "a\nb",
+            "\u{7}",
+            "\u{202e}rtl\u{202c}",
+            "\u{2066}x\u{2069}",
+            "z\u{200b}w\u{200d}v",
+            "\u{feff}bom",
+            "tab\there",
+            "\u{0}\u{8}\u{7f}",
+        ];
+        for style in [Style::Plain, Style::Reverse, Style::Heading, Style::Answer] {
+            for colour in [true, false] {
+                let mut g = Grid::new(40, hostile.len());
+                for (row, text) in hostile.iter().enumerate() {
+                    g.put(0, row, text, style);
+                }
+                let out = g.ansi(colour);
+                assert_eq!(only_known_escapes(&out), Ok(()), "{style:?} {colour}");
+                let s = String::from_utf8(out).unwrap();
+                for raw in [
+                    '\u{7}', '\r', '\n', '\t', '\u{9b}', '\u{202e}', '\u{200b}', '\u{feff}',
+                ] {
+                    assert!(!s.contains(raw), "{raw:?} {style:?} {colour}");
+                }
+                // Every ESC is the start of an `ESC [ ... final` the writer chose:
+                // none of the hostile text's `ESC ]` or `ESC [31m` survives.
+                assert!(!s.contains("\u{1b}]") && !s.contains("\u{1b}[31m"));
+                assert!(s.contains("·[2J") && s.contains("·]0;title·"));
+            }
+        }
+    }
+
+    #[test]
+    fn ansi_output_is_exact_for_a_small_grid() {
+        let mut g = Grid::new(3, 2);
+        g.put(0, 0, "a\u{1b}b", Style::Reverse);
+        g.put(0, 1, "xy", Style::Plain);
+        assert_eq!(
+            String::from_utf8(g.ansi(true)).unwrap(),
+            "\x1b[1;1H\x1b[0m\x1b[7ma·b\x1b[2;1H\x1b[0mxy \x1b[0m"
+        );
+    }
+
+    #[test]
+    fn reverse_survives_no_colour_and_colours_do_not() {
+        let mut g = Grid::new(10, 1);
+        g.put(0, 0, "a", Style::Reverse);
+        g.put(1, 0, "b", Style::Heading);
+        g.put(2, 0, "c", Style::Fail);
+        g.put(3, 0, "d", Style::Answer);
+        g.put(4, 0, "e", Style::Dim);
+        let on = String::from_utf8(g.ansi(true)).unwrap();
+        let off = String::from_utf8(g.ansi(false)).unwrap();
+        for sgr in ["\x1b[7m", "\x1b[1;36m", "\x1b[1;31m", "\x1b[33m", "\x1b[2m"] {
+            assert!(on.contains(sgr), "{sgr}");
+        }
+        assert!(off.contains("\x1b[7m") && off.contains("\x1b[2m") && off.contains("\x1b[1m"));
+        for colour in ["\x1b[1;36m", "\x1b[1;31m", "\x1b[33m"] {
+            assert!(!off.contains(colour), "{colour}");
+        }
+        // Answer is plain without colour: no SGR between `d` and `e`.
+        assert!(off.contains("\x1b[0md\x1b[0m\x1b[2me"));
+    }
+
+    #[test]
+    fn ansi_positions_each_row_and_writes_no_newline() {
+        let mut g = Grid::new(4, 3);
+        g.put(0, 0, "a", Style::Plain);
+        let s = String::from_utf8(g.ansi(true)).unwrap();
+        for pos in ["\x1b[1;1H", "\x1b[2;1H", "\x1b[3;1H"] {
+            assert!(s.contains(pos), "{pos}");
+        }
+        assert!(!s.contains('\n') && !s.contains('\r'));
+        assert!(s.ends_with("\x1b[0m"));
     }
 }
