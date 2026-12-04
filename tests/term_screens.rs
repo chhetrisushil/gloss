@@ -17,7 +17,10 @@ use term_support::check_goldens;
 type Screen = (&'static str, usize, &'static str, usize, usize);
 
 /// `(case, position, view, width, height)`; `values` presses `Tab` first, `help` presses `?`.
-const SCREENS: &[Screen] = &[("call_recursion", 5, "chart", 80, 24)];
+const SCREENS: &[Screen] = &[
+    ("call_recursion", 5, "chart", 80, 24),
+    ("call_recursion", 5, "values", 80, 24),
+];
 
 fn tests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
