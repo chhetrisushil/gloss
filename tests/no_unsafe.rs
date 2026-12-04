@@ -5,15 +5,20 @@ use std::path::{Path, PathBuf};
 
 const SIGNALS: &str = "src/step/term/signals.rs";
 const MOD: &str = "src/step/term/mod.rs";
-const IN_SIGNALS: [&str; 6] = [
+const IN_SIGNALS: [&str; 7] = [
     "unsafe {",
     "unsafe fn",
     "unsafe impl",
     "unsafe trait",
     "unsafe extern",
+    "unsafe(",
     "extern \"C\"",
 ];
-const ALLOW: &str = "allow(unsafe_code)";
+const DENY: &str = "#![deny(unsafe_code)]";
+const ALLOW: &str = "#[allow(unsafe_code)]";
+/// The lint's name may appear only in the deny lines of the two roots and in
+/// the one `allow` above `mod signals;`, each alone on its line.
+const LINT: &str = "unsafe_code";
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -26,7 +31,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The offences under `root`, as `FILE: TOKEN`.
+/// The offences under `root`, as `FILE: WHAT`.
 fn offences(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     for dir in ["src", "tests"] {
@@ -50,14 +55,43 @@ fn offences(root: &Path) -> Vec<String> {
                 found.push(format!("{rel}: {token}"));
             }
         }
-        if rel != MOD && text.contains(ALLOW) {
-            found.push(format!("{rel}: {ALLOW}"));
+        let root_file = rel == "src/lib.rs" || rel == "src/main.rs";
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        if root_file && !lines.contains(&DENY) {
+            found.push(format!("{rel}: no `{DENY}` line"));
+        }
+        let mut allowed = false;
+        for (i, line) in lines.iter().enumerate() {
+            let permitted = (root_file && *line == DENY)
+                || (rel == MOD
+                    && !allowed
+                    && *line == ALLOW
+                    && lines.get(i + 1) == Some(&"mod signals;"));
+            if permitted {
+                allowed |= *line == ALLOW;
+            } else if line.contains(LINT) {
+                found.push(format!("{rel}: {LINT} in `{line}`"));
+            }
         }
     }
     found
 }
 
 struct Scratch(PathBuf);
+
+impl Scratch {
+    /// A fresh directory holding these files.
+    fn with(name: &str, files: &[(&str, &str)]) -> Scratch {
+        let dir =
+            std::env::temp_dir().join(format!("gloss-no-unsafe-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            fs::write(dir.join(path), text).unwrap();
+        }
+        Scratch(dir)
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -69,37 +103,65 @@ impl Drop for Scratch {
 fn unsafe_exists_only_in_the_signals_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     assert_eq!(offences(root), Vec::<String>::new());
-    for file in ["src/lib.rs", "src/main.rs"] {
-        let text = fs::read_to_string(root.join(file)).unwrap();
-        assert!(
-            text.contains("#![deny(unsafe_code)]"),
-            "{file} lacks the deny"
-        );
-    }
+}
+
+const ROOTS: [(&str, &str); 2] = [
+    ("src/lib.rs", "#![deny(unsafe_code)]\n"),
+    ("src/main.rs", "#![deny(unsafe_code)]\n"),
+];
+const GOOD_MOD: (&str, &str) = (MOD, "#[allow(unsafe_code)]\nmod signals;\n");
+
+#[test]
+fn the_walk_accepts_the_one_allowed_shape() {
+    let mut files = ROOTS.to_vec();
+    files.push(GOOD_MOD);
+    files.push((SIGNALS, "unsafe { }\nextern \"C\" fn g() {}\n"));
+    files.push(("src/ok.rs", "fn f() {}\n"));
+    let s = Scratch::with("ok", &files);
+    assert_eq!(offences(&s.0), Vec::<String>::new());
 }
 
 #[test]
-fn the_walk_rejects_a_stray_unsafe() {
-    let dir = std::env::temp_dir().join(format!("gloss-no-unsafe-{}", std::process::id()));
-    let scratch = Scratch(dir.clone());
-    fs::create_dir_all(dir.join("src/step/term")).unwrap();
-    fs::create_dir_all(dir.join("tests")).unwrap();
-    fs::write(dir.join("src/ok.rs"), "fn f() {}\n").unwrap();
-    assert!(offences(&dir).is_empty());
-    fs::write(
-        dir.join("src/step/term/signals.rs"),
-        "unsafe { }\nextern \"C\" fn g() {}\n",
-    )
-    .unwrap();
-    fs::write(dir.join(MOD), "#[allow(unsafe_code)]\nmod signals;\n").unwrap();
-    assert!(offences(&dir).is_empty(), "the one module may hold them");
-    fs::write(dir.join("src/bad.rs"), "fn f() { unsafe { } }\n").unwrap();
-    fs::write(dir.join("tests/ffi.rs"), "extern \"C\" { }\n").unwrap();
-    fs::write(dir.join("tests/lint.rs"), "#![allow(unsafe_code)]\n").unwrap();
-    assert_eq!(
-        offences(&dir).len(),
-        3,
-        "unsafe block, extern C and a stray allow"
-    );
-    drop(scratch);
+fn the_walk_rejects_each_way_round_the_guard() {
+    let cases: [(&str, (&str, &str)); 11] = [
+        ("block", ("src/bad.rs", "fn f() { unsafe { } }\n")),
+        ("extern", ("tests/ffi.rs", "extern \"C\" { }\n")),
+        (
+            "attr",
+            ("tests/a.rs", "#[unsafe(no_mangle)]\npub fn malloc() {}\n"),
+        ),
+        ("allow", ("tests/b.rs", "#![allow(unsafe_code)]\n")),
+        (
+            "allows",
+            ("tests/c.rs", "#![allow(dead_code, unsafe_code)]\n"),
+        ),
+        (
+            "expect",
+            ("tests/d.rs", "#[expect(unsafe_code)]\nfn f() {}\n"),
+        ),
+        ("warn", ("tests/e.rs", "#![warn(unsafe_code)]\n")),
+        ("commented", ("src/lib.rs", "// #![deny(unsafe_code)]\n")),
+        ("nodeny", ("src/main.rs", "fn main() {}\n")),
+        (
+            "second",
+            (
+                MOD,
+                "#[allow(unsafe_code)]\nmod signals;\n#[allow(unsafe_code)]\npub mod fake;\n",
+            ),
+        ),
+        (
+            "elsewhere",
+            (MOD, "#[allow(unsafe_code)]\npub mod fake;\nmod signals;\n"),
+        ),
+    ];
+    for (name, (path, text)) in cases {
+        let mut files: Vec<(&str, &str)> =
+            ROOTS.iter().copied().filter(|(p, _)| *p != path).collect();
+        if path != MOD {
+            files.push(GOOD_MOD);
+        }
+        files.push((path, text));
+        let s = Scratch::with(name, &files);
+        assert!(!offences(&s.0).is_empty(), "{name} was not rejected");
+    }
 }
