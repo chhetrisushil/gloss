@@ -536,4 +536,85 @@ mod tests {
             );
         }
     }
+
+    fn text_at(g: &Grid, col: usize, row: usize, n: usize) -> String {
+        (col..col + n)
+            .map(|c| g.cell(c, row).ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn condition_values_and_output_show_their_content_at_their_rects() {
+        // 80 by 24: the condition is in the left column, values and output after Tab.
+        let mut v = viewer("check_repeat_while", 6);
+        let g = v.screen(80, 24);
+        assert_eq!(text_at(&g, 0, 19, 11), "\u{250c} condition");
+        assert_eq!(text_at(&g, 1, 20, 38), "line 3: n is less than 2");
+        assert_eq!(text_at(&g, 1, 21, 38), "n = 2 -> no");
+        v.key(Key::Tab).unwrap();
+        let g = v.screen(80, 24);
+        assert_eq!(text_at(&g, 41, 2, 38), "n = 2");
+        let mut v = viewer("fail_item", 3);
+        v.key(Key::Tab).unwrap();
+        let g = v.screen(80, 24);
+        assert_eq!(text_at(&g, 40, 12, 8), "\u{250c} output");
+        assert_eq!(text_at(&g, 41, 13, 38), "have xs");
+        assert_eq!(
+            text_at(&g, 41, 14, 38),
+            "failure 2: there is no item 7 in xs; \u{2026}"
+        );
+        assert_eq!(text_at(&g, 41, 2, 38), "xs = list of 4, 9, 2");
+        // 120 by 40: values at (60, 20), output at (60, 30).
+        let g = v.screen(120, 40);
+        assert_eq!(text_at(&g, 60, 20, 8), "\u{250c} values");
+        assert_eq!(text_at(&g, 61, 21, 40), "xs = list of 4, 9, 2");
+        assert_eq!(text_at(&g, 60, 30, 8), "\u{250c} output");
+        assert_eq!(text_at(&g, 61, 31, 40), "have xs");
+        assert!(text_at(&g, 61, 32, 58).starts_with("failure 2: there is no item 7"));
+        let mut v = viewer("loop_list", 4);
+        v.key(Key::Tab).unwrap();
+        let g = v.screen(80, 24);
+        assert_eq!(text_at(&g, 41, 2, 38), "prices = list of 150, 20");
+        assert_eq!(text_at(&g, 41, 3, 38), "price = 20");
+        assert_eq!(g.cell(41 + 22, 2).style, Style::Reverse);
+        assert_eq!(g.cell(41 + 17, 2).style, Style::Plain);
+        assert_eq!(g.cell(41, 2).style, Style::Plain);
+    }
+
+    #[test]
+    fn any_key_closes_help_and_q_quits_from_it() {
+        for k in [
+            Key::Esc,
+            Key::Tab,
+            Key::Char('3'),
+            Key::Char('?'),
+            Key::Char('x'),
+        ] {
+            let mut v = viewer("call_recursion", 5);
+            v.key(Key::Char('?')).unwrap();
+            assert_eq!(v.key(k), Ok(Effect::Redraw), "{k:?}");
+            let r = rows(&v.screen(80, 24));
+            assert!(r[1].starts_with("\u{250c} source"), "{k:?}");
+            assert_eq!(v.pos(), 5);
+            assert!(
+                r[1].contains("flowchart"),
+                "Tab inside help must not flip: {k:?}"
+            );
+        }
+        let mut v = viewer("call_recursion", 5);
+        v.key(Key::Char('?')).unwrap();
+        assert_eq!(v.key(Key::Char('q')), Ok(Effect::Quit));
+    }
+
+    #[test]
+    fn keys_work_while_the_screen_is_too_small() {
+        let mut v = viewer("call_recursion", 5);
+        assert!(rows(&v.screen(79, 24))[0].starts_with("the terminal is"));
+        assert_eq!(v.key(Key::Char('n')), Ok(Effect::Redraw));
+        assert_eq!(v.pos(), 6);
+        assert!(rows(&v.screen(79, 24))[0].starts_with("the terminal is"));
+        assert!(rows(&v.screen(80, 24))[0].starts_with("step 6 of 10 | "));
+    }
 }
