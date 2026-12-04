@@ -9,6 +9,76 @@ use std::path::{Path, PathBuf};
 use gloss::TextChart;
 use term_support::{all_charts, check_against_svg, check_chart, check_goldens};
 
+/// The flowchart cases that have goldens in `tests/term_charts/`.
+const CASES: &[&str] = &["straight"];
+
+fn blessing() -> bool {
+    std::env::var_os("GLOSS_BLESS").is_some_and(|v| v == "1")
+}
+
+fn golden_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/term_charts")
+}
+
+/// `(CASE.FEATURE, text)` of every chart of every case in `CASES`.
+fn case_charts() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (name, chart, _) in all_charts() {
+        let (file, _) = name.split_once(':').unwrap();
+        if CASES.iter().any(|c| file == format!("{c}.gloss")) {
+            let case = file.trim_end_matches(".gloss");
+            out.push((format!("{case}.{}", chart.feature), chart.text()));
+        }
+    }
+    out
+}
+
+/// Facts about each golden's chart that come from the program and the SVG, not the drawing:
+/// `(FILE:FEATURE, labels, arrow words, rows with a call bar)`. Each golden is blessed only
+/// after `goldens_agree_with_the_programs` passes for its row.
+const FACTS: &[(&str, &[&str], &[&str], usize)] = &[
+    (
+        "straight.gloss:start",
+        &["feature start", "set n to 1", "show n", "run greet", "end"],
+        &[],
+        1,
+    ),
+    (
+        "straight.gloss:greet",
+        &["feature greet", "show \"hello\"", "end"],
+        &[],
+        0,
+    ),
+];
+
+#[test]
+fn goldens_agree_with_the_programs() {
+    let all = all_charts();
+    for &(name, labels, words, bars) in FACTS {
+        let (_, chart, svg) = all.iter().find(|(n, _, _)| n == name).expect(name);
+        check_against_svg(chart, svg).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let text = chart.text();
+        // lines can turn at `┌` too, so count the `┌` and `╱` at the top-left cell of each box
+        let top = |b: &gloss::ChartBox| {
+            chart.cell(b.col, b.row) == '┌' || chart.cell(b.col + 1, b.row) == '╱'
+        };
+        let tops = chart.boxes.iter().filter(|b| top(b)).count();
+        // the SVG's boxes: its rectangles (not the background) and decision polygons
+        let boxes = svg.matches("<rect x=").count() + svg.matches("<polygon").count();
+        assert_eq!(tops, boxes, "{name}: box tops\n{text}");
+        for word in labels.iter().chain(words) {
+            assert!(text.contains(word), "{name}: no {word:?}\n{text}");
+        }
+        let marked = text.lines().filter(|l| l.contains('║')).count();
+        assert_eq!(marked, bars, "{name}: call bars\n{text}");
+    }
+}
+
+#[test]
+fn straight_charts_match_their_goldens() {
+    check_goldens(&golden_dir(), &case_charts(), blessing()).unwrap();
+}
+
 /// A fresh empty folder under the cargo target tmp dir; the test removes it itself.
 fn scratch(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("term-charts-{name}"));
