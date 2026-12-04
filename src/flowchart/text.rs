@@ -86,12 +86,94 @@ impl Canvas {
         }
     }
 
+    /// ORs line cells in (P17): a locked cell or non-blank text is a conflict and left alone.
+    pub fn line(&mut self, cells: &[(usize, usize, u8)]) {
+        for &(col, row, m) in cells {
+            if col >= self.w || row >= self.h {
+                debug_assert!(false, "a write outside the canvas");
+                continue;
+            }
+            let i = row * self.w + col;
+            if self.locked[i] || (self.ch[i] != ' ' && self.mask[i] == 0) {
+                self.conflicts += 1;
+            } else {
+                self.mask[i] |= m;
+                self.ch[i] = glyph(self.mask[i]);
+            }
+        }
+    }
+
     /// The rows, right-trimmed, each ending in a newline.
     pub fn text(&self) -> String {
         let rows = self.ch.chunks(self.w.max(1));
         rows.map(|r| r.iter().collect::<String>().trim_end().to_string() + "\n")
             .collect()
     }
+}
+
+pub(super) const N: u8 = 1;
+pub(super) const E: u8 = 2;
+pub(super) const S: u8 = 4;
+pub(super) const W: u8 = 8;
+
+/// The glyph of a line cell's bits (P17).
+pub(super) fn glyph(mask: u8) -> char {
+    match mask & 15 {
+        0 => ' ',
+        m if m == N || m == S || m == N | S => '│',
+        m if m == E || m == W || m == E | W => '─',
+        m if m == S | E => '┌',
+        m if m == S | W => '┐',
+        m if m == N | E => '└',
+        m if m == N | W => '┘',
+        m if m == N | S | E => '├',
+        m if m == N | S | W => '┤',
+        m if m == E | W | S => '┬',
+        m if m == E | W | N => '┴',
+        _ => '┼',
+    }
+}
+
+/// The bit of the step from one cell to the next one over.
+fn toward(from: (i32, i32), to: (i32, i32)) -> u8 {
+    match ((to.0 - from.0).signum(), (to.1 - from.1).signum()) {
+        (1, _) => E,
+        (-1, _) => W,
+        (_, 1) => S,
+        _ => N,
+    }
+}
+
+/// The line cells of one route as `(col, row, mask)` (P17): none on the two borders; the last
+/// cell has only the bit toward its start, and task 15 makes it the head.
+pub(super) fn route_cells(
+    route: &[(i32, i32)],
+    cols: &BTreeMap<i32, i32>,
+    rows: &BTreeMap<i32, i32>,
+) -> Vec<(usize, usize, u8)> {
+    let mut pts: Vec<(i32, i32)> = route.iter().map(|p| (cols[&p.0], rows[&p.1])).collect();
+    pts.dedup();
+    let mut path: Vec<(i32, i32)> = pts.first().copied().into_iter().collect();
+    for w in pts.windows(2) {
+        debug_assert!(w[0].0 == w[1].0 || w[0].1 == w[1].1, "a diagonal segment");
+        let mut at = w[0];
+        while at != w[1] {
+            at = (
+                at.0 + (w[1].0 - at.0).signum(),
+                at.1 + (w[1].1 - at.1).signum(),
+            );
+            path.push(at);
+        }
+    }
+    let mut cells = Vec::new();
+    for i in 1..path.len().saturating_sub(1) {
+        let mut mask = toward(path[i], path[i - 1]);
+        if i + 2 < path.len() {
+            mask |= toward(path[i], path[i + 1]);
+        }
+        cells.push((path[i].0 as usize, path[i].1 as usize, mask));
+    }
+    cells
 }
 
 /// A box as drawn: `w` and `h` count cells, borders included.
@@ -186,13 +268,46 @@ pub(super) fn boxes(g: &Graph, l: &Layout) -> (Vec<Need>, Vec<Need>) {
     (cols, rows)
 }
 
+/// The needs of the routes (P16): the last vertex is at least 2 cells from the corner or start
+/// before it, on the axis of the last segment, so a line cell is left for the head.
+pub(super) fn route_needs(l: &Layout) -> (Vec<Need>, Vec<Need>) {
+    let (mut cols, mut rows) = (Vec::new(), Vec::new());
+    for r in &l.routes {
+        let [.., a, b] = r.as_slice() else { continue };
+        let (list, p, q) = if a.0 == b.0 {
+            (&mut rows, a.1, b.1)
+        } else {
+            (&mut cols, a.0, b.0)
+        };
+        if p != q {
+            list.push(Need {
+                from: p.min(q),
+                to: p.max(q),
+                cells: 2,
+            });
+        }
+    }
+    (cols, rows)
+}
+
+/// The column and row maps of the whole chart: box edges and route vertices, with every need.
+pub(super) fn axes(g: &Graph, l: &Layout) -> (BTreeMap<i32, i32>, BTreeMap<i32, i32>) {
+    let (mut col_needs, mut row_needs) = boxes(g, l);
+    let (rc, rr) = route_needs(l);
+    col_needs.extend(rc);
+    row_needs.extend(rr);
+    let vertices = l.routes.iter().flatten();
+    let mut xs: Vec<i32> = l.boxes.iter().flat_map(|r| [r.x, r.x + r.w]).collect();
+    let mut ys: Vec<i32> = l.boxes.iter().flat_map(|r| [r.y, r.y + r.h]).collect();
+    xs.extend(vertices.clone().map(|p| p.0));
+    ys.extend(vertices.map(|p| p.1));
+    (axis(&xs, COL_PX, &col_needs), axis(&ys, ROW_PX, &row_needs))
+}
+
 /// Every box at the cells the axes give it, in node order. A decision is at least `label + 4`
 /// wide (X12).
 pub(super) fn place(g: &Graph, l: &Layout) -> Vec<ChartBox> {
-    let (col_needs, row_needs) = boxes(g, l);
-    let xs: Vec<i32> = l.boxes.iter().flat_map(|r| [r.x, r.x + r.w]).collect();
-    let ys: Vec<i32> = l.boxes.iter().flat_map(|r| [r.y, r.y + r.h]).collect();
-    let (cols, rows) = (axis(&xs, COL_PX, &col_needs), axis(&ys, ROW_PX, &row_needs));
+    let (cols, rows) = axes(g, l);
     let span = |m: &BTreeMap<i32, i32>, a: i32, z: i32| (m[&z] - m[&a]) as usize + 1;
     let mut out = Vec::new();
     for (n, r) in g.nodes.iter().zip(&l.boxes) {
@@ -393,6 +508,83 @@ mod tests {
         );
         let tip = text.lines().find(|l| l.contains('<')).unwrap();
         assert!(tip.starts_with("< ") && tip.ends_with(" >"), "{tip}");
+    }
+
+    #[test]
+    fn the_glyph_table_is_complete() {
+        let want = [
+            (0, ' '),
+            (N, '│'),
+            (S, '│'),
+            (E, '─'),
+            (W, '─'),
+            (N | S, '│'),
+            (E | W, '─'),
+            (S | E, '┌'),
+            (S | W, '┐'),
+            (N | E, '└'),
+            (N | W, '┘'),
+            (N | S | E, '├'),
+            (N | S | W, '┤'),
+            (E | W | S, '┬'),
+            (E | W | N, '┴'),
+            (N | E | S | W, '┼'),
+        ];
+        for (m, c) in want {
+            assert_eq!(glyph(m), c, "{m:04b}");
+        }
+    }
+
+    fn map(pairs: &[(i32, i32)]) -> BTreeMap<i32, i32> {
+        pairs.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_straight_drop_has_cells_between_the_borders_only() {
+        let cells = route_cells(
+            &[(50, 40), (50, 100)],
+            &map(&[(50, 5)]),
+            &map(&[(40, 4), (100, 8)]),
+        );
+        assert_eq!(cells, [(5, 5, N | S), (5, 6, N | S), (5, 7, N)]);
+    }
+
+    #[test]
+    fn a_corner_has_the_bits_of_both_segments() {
+        let (cols, rows) = (map(&[(0, 1), (90, 3)]), map(&[(0, 2), (40, 4)]));
+        let cells = route_cells(&[(0, 0), (0, 40), (90, 40)], &cols, &rows);
+        assert_eq!(cells, [(1, 3, N | S), (1, 4, N | E), (2, 4, W)]);
+        // Going left and up: the corner joins south and west.
+        let cells = route_cells(&[(90, 40), (0, 40), (0, 0)], &cols, &rows);
+        assert_eq!(cells, [(2, 4, E | W), (1, 4, E | N), (1, 3, S)]);
+    }
+
+    #[test]
+    fn two_routes_that_cross_make_a_plus_and_two_that_join_make_a_tee() {
+        let mut c = Canvas::new(5, 5);
+        c.line(&[(2, 1, N | S), (2, 2, N | S), (2, 3, N | S)]);
+        c.line(&[(1, 2, E | W), (2, 2, E | W), (3, 2, E | W)]);
+        assert_eq!((c.ch[2 * 5 + 2], c.conflicts), ('┼', 0));
+        let mut c = Canvas::new(5, 5);
+        c.line(&[(2, 1, N | S), (2, 2, N | S), (2, 3, N | S)]);
+        c.line(&[(2, 2, E), (3, 2, E | W)]);
+        assert_eq!(
+            (c.ch[2 * 5 + 2], c.ch[2 * 5 + 3], c.conflicts),
+            ('├', '─', 0)
+        );
+    }
+
+    #[test]
+    fn a_line_over_a_box_cell_or_text_is_a_conflict() {
+        let b = chart_box(&["a"]);
+        let mut c = Canvas::new(8, 5);
+        draw_box(&mut c, &b, Shape::Step, false);
+        let before = c.text();
+        c.line(&[(0, 1, N | S)]);
+        assert_eq!((c.conflicts, c.text()), (1, before));
+        c.ch[4 * 8 + 7] = 'x';
+        c.line(&[(7, 4, E | W)]);
+        assert_eq!((c.conflicts, c.ch[4 * 8 + 7]), (2, 'x'));
     }
 
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
