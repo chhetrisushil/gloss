@@ -25,6 +25,8 @@ const SCREENS: &[Screen] = &[
     ("nested_grid", 5, "values", 80, 24),
     ("fail_item", 3, "values", 80, 24),
     ("call_recursion", 0, "help", 80, 24),
+    ("check_repeat_while", 4, "values", 80, 24),
+    ("show_markup", 1, "values", 80, 24),
 ];
 
 fn tests_dir() -> PathBuf {
@@ -295,6 +297,44 @@ fn the_failure_is_the_last_output_row() {
     assert_eq!(right(&g, 15), "", "nothing below the failure");
     assert_eq!(g.cell(41, 14).style, Style::Fail, "failure row");
     assert_ne!(g.cell(41, 13).style, Style::Fail, "output row");
+}
+
+#[test]
+fn the_loop_condition_and_its_value_are_shown() {
+    // Step 4: `condition ... n={1} = yes` at line 3, and `n` is 1 after step 3.
+    let g = screen_named("check_repeat_while.p4.values.80x24");
+    assert_eq!(
+        row(&g, 0),
+        "step 4 of 6 | line 3: 1 is less than 2, so the loop runs | paused"
+    );
+    let rows = [
+        (4, "│>  3   repeat while n is less than 2"),
+        (13, "│> start"),
+    ];
+    starts(&g, &rows, "check_repeat_while");
+    assert_eq!(right(&g, 2), "n = 1");
+    assert_eq!(right(&g, 13), "", "no output yet");
+    starts(
+        &g,
+        &[(20, "│line 3: n is less than 2"), (21, "│n = 1 -> yes")],
+        "condition",
+    );
+}
+
+#[test]
+fn markup_in_show_is_written_as_plain_text() {
+    // show_markup prints `</script><b>x`; the terminal has no markup, so it is the same text.
+    let g = screen_named("show_markup.p1.values.80x24");
+    assert_eq!(row(&g, 0), "step 1 of 1 | </script><b>x | paused");
+    starts(
+        &g,
+        &[(3, "│>  2   show \"</script><b>x\""), (13, "│> start")],
+        "show_markup",
+    );
+    assert_eq!(right(&g, 13), "</script><b>x");
+    assert_eq!(right(&g, 2), "", "no values");
+    assert!(row(&g, 19).starts_with("┌ condition"));
+    assert!(row(&g, 20).starts_with("│no condition yet"));
 }
 
 #[test]
