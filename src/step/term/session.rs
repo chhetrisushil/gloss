@@ -340,3 +340,201 @@ mod tests {
         assert_eq!(t.log, RESTORED);
     }
 }
+
+/// Terminal calls and `err` lines in one ordered log, and injected panics.
+#[cfg(test)]
+mod ordered {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::super::{fake::FakeTerminal, tty::Read};
+    use super::*;
+
+    type Events = Rc<RefCell<Vec<String>>>;
+
+    struct Spy {
+        inner: FakeTerminal,
+        ev: Events,
+        panic_on: &'static str,
+        /// The first write sends a prefix, then fails.
+        partial_first_write: bool,
+    }
+
+    impl Terminal for Spy {
+        fn is_terminal(&self) -> bool {
+            true
+        }
+        fn save(&mut self) -> Result<String, String> {
+            self.ev.borrow_mut().push("save".into());
+            if self.panic_on == "save" {
+                panic!("spy save");
+            }
+            self.inner.save()
+        }
+        fn raw(&mut self) -> Result<(), String> {
+            self.ev.borrow_mut().push("raw".into());
+            if self.panic_on == "raw" {
+                panic!("spy raw");
+            }
+            self.inner.raw()
+        }
+        fn restore(&mut self, saved: &str) -> Result<(), String> {
+            self.ev.borrow_mut().push("restore".into());
+            if self.panic_on == "restore" {
+                panic!("spy restore");
+            }
+            self.inner.restore(saved)
+        }
+        fn size(&mut self) -> Option<(usize, usize)> {
+            None
+        }
+        fn read(&mut self, _: &mut [u8]) -> Result<Read, String> {
+            Ok(Read::Eof)
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            let name = if bytes == ENTER.as_bytes() {
+                "ENTER"
+            } else {
+                "LEAVE"
+            };
+            self.ev.borrow_mut().push(format!("write {name}"));
+            if self.panic_on == "leave" && name == "LEAVE" {
+                panic!("spy leave");
+            }
+            if self.partial_first_write && self.inner.written.is_empty() {
+                self.inner.written.extend_from_slice(&bytes[..3]);
+                return Err("partial".into());
+            }
+            self.inner.write(bytes)
+        }
+    }
+
+    /// An `err` that logs each finished line as `err:LINE`.
+    struct Sink(Events, Vec<u8>);
+
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.1.extend_from_slice(buf);
+            while let Some(i) = self.1.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.1.drain(..=i).collect();
+                let text = String::from_utf8_lossy(&line[..i]).into_owned();
+                self.0.borrow_mut().push(format!("err:{text}"));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn go(
+        configure: impl FnOnce(&mut Spy),
+        body: impl FnOnce(&mut Spy) -> Result<i32, String>,
+    ) -> (i32, Vec<String>, Vec<u8>) {
+        let ev: Events = Rc::default();
+        let mut spy = Spy {
+            inner: FakeTerminal::new(),
+            ev: ev.clone(),
+            panic_on: "",
+            partial_first_write: false,
+        };
+        configure(&mut spy);
+        let mut err = Sink(ev.clone(), Vec::new());
+        let status = session(&mut spy, &mut err, body);
+        let events = ev.borrow().clone();
+        (status, events, spy.inner.written)
+    }
+
+    fn tail(extra: &[&str]) -> Vec<String> {
+        ["save", "raw", "write ENTER", "write LEAVE", "restore"]
+            .iter()
+            .chain(extra)
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_panic_text_comes_after_the_restore() {
+        let (status, ev, _) = go(|_| {}, |_| panic!("boom"));
+        assert_eq!(status, 101);
+        assert_eq!(ev, tail(&["err:gloss: internal error: boom"]));
+    }
+
+    #[test]
+    fn a_body_error_text_comes_after_the_restore() {
+        let (status, ev, _) = go(|_| {}, |_| Err("it broke".into()));
+        assert_eq!(status, 3);
+        assert_eq!(ev, tail(&["err:it broke"]));
+    }
+
+    #[test]
+    fn a_partial_enter_write_still_gets_a_leave_before_the_restore() {
+        let (status, ev, written) = go(|s| s.partial_first_write = true, |_| Ok(0));
+        assert_eq!(status, 3);
+        assert_eq!(
+            ev,
+            tail(&["err:gloss step: cannot use the terminal (partial)"])
+        );
+        assert_eq!(written, [&ENTER.as_bytes()[..3], LEAVE.as_bytes()].concat());
+    }
+
+    #[test]
+    fn a_failed_raw_writes_nothing_and_restores() {
+        let (status, ev, written) = go(|s| s.inner.fail_raw = true, |_| Ok(0));
+        assert_eq!(status, 3);
+        assert_eq!(
+            ev,
+            [
+                "save",
+                "raw",
+                "restore",
+                "err:gloss step --view terminal cannot use the terminal (fake failure)"
+            ]
+        );
+        assert!(written.is_empty());
+    }
+
+    #[test]
+    fn a_panic_in_save_is_101_and_touches_nothing_else() {
+        let (status, ev, written) = go(|s| s.panic_on = "save", |_| Ok(0));
+        assert_eq!(status, 101);
+        assert_eq!(ev, ["save", "err:gloss: internal error: spy save"]);
+        assert!(written.is_empty());
+    }
+
+    #[test]
+    fn a_panic_in_raw_is_101_and_still_restores() {
+        let (status, ev, written) = go(|s| s.panic_on = "raw", |_| Ok(0));
+        assert_eq!(status, 101);
+        assert_eq!(
+            ev,
+            [
+                "save",
+                "raw",
+                "restore",
+                "err:gloss: internal error: spy raw"
+            ]
+        );
+        assert!(written.is_empty());
+    }
+
+    #[test]
+    fn a_panic_in_the_leave_write_is_101_and_still_restores() {
+        let (status, ev, _) = go(|s| s.panic_on = "leave", |_| Ok(0));
+        assert_eq!(status, 101);
+        assert_eq!(ev, tail(&["err:gloss: internal error: spy leave"]));
+    }
+
+    #[test]
+    fn a_panic_in_restore_is_101_and_reports_the_stty_line() {
+        let (status, ev, _) = go(|s| s.panic_on = "restore", |_| Ok(0));
+        assert_eq!(status, 101);
+        assert_eq!(
+            ev,
+            tail(&[
+                "err:gloss: internal error: spy restore",
+                "err:the terminal settings could not be restored (spy restore); run stty sane",
+            ])
+        );
+    }
+}
