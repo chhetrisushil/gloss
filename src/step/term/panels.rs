@@ -2,6 +2,7 @@
 
 use super::grid::{Grid, Rect, Style};
 use super::values::{Span, fit, spans};
+use crate::flowchart::TextChart;
 use crate::step::{Frame, Loc, Model, Root, Value};
 
 /// The panel's inside: `r` less its one-cell border.
@@ -194,6 +195,57 @@ pub fn draw_values(g: &mut Grid, r: Rect, model: &Model) {
     if entries.len() > shown {
         let text = format!("\u{2026} {} more", entries.len() - shown);
         g.put_clipped(r, r.row + shown, &text, Style::Plain);
+    }
+}
+
+/// P13: the chart panel's title.
+pub fn chart_title(feature: &str, follow: bool) -> String {
+    let tail = if follow { " (follow)" } else { "" };
+    format!("flowchart {feature}{tail}")
+}
+
+/// The furthest scroll that still shows chart cells in a `view` (width, height).
+pub fn max_scroll(chart: &TextChart, view: (usize, usize)) -> (usize, usize) {
+    (
+        chart.width.saturating_sub(view.0),
+        chart.height.saturating_sub(view.1),
+    )
+}
+
+/// P15: the chart from `scroll` in the panel's inside, every cell through `Grid::put` (so
+/// R8 cleaning applies), the `lit` boxes in `Reverse`.
+pub fn draw_chart(
+    g: &mut Grid,
+    r: Rect,
+    chart: Option<&TextChart>,
+    lit: &[usize],
+    scroll: (usize, usize),
+) {
+    let r = inner(r);
+    let Some(c) = chart else {
+        g.put_clipped(r, r.row, "no chart", Style::Plain);
+        return;
+    };
+    let (col0, row0) = scroll;
+    for row in 0..r.h {
+        for col in 0..r.w {
+            let ch = c.cell(col0 + col, row0 + row);
+            g.put(r.col + col, r.row + row, &ch.to_string(), Style::Plain);
+        }
+    }
+    for b in lit.iter().filter_map(|&i| c.boxes.get(i)) {
+        let (left, top) = (b.col.max(col0), b.row.max(row0));
+        let right = (b.col + b.w).min(col0 + r.w);
+        let bottom = (b.row + b.h).min(row0 + r.h);
+        if left < right && top < bottom {
+            let area = Rect {
+                col: r.col + left - col0,
+                row: r.row + top - row0,
+                w: right - left,
+                h: bottom - top,
+            };
+            g.restyle(area, Style::Reverse);
+        }
     }
 }
 
@@ -667,5 +719,110 @@ mod tests {
             t.contains("a\u{b7}[31mb\u{b7}c") && t.contains("x\u{b7}[2Jy\u{b7}z"),
             "{t:?}"
         );
+    }
+
+    fn charts(src: &str) -> Vec<TextChart> {
+        crate::check_program(src).1.unwrap().text_charts()
+    }
+
+    fn chart_grid(c: &TextChart, lit: &[usize], scroll: (usize, usize)) -> Grid {
+        let mut g = Grid::new(c.width + 2, c.height + 2);
+        let r = Rect {
+            col: 0,
+            row: 0,
+            w: c.width + 2,
+            h: c.height + 2,
+        };
+        draw_chart(&mut g, r, Some(c), lit, scroll);
+        g
+    }
+
+    #[test]
+    fn the_lit_box_is_reverse_and_nothing_else_is() {
+        let p = case("loop_list", 3);
+        let c = &charts(&std::fs::read_to_string("tests/step_cases/loop_list.gloss").unwrap())[0];
+        let cur = &p.model().cursor;
+        let lit = c.lit(cur.line, cur.end);
+        assert!(!lit.is_empty());
+        let g = chart_grid(c, &lit, (0, 0));
+        for row in 0..g.height() {
+            for col in 0..g.width() {
+                let inside = lit.iter().any(|&i| {
+                    let b = &c.boxes[i];
+                    (b.col + 1..b.col + 1 + b.w).contains(&col)
+                        && (b.row + 1..b.row + 1 + b.h).contains(&row)
+                });
+                assert_eq!(
+                    g.cell(col, row).style == Style::Reverse,
+                    inside,
+                    "{col},{row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scrolling_moves_the_window() {
+        let c = &charts("feature start\n  set a to 1\n  show a\n")[0];
+        let g = chart_grid(c, &[], (2, 1));
+        for (col, row) in [(0, 0), (1, 0), (3, 2)] {
+            assert_eq!(
+                g.cell(col + 1, row + 1).ch,
+                clean_of(c.cell(col + 2, row + 1))
+            );
+        }
+        let g = chart_grid(c, &[0], (c.width + 9, c.height + 9));
+        assert!(g.text().trim().is_empty() || !g.text().contains('\u{2502}'));
+        assert_eq!(g.cell(1, 1).ch, ' ');
+    }
+
+    fn clean_of(c: char) -> char {
+        crate::step::term::grid::clean(c)
+    }
+
+    #[test]
+    fn the_title_says_follow() {
+        assert_eq!(chart_title("start", true), "flowchart start (follow)");
+        assert_eq!(chart_title("start", false), "flowchart start");
+    }
+
+    #[test]
+    fn max_scroll_is_chart_minus_view_and_never_negative() {
+        let c = &charts("feature start\n  show 1\n")[0];
+        assert_eq!(max_scroll(c, (c.width - 3, c.height - 1)), (3, 1));
+        assert_eq!(max_scroll(c, (c.width + 5, c.height + 5)), (0, 0));
+    }
+
+    #[test]
+    fn a_missing_chart_says_so() {
+        let mut g = Grid::new(20, 5);
+        draw_chart(
+            &mut g,
+            Rect {
+                col: 0,
+                row: 0,
+                w: 20,
+                h: 5,
+            },
+            None,
+            &[],
+            (0, 0),
+        );
+        assert_eq!(rows(&g)[1], " no chart");
+    }
+
+    #[test]
+    fn a_hostile_label_is_cleaned_on_the_screen() {
+        // The chart escapes labels itself; the grid is the second line of defence.
+        let src = "feature start\n  show \"a\u{202e}b\x1b[31mc\"\n";
+        let mut c = charts(src).remove(0);
+        let at = c.cells.iter().position(|&ch| ch == 'h').unwrap();
+        c.cells[at + 1] = '\u{202e}';
+        c.cells[at + 2] = '\x1b';
+        let g = chart_grid(&c, &[], (0, 0));
+        let t = g.text();
+        assert!(t.contains("sh\u{b7}\u{b7} "), "{t:?}");
+        assert!(!t.contains('\x1b') && !t.contains('\u{202e}'));
+        crate::step::term::grid::only_known_escapes(&g.ansi(true)).unwrap();
     }
 }
