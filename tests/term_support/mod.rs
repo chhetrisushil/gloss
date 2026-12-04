@@ -245,6 +245,51 @@ pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     Ok(())
 }
 
+/// The boxes `(is a decision, calls)`, the arrow count and the arrow words of an SVG flowchart.
+fn svg_facts(svg: &str) -> (Vec<(bool, bool)>, usize, Vec<String>) {
+    let (mut boxes, mut arrows, mut words) = (Vec::new(), 0, Vec::new());
+    for line in svg.lines() {
+        if line.starts_with("<polygon") {
+            boxes.push((true, false));
+        } else if line.starts_with("<rect x=") {
+            boxes.push((false, false));
+        } else if line.starts_with("<line ") {
+            boxes.last_mut().unwrap().1 = true;
+        } else if line.starts_with("<polyline") {
+            arrows += 1;
+        } else if let Some((_, rest)) = line.split_once("font-size=\"12\">") {
+            words.push(rest.trim_end_matches("</text>").to_string());
+        }
+    }
+    (boxes, arrows, words)
+}
+
+/// Checks a chart against the SVG flowchart of the same feature, an independent output of the
+/// same layout (R12): the same number of boxes and arrows and the same words; then the chart's
+/// own invariants.
+pub fn check_against_svg(chart: &TextChart, svg: &str) -> Result<(), String> {
+    let (boxes, arrows, mut words) = svg_facts(svg);
+    let cross = |what: &str, got: usize, want: usize| {
+        let msg = format!("cross-check: {what}: the chart has {got}, the SVG {want}");
+        if got == want { Ok(()) } else { Err(msg) }
+    };
+    cross("boxes", chart.boxes.len(), boxes.len())?;
+    cross("arrows", chart.arrows.len(), arrows)?;
+    let mut drawn: Vec<String> = chart
+        .arrows
+        .iter()
+        .filter_map(|a| a.label.as_ref().map(|l| l.0.clone()))
+        .collect();
+    drawn.sort();
+    words.sort();
+    if drawn != words {
+        return Err(format!(
+            "cross-check: words: {drawn:?} but the SVG has {words:?}"
+        ));
+    }
+    check_chart(chart)
+}
+
 /// The `.gloss` files of `dir`, sorted.
 fn programs(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -256,8 +301,9 @@ fn programs(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Every feature's chart of every example and flowchart case, named `FILE:FEATURE`.
-pub fn all_charts() -> Vec<(String, TextChart)> {
+/// Every feature's chart and SVG flowchart of every example and flowchart case, named
+/// `FILE:FEATURE`.
+pub fn all_charts() -> Vec<(String, TextChart, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = programs(&root.join("examples"));
     let files = files
@@ -269,8 +315,10 @@ pub fn all_charts() -> Vec<(String, TextChart)> {
         let text = std::fs::read_to_string(&path).unwrap();
         let (diags, checked) = gloss::check_program(&text);
         let checked = checked.unwrap_or_else(|| panic!("{name} does not check: {diags:?}"));
-        for chart in checked.text_charts() {
-            out.push((format!("{name}:{}", chart.feature), chart));
+        let svgs = checked.flowcharts(&name);
+        assert_eq!(svgs.len(), checked.text_charts().len(), "{name}");
+        for (chart, (_, svg)) in checked.text_charts().into_iter().zip(svgs) {
+            out.push((format!("{name}:{}", chart.feature), chart, svg));
         }
     }
     out
