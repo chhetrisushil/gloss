@@ -224,4 +224,82 @@ mod tests {
         t.stdin = Stdio::null;
         t
     }
+
+    #[test]
+    fn the_success_path_captures_trims_and_keeps_one_argument() {
+        let s = Stty {
+            program: "echo".into(),
+        };
+        assert_eq!(s.run(&["a b;c"], Stdio::null()), Ok("a b;c".to_string()));
+        let mut t = term("echo");
+        assert_eq!(t.save(), Ok("-g".to_string()));
+        assert_eq!(t.size(), None);
+    }
+
+    #[test]
+    fn an_empty_save_is_an_error() {
+        assert_eq!(
+            term("true").save(),
+            Err("stty -g printed nothing".to_string())
+        );
+    }
+
+    #[test]
+    fn a_child_killed_by_a_signal_gives_that_reason() {
+        let s = Stty {
+            program: "sh".into(),
+        };
+        let e = s.run(&["-c", "kill -9 $$"], Stdio::null()).unwrap_err();
+        assert!(e.ends_with("failed: killed by signal 9"), "{e}");
+    }
+
+    // Reads that take `delay` ms on a clock the test controls; 0 bytes or `n`.
+    struct Script {
+        clock: std::rc::Rc<std::cell::Cell<u64>>,
+        steps: std::vec::IntoIter<(u64, usize)>,
+    }
+    impl std::io::Read for Script {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            let (delay, n) = self.steps.next().unwrap_or((0, 0));
+            self.clock.set(self.clock.get() + delay);
+            Ok(n)
+        }
+    }
+
+    // Runs the steps and returns what each read gave.
+    fn run_reads(steps: Vec<(u64, usize)>) -> Vec<Read> {
+        let clock = std::rc::Rc::new(std::cell::Cell::new(0));
+        let base = Instant::now();
+        let c = clock.clone();
+        let mut t = term("stty");
+        t.now = Box::new(move || base + Duration::from_millis(c.get()));
+        let count = steps.len();
+        let mut src = Script {
+            clock,
+            steps: steps.into_iter(),
+        };
+        let mut buf = [0u8; 8];
+        (0..count)
+            .map(|_| t.read_from(&mut src, &mut buf).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn fifty_instant_zero_reads_in_a_row_are_the_end() {
+        let got = run_reads(vec![(0, 0); 50]);
+        assert!(got[..49].iter().all(|r| *r == Read::Timeout));
+        assert_eq!(got[49], Read::Eof);
+    }
+
+    #[test]
+    fn a_slow_zero_read_or_a_byte_resets_the_count() {
+        for reset in [(100, 0), (0, 3)] {
+            let mut steps = vec![(0, 0); 49];
+            steps.push(reset);
+            steps.extend(vec![(0, 0); 49]);
+            let got = run_reads(steps);
+            assert!(got.iter().all(|r| *r != Read::Eof), "{reset:?}");
+        }
+        assert_eq!(run_reads(vec![(0, 3)]), [Read::Bytes(3)]);
+    }
 }
