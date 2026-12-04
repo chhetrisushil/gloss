@@ -38,8 +38,10 @@ fn panicked(msg: &str) -> (i32, Option<String>) {
     (101, Some(format!("gloss: internal error: {msg}")))
 }
 
-/// Save the settings, go raw, enter the alternate screen, run `body`, then
-/// leave the screen and restore the settings on every path (P2).
+/// Save the settings, catch signals, go raw, enter the alternate screen, run `body`, then
+/// leave the screen, restore the settings and put the old signal handlers back
+/// on every path (P2, P25). A signal caught during the run makes the status
+/// 128 plus its number whatever the body returned, and drops the body's text.
 ///
 /// `body` returns its exit status, or `Err(line)`: `line` is a complete
 /// message (no newline) that `session` writes to `err` after the restore, so
@@ -70,6 +72,14 @@ pub fn session<T: Terminal + ?Sized>(
     };
     let mut entered = false;
     let outcome = guard(|| {
+        if let Err(why) = term.install_signals() {
+            return (
+                3,
+                Some(format!(
+                    "gloss step --view terminal cannot use the terminal ({why})"
+                )),
+            );
+        }
         if let Err(why) = term.raw() {
             return (
                 3,
@@ -94,6 +104,8 @@ pub fn session<T: Terminal + ?Sized>(
     let (mut status, message) = outcome.unwrap_or_else(|msg| panicked(&msg));
     // Held until after the restore: on the alternate screen they would be lost.
     let mut lines: Vec<String> = message.into_iter().collect();
+    // The body's own text (an error or a panic): a signal ends the run without it.
+    let body_count = lines.len();
     // A panic in the LEAVE write or in `restore` is an internal error too (R3).
     if entered && let Err(msg) = guard(|| term.write(LEAVE.as_bytes())) {
         status = 101;
@@ -108,6 +120,26 @@ pub fn session<T: Terminal + ?Sized>(
             Some(msg)
         }
     };
+    // Handlers come off after the restore, and the flag is read after that, so
+    // a signal caught at any point before this is acted on. A panic here is an
+    // internal error like the others (R3).
+    if let Err(msg) = guard(|| term.uninstall_signals()) {
+        status = 101;
+        lines.push(format!("gloss: internal error: {msg}"));
+    }
+    let signal = match guard(|| term.pending_signal()) {
+        Ok(signal) => signal,
+        Err(msg) => {
+            status = 101;
+            lines.push(format!("gloss: internal error: {msg}"));
+            None
+        }
+    };
+    if let Some(n) = signal {
+        // A signal wins over any body status and drops the body's text (P25).
+        lines.drain(..body_count);
+        status = 128 + n;
+    }
     for line in lines {
         let _ = writeln!(err, "{line}");
     }
@@ -143,7 +175,13 @@ mod tests {
         String::from_utf8(t.written.clone()).unwrap()
     }
 
-    const RESTORED: [&str; 3] = ["save", "raw", "restore saved:1"];
+    const RESTORED: [&str; 5] = [
+        "save",
+        "install signals",
+        "raw",
+        "restore saved:1",
+        "uninstall signals",
+    ];
 
     #[test]
     fn a_normal_exit_restores_once_in_order() {
@@ -301,11 +339,66 @@ mod tests {
     }
 
     #[test]
+    fn a_caught_signal_makes_the_status_128_plus_its_number() {
+        for (sig, want) in [(2, 130), (1, 129), (15, 143)] {
+            for body in [0, 3] {
+                let mut t = FakeTerminal::new();
+                t.signal_after = Some((0, sig));
+                assert_eq!(run(&mut t, |_| Ok(body)), (want, String::new()));
+                assert_eq!(t.log, RESTORED);
+            }
+        }
+    }
+
+    #[test]
+    fn a_signal_after_some_reads_is_seen_after_the_body_made_them() {
+        let mut t = FakeTerminal::new();
+        t.signal_after = Some((2, 15));
+        let mut early = None;
+        let (status, _) = run(&mut t, |t| {
+            let mut buf = [0u8; 1];
+            t.read(&mut buf).unwrap();
+            early = t.pending_signal();
+            t.read(&mut buf).unwrap();
+            t.read(&mut buf).unwrap();
+            Ok(0)
+        });
+        assert_eq!((early, status), (None, 143));
+    }
+
+    #[test]
+    fn no_signal_leaves_the_body_status_alone() {
+        for want in [0, 5] {
+            let mut t = FakeTerminal::new();
+            assert_eq!(run(&mut t, |_| Ok(want)), (want, String::new()));
+        }
+    }
+
+    #[test]
+    fn a_signal_does_not_hide_a_failed_restore() {
+        let mut t = FakeTerminal::new();
+        t.fail_restore = true;
+        t.signal_after = Some((0, 1));
+        let (status, err) = run(&mut t, |_| Ok(0));
+        assert_eq!(status, 129);
+        assert!(err.contains("run stty sane"), "{err}");
+    }
+
+    #[test]
     fn restore_gets_exactly_the_saved_string() {
         let mut t = FakeTerminal::new();
         t.saved = "gfmt1:cflag=4b00:x y".to_string();
         run(&mut t, |_| Ok(0));
-        assert_eq!(t.log, ["save", "raw", "restore gfmt1:cflag=4b00:x y"]);
+        assert_eq!(
+            t.log,
+            [
+                "save",
+                "install signals",
+                "raw",
+                "restore gfmt1:cflag=4b00:x y",
+                "uninstall signals"
+            ]
+        );
     }
 
     #[test]
@@ -416,6 +509,9 @@ mod ordered {
         }
         fn uninstall_signals(&mut self) {
             self.ev.borrow_mut().push("uninstall".into());
+            if self.panic_on == "uninstall" {
+                panic!("spy uninstall");
+            }
         }
     }
 
@@ -456,11 +552,79 @@ mod ordered {
     }
 
     fn tail(extra: &[&str]) -> Vec<String> {
-        ["save", "raw", "write ENTER", "write LEAVE", "restore"]
-            .iter()
-            .chain(extra)
-            .map(|s| s.to_string())
-            .collect()
+        [
+            "save",
+            "install",
+            "raw",
+            "write ENTER",
+            "write LEAVE",
+            "restore",
+            "uninstall",
+        ]
+        .iter()
+        .chain(extra)
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    #[test]
+    fn a_failed_install_restores_and_uninstalls_and_never_runs_the_body() {
+        let mut ran = false;
+        let (status, ev, written) = go(
+            |s| s.inner.fail_install = true,
+            |_| {
+                ran = true;
+                Ok(0)
+            },
+        );
+        assert_eq!(status, 3);
+        assert_eq!(
+            ev,
+            [
+                "save",
+                "install",
+                "restore",
+                "uninstall",
+                "err:gloss step --view terminal cannot use the terminal (fake failure)"
+            ]
+        );
+        assert!(!ran && written.is_empty());
+    }
+
+    #[test]
+    fn a_winning_signal_keeps_the_internal_error_lines_of_leave_restore_and_uninstall() {
+        let sane = "err:the terminal settings could not be restored (spy restore); run stty sane";
+        for (panic_on, lines) in [
+            ("leave", vec!["err:gloss: internal error: spy leave"]),
+            (
+                "restore",
+                vec!["err:gloss: internal error: spy restore", sane],
+            ),
+            (
+                "uninstall",
+                vec!["err:gloss: internal error: spy uninstall"],
+            ),
+        ] {
+            let (status, ev, _) = go(
+                |s| {
+                    s.panic_on = panic_on;
+                    s.inner.signal_after = Some((0, 15));
+                },
+                |_| Err("body text".into()),
+            );
+            assert_eq!((status, ev), (143, tail(&lines)), "{panic_on}");
+        }
+    }
+
+    #[test]
+    fn a_signal_drops_a_body_error_and_a_panic_text_and_wins_the_status() {
+        for (sig, want) in [(2, 130), (1, 129), (15, 143)] {
+            let sig_after = |s: &mut Spy| s.inner.signal_after = Some((0, sig));
+            let (status, ev, _) = go(sig_after, |_| Err("it broke".into()));
+            assert_eq!((status, ev), (want, tail(&[])));
+            let (status, ev, _) = go(sig_after, |_| panic!("boom"));
+            assert_eq!((status, ev), (want, tail(&[])));
+        }
     }
 
     #[test]
@@ -496,8 +660,10 @@ mod ordered {
             ev,
             [
                 "save",
+                "install",
                 "raw",
                 "restore",
+                "uninstall",
                 "err:gloss step --view terminal cannot use the terminal (fake failure)"
             ]
         );
@@ -520,8 +686,10 @@ mod ordered {
             ev,
             [
                 "save",
+                "install",
                 "raw",
                 "restore",
+                "uninstall",
                 "err:gloss: internal error: spy raw"
             ]
         );
