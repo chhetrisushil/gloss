@@ -62,6 +62,50 @@ fn a_broken_side_is_found() {
 }
 
 #[test]
+fn a_missing_head_is_found() {
+    let mut c = chart(LOOPS);
+    let (col, row) = c.arrows[0].head;
+    c.cells[row * c.width + col] = '│';
+    fails_with(&c, "head");
+}
+
+#[test]
+fn a_wrong_head_is_found() {
+    let mut c = chart(LOOPS);
+    let (col, row) = c.arrows[0].head;
+    let at = row * c.width + col;
+    c.cells[at] = if c.cells[at] == '▼' { '▲' } else { '▼' };
+    fails_with(&c, "head");
+}
+
+#[test]
+fn a_stray_head_is_found() {
+    let mut c = chart(LOOPS);
+    c.cells[c.width - 1] = '▼';
+    fails_with(&c, "heads");
+}
+
+#[test]
+fn a_gap_in_a_line_is_found() {
+    let mut c = chart(LOOPS);
+    let longest = c.arrows.iter().max_by_key(|a| a.cells.len()).unwrap();
+    let (col, row) = longest.cells[longest.cells.len() / 2 - 1];
+    c.cells[row * c.width + col] = ' ';
+    fails_with(&c, "join");
+}
+
+#[test]
+fn an_arrow_that_does_not_touch_its_source_is_found() {
+    let mut c = chart(LOOPS);
+    let longest = (0..c.arrows.len())
+        .max_by_key(|&i| c.arrows[i].cells.len())
+        .unwrap();
+    let (col, row) = c.arrows[longest].cells[0];
+    c.arrows[longest].cells[0] = (col + 5, row);
+    fails_with(&c, "source");
+}
+
+#[test]
 fn a_broken_decision_corner_is_found() {
     let mut c = chart(LOOPS);
     let b = c
