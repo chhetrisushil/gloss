@@ -1,0 +1,173 @@
+//! The player: the engine's timeline and model, moved one step at a time.
+
+use crate::step::{Model, Timeline};
+
+pub struct Player {
+    timeline: Timeline,
+    model: Model,
+    pos: usize,
+    #[cfg(test)]
+    applied: usize,
+}
+
+impl Player {
+    pub fn new(timeline: Timeline) -> Player {
+        let model = timeline.initial();
+        Player {
+            timeline,
+            model,
+            pos: 0,
+            #[cfg(test)]
+            applied: 0,
+        }
+    }
+
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub fn len(&self) -> usize {
+        self.timeline.steps.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    /// Moves to `p` (clamped to `0..=len`); a failing change stops at the position reached.
+    pub fn goto(&mut self, p: usize) -> Result<(), String> {
+        let p = p.min(self.len());
+        while self.pos < p {
+            let n = self.pos + 1;
+            for c in &self.timeline.steps[self.pos].changes {
+                self.model.apply(c).map_err(|e| format!("step {n}: {e}"))?;
+                #[cfg(test)]
+                {
+                    self.applied += 1;
+                }
+            }
+            self.pos = n;
+        }
+        while self.pos > p {
+            let n = self.pos;
+            for c in self.timeline.steps[n - 1].changes.iter().rev() {
+                self.model.undo(c).map_err(|e| format!("step {n}: {e}"))?;
+                #[cfg(test)]
+                {
+                    self.applied += 1;
+                }
+            }
+            self.pos = n - 1;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Result<(), String> {
+        self.goto(self.pos + 1)
+    }
+
+    pub fn back(&mut self) -> Result<(), String> {
+        self.goto(self.pos.saturating_sub(1))
+    }
+
+    pub fn over(&mut self) -> Result<(), String> {
+        self.goto(self.timeline.over(self.pos))
+    }
+
+    pub fn out(&mut self) -> Result<(), String> {
+        self.goto(self.timeline.out(self.pos))
+    }
+
+    pub fn first(&mut self) -> Result<(), String> {
+        self.goto(0)
+    }
+
+    pub fn last(&mut self) -> Result<(), String> {
+        self.goto(self.len())
+    }
+
+    /// The caption of the last applied step, `""` before any.
+    pub fn caption(&self) -> &str {
+        match self.pos {
+            0 => "",
+            p => &self.timeline.steps[p - 1].caption,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn timeline_of(case: &str) -> Timeline {
+        let case = format!("{}/tests/trace_cases/{case}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(format!("{case}.gloss")).unwrap();
+        let trace = std::fs::read_to_string(format!("{case}.trace")).unwrap();
+        crate::check_program(&text)
+            .1
+            .unwrap()
+            .timeline(&trace)
+            .unwrap()
+    }
+
+    fn timeline() -> Timeline {
+        timeline_of("call_recursion")
+    }
+
+    #[test]
+    fn going_from_any_position_to_any_other_gives_the_forward_model() {
+        let t = timeline();
+        let mut m = t.initial();
+        let mut want = vec![m.dump()];
+        for s in &t.steps {
+            for c in &s.changes {
+                m.apply(c).unwrap();
+            }
+            want.push(m.dump());
+        }
+        let mut p = Player::new(t);
+        for a in 0..=p.len() {
+            for (b, dump) in want.iter().enumerate() {
+                p.goto(a).unwrap();
+                p.goto(b).unwrap();
+                assert_eq!(&p.model().dump(), dump, "{a} -> {b}");
+                assert_eq!(p.pos(), b);
+            }
+        }
+    }
+
+    #[test]
+    fn the_whole_way_and_back_returns_to_the_initial_model() {
+        for case in ["call_recursion", "append_numbers", "add_to_field"] {
+            let t = timeline_of(case);
+            let mut p = Player::new(t.clone());
+            p.goto(p.len()).unwrap();
+            assert_eq!(p.pos(), p.len(), "{case}");
+            assert_ne!(p.model(), &t.initial(), "{case}");
+            p.goto(0).unwrap();
+            assert_eq!(p.model(), &t.initial(), "{case}");
+            assert_eq!(p.model().dump(), t.initial().dump(), "{case}");
+        }
+    }
+
+    #[test]
+    fn one_move_applies_only_that_steps_changes() {
+        let mut p = Player::new(timeline());
+        p.goto(4).unwrap();
+        let before = p.applied;
+        p.goto(5).unwrap();
+        assert_eq!(p.applied - before, p.timeline().steps[4].changes.len());
+        let before = p.applied;
+        p.goto(4).unwrap();
+        assert_eq!(p.applied - before, p.timeline().steps[4].changes.len());
+    }
+}
