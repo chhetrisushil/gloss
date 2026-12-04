@@ -154,6 +154,15 @@ mod tests {
     }
 
     #[test]
+    fn restore_happens_after_leave_is_written() {
+        let mut t = FakeTerminal::new();
+        run(&mut t, |_| Ok(0));
+        let after = t.restored_after.unwrap();
+        assert_ne!(after, 0);
+        assert_eq!(after, t.written.len());
+    }
+
+    #[test]
     fn a_panic_in_the_body_still_restores_and_is_reported() {
         let mut t = FakeTerminal::new();
         let (status, err) = run(&mut t, |_| panic!("boom"));
@@ -164,6 +173,62 @@ mod tests {
         assert_eq!(t.log, RESTORED);
         assert!(written(&t).ends_with(LEAVE));
         assert_eq!(t.restored_after, Some(t.written.len()));
+    }
+
+    #[test]
+    fn a_panic_with_a_formatted_message_and_a_non_string_payload() {
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| panic!("n={}", 3));
+        assert_eq!(
+            (status, err.as_str()),
+            (101, "gloss: internal error: n=3\n")
+        );
+        assert_eq!(t.log, RESTORED);
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| std::panic::panic_any(7u8));
+        assert_eq!(
+            (status, err.as_str()),
+            (101, "gloss: internal error: unknown\n")
+        );
+        assert_eq!(t.log, RESTORED);
+    }
+
+    #[test]
+    fn a_payload_that_panics_on_drop_does_not_escape() {
+        struct Bomb;
+        impl Drop for Bomb {
+            fn drop(&mut self) {
+                panic!("drop");
+            }
+        }
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| std::panic::panic_any(Bomb));
+        assert_eq!(
+            (status, err.as_str()),
+            (101, "gloss: internal error: unknown\n")
+        );
+        assert_eq!(t.log, RESTORED);
+    }
+
+    #[test]
+    fn the_body_status_is_returned() {
+        let mut t = FakeTerminal::new();
+        assert_eq!(run(&mut t, |_| Ok(5)), (5, String::new()));
+        assert_eq!(t.log, RESTORED);
+    }
+
+    #[test]
+    fn a_body_error_is_written_after_the_restore_not_on_the_screen() {
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| {
+            Err("gloss step: cannot use the terminal (x)".into())
+        });
+        assert_eq!(
+            (status, err.as_str()),
+            (3, "gloss step: cannot use the terminal (x)\n")
+        );
+        assert_eq!(written(&t), format!("{ENTER}{LEAVE}"));
+        assert_eq!(t.log, RESTORED);
     }
 
     #[test]
@@ -193,5 +258,85 @@ mod tests {
         assert_eq!((status, err.as_str()), (3, CANNOT));
         assert_eq!(t.log, RESTORED);
         assert!(!ran);
+    }
+
+    #[test]
+    fn a_failed_enter_write_skips_the_body_but_still_leaves_and_restores() {
+        let mut t = FakeTerminal::new();
+        t.fail_write = true;
+        let mut ran = false;
+        let (status, err) = run(&mut t, |_| {
+            ran = true;
+            Ok(0)
+        });
+        assert_eq!(
+            (status, err.as_str()),
+            (3, "gloss step: cannot use the terminal (fake failure)\n")
+        );
+        assert!(!ran);
+        assert_eq!(t.log, RESTORED);
+        assert_eq!(t.restored_after, Some(t.written.len()));
+    }
+
+    #[test]
+    fn a_failed_leave_write_is_ignored() {
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |t| {
+            t.fail_write = true;
+            Ok(0)
+        });
+        assert_eq!((status, err.as_str()), (0, ""));
+        assert_eq!(t.log, RESTORED);
+    }
+
+    #[test]
+    fn a_failed_restore_is_reported_and_makes_success_a_failure() {
+        let msg = "the terminal settings could not be restored (fake failure); run stty sane\n";
+        let mut t = FakeTerminal::new();
+        t.fail_restore = true;
+        assert_eq!(run(&mut t, |_| Ok(0)), (3, msg.to_string()));
+        let mut t = FakeTerminal::new();
+        t.fail_restore = true;
+        assert_eq!(run(&mut t, |_| Ok(2)), (2, msg.to_string()));
+    }
+
+    #[test]
+    fn restore_gets_exactly_the_saved_string() {
+        let mut t = FakeTerminal::new();
+        t.saved = "gfmt1:cflag=4b00:x y".to_string();
+        run(&mut t, |_| Ok(0));
+        assert_eq!(t.log, ["save", "raw", "restore gfmt1:cflag=4b00:x y"]);
+    }
+
+    #[test]
+    fn a_dyn_terminal_can_be_passed() {
+        let mut t = FakeTerminal::new();
+        let d: &mut dyn Terminal = &mut t;
+        let mut err = Vec::new();
+        assert_eq!(session(d, &mut err, |_| Ok(0)), 0);
+        assert_eq!(t.log, RESTORED);
+    }
+
+    #[test]
+    fn a_payload_whose_drop_panics_with_a_payload_that_panics_on_drop_does_not_escape() {
+        struct Inner;
+        impl Drop for Inner {
+            fn drop(&mut self) {
+                panic!("inner drop");
+            }
+        }
+        struct Outer;
+        impl Drop for Outer {
+            fn drop(&mut self) {
+                std::panic::panic_any(Inner);
+            }
+        }
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| std::panic::panic_any(Outer));
+        assert_eq!(
+            (status, err.as_str()),
+            (101, "gloss: internal error: unknown\n")
+        );
+        assert_eq!(t.log, RESTORED);
     }
 }
