@@ -212,6 +212,39 @@ pub fn max_scroll(chart: &TextChart, view: (usize, usize)) -> (usize, usize) {
     )
 }
 
+/// P13: the scroll that shows the first lit box whole plus a cell of context where the chart
+/// has one, moving least; its top-left corner when the box is larger than `view`.
+pub fn follow_scroll(
+    chart: &TextChart,
+    lit: &[usize],
+    view: (usize, usize),
+    scroll: (usize, usize),
+) -> (usize, usize) {
+    let Some(b) = lit.first().and_then(|&i| chart.boxes.get(i)) else {
+        return scroll;
+    };
+    if b.w > view.0 || b.h > view.1 {
+        return (b.col, b.row);
+    }
+    let axis = |start: usize, len: usize, view: usize, total: usize, at: usize| {
+        let (mut lo, mut hi) = (start.saturating_sub(1), (start + len + 1).min(total));
+        if hi - lo > view {
+            (lo, hi) = (start, start + len);
+        }
+        if lo < at {
+            lo
+        } else if hi > at + view {
+            hi - view
+        } else {
+            at
+        }
+    };
+    (
+        axis(b.col, b.w, view.0, chart.width, scroll.0),
+        axis(b.row, b.h, view.1, chart.height, scroll.1),
+    )
+}
+
 /// P15: the chart from `scroll` in the panel's inside, every cell through `Grid::put` (so
 /// R8 cleaning applies), the `lit` boxes in `Reverse`.
 pub fn draw_chart(
@@ -824,5 +857,76 @@ mod tests {
         assert!(t.contains("sh\u{b7}\u{b7} "), "{t:?}");
         assert!(!t.contains('\x1b') && !t.contains('\u{202e}'));
         crate::step::term::grid::only_known_escapes(&g.ansi(true)).unwrap();
+    }
+
+    fn synth(w: usize, h: usize, b: (usize, usize, usize, usize)) -> TextChart {
+        let mut c = charts("feature start\n  show 1\n").remove(0);
+        c.width = w;
+        c.height = h;
+        c.cells = vec![' '; w * h];
+        c.boxes.truncate(1);
+        let first = &mut c.boxes[0];
+        (first.col, first.row, first.w, first.h) = b;
+        c
+    }
+
+    #[test]
+    fn follow_shows_the_lit_box_whole() {
+        let c = synth(60, 100, (10, 90, 12, 3));
+        assert_eq!(follow_scroll(&c, &[0], (38, 20), (0, 0)), (0, 74));
+        let up = follow_scroll(&c, &[0], (38, 20), (0, 95));
+        assert_eq!(up, (0, 89));
+    }
+
+    #[test]
+    fn follow_does_not_move_when_the_box_is_already_visible() {
+        let c = synth(60, 100, (10, 90, 12, 3));
+        assert_eq!(follow_scroll(&c, &[0], (38, 20), (0, 80)), (0, 80));
+    }
+
+    #[test]
+    fn follow_with_a_box_larger_than_the_view_shows_its_corner() {
+        let c = synth(80, 100, (5, 30, 50, 25));
+        assert_eq!(follow_scroll(&c, &[0], (38, 20), (0, 0)), (5, 30));
+    }
+
+    #[test]
+    fn follow_with_no_lit_box_keeps_the_scroll() {
+        let c = synth(60, 100, (10, 90, 12, 3));
+        assert_eq!(follow_scroll(&c, &[], (38, 20), (3, 4)), (3, 4));
+    }
+
+    fn walk_charts(name: &str) -> (Player, Vec<TextChart>) {
+        let p = case(name, 0);
+        let text = std::fs::read_to_string(format!("tests/step_cases/{name}.gloss")).unwrap();
+        (p, charts(&text))
+    }
+
+    #[test]
+    fn lighting_follows_the_cursor_kind() {
+        let (_, cs) = walk_charts("loop_list");
+        assert_eq!(cs[0].lit(99, false), Vec::<usize>::new());
+        let end = cs[0].lit(1, true);
+        assert!(end.len() == 1 && cs[0].boxes[end[0]].end);
+        let line = cs[0].lit(3, false);
+        assert!(line.len() == 1 && cs[0].boxes[line[0]].line == 3);
+    }
+
+    #[test]
+    fn exactly_one_box_is_lit_at_every_step_of_call_recursion() {
+        let (mut p, cs) = walk_charts("call_recursion");
+        for pos in 0..p.len() {
+            p.goto(pos).unwrap();
+            let cur = &p.model().cursor;
+            let c = cs.iter().find(|c| c.feature == cur.feature).unwrap();
+            let lit = c.lit(cur.line, cur.end);
+            assert_eq!(lit.len(), 1, "step {pos}: {cur:?}");
+            let (view, at) = ((c.width, 6), follow_scroll(c, &lit, (c.width, 6), (0, 0)));
+            let b = &c.boxes[lit[0]];
+            assert!(
+                b.row >= at.1 && b.row + b.h <= at.1 + view.1.max(b.h),
+                "{pos}"
+            );
+        }
     }
 }
