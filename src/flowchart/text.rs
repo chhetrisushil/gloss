@@ -186,6 +186,45 @@ pub(super) fn boxes(g: &Graph, l: &Layout) -> (Vec<Need>, Vec<Need>) {
     (cols, rows)
 }
 
+/// Every box at the cells the axes give it, in node order. A decision is at least `label + 4`
+/// wide (X12).
+pub(super) fn place(g: &Graph, l: &Layout) -> Vec<ChartBox> {
+    let (col_needs, row_needs) = boxes(g, l);
+    let xs: Vec<i32> = l.boxes.iter().flat_map(|r| [r.x, r.x + r.w]).collect();
+    let ys: Vec<i32> = l.boxes.iter().flat_map(|r| [r.y, r.y + r.h]).collect();
+    let (cols, rows) = (axis(&xs, COL_PX, &col_needs), axis(&ys, ROW_PX, &row_needs));
+    let span = |m: &BTreeMap<i32, i32>, a: i32, z: i32| (m[&z] - m[&a]) as usize + 1;
+    let mut out = Vec::new();
+    for (n, r) in g.nodes.iter().zip(&l.boxes) {
+        let w = span(&cols, r.x, r.x + r.w);
+        let h = span(&rows, r.y, r.y + r.h);
+        out.push(ChartBox {
+            line: n.line,
+            end: n.shape == Shape::End,
+            col: cols[&r.x] as usize,
+            row: rows[&r.y] as usize,
+            w: w.max(label_width(&n.label) + 4),
+            h: h.max(n.label.len() + 2),
+            label: n.label.clone(),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+fn render_boxes(text: &str) -> String {
+    let g = super::test_support::graph_of(text);
+    let placed = place(&g, &super::layout::layout(&g));
+    let w = placed.iter().map(|b| b.col + b.w).max().unwrap_or(0);
+    let h = placed.iter().map(|b| b.row + b.h).max().unwrap_or(0);
+    let mut c = Canvas::new(w, h);
+    for (b, n) in placed.iter().zip(&g.nodes) {
+        draw_box(&mut c, b, n.shape, n.calls);
+    }
+    assert_eq!(c.conflicts, 0);
+    c.text()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::layout::layout;
@@ -240,6 +279,63 @@ mod tests {
     fn a_decision_has_pointed_ends() {
         let want = " ╱────╲\n< if x >\n ╲────╱\n";
         assert_eq!(draw_one(Shape::Decision, false, &["if x"]), want);
+    }
+
+    #[test]
+    fn a_two_line_label_makes_a_taller_box() {
+        let want = "┌─────┐\n│ a   │\n│ bcd │\n└─────┘\n";
+        assert_eq!(draw_one(Shape::Step, false, &["a", "bcd"]), want);
+    }
+
+    #[test]
+    fn a_two_line_decision_has_its_tips_on_the_middle_row() {
+        // Two interior rows: the tips are on the upper one (X12).
+        let want = " ╱───╲\n< a   >\n│ bcd │\n ╲───╱\n";
+        assert_eq!(draw_one(Shape::Decision, false, &["a", "bcd"]), want);
+    }
+
+    #[test]
+    fn a_calling_decision_has_bars_beside_its_tips() {
+        let want = " ╱────╲\n<║if x║>\n ╲────╱\n";
+        assert_eq!(draw_one(Shape::Decision, true, &["if x"]), want);
+    }
+
+    #[test]
+    fn start_and_end_boxes_are_rectangles_too() {
+        let want = "┌───────┐\n│ start │\n└───────┘\n";
+        assert_eq!(draw_one(Shape::Start, false, &["start"]), want);
+        let want = "┌─────┐\n│ end │\n└─────┘\n";
+        assert_eq!(draw_one(Shape::End, false, &["end"]), want);
+    }
+
+    #[test]
+    fn box_sizes_follow_the_needs() {
+        let g = graph_of("feature start\n  show 1\n  show 2\n");
+        let boxes = place(&g, &layout(&g));
+        assert_eq!(boxes.len(), g.nodes.len());
+        for b in &boxes {
+            assert!(b.w >= label_width(&b.label) + 4 && b.h >= b.label.len() + 2);
+        }
+        for (i, a) in boxes.iter().enumerate() {
+            for z in &boxes[i + 1..] {
+                let apart = a.row + a.h <= z.row || z.row + z.h <= a.row;
+                assert!(apart || a.col + a.w <= z.col || z.col + z.w <= a.col);
+            }
+        }
+        let text = render_boxes("feature start\n  show 1\n  show 2\n");
+        assert_eq!(text.matches("│ show 2 │").count(), 1);
+        assert_eq!(text.matches('┌').count(), 4);
+    }
+
+    #[test]
+    fn a_box_cell_is_never_overwritten() {
+        let first = chart_box(&["abc"]);
+        let mut c = Canvas::new(first.w, first.h);
+        draw_box(&mut c, &first, Shape::Step, false);
+        let before = c.text();
+        draw_box(&mut c, &chart_box(&["xyz"]), Shape::Step, true);
+        assert!(c.conflicts > 0);
+        assert_eq!(c.text(), before);
     }
 
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
