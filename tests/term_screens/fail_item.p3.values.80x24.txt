@@ -1,0 +1,24 @@
+step 3 of 3 | there is no item 7 in xs; it has 3 items | paused
+┌ source ──────────────────────────────┐┌ values ──────────────────────────────┐
+│   1 feature start                    ││xs = list of 4, 9, 2                  │
+│   2   set xs to list of 4, 9, 2      ││                                      │
+│   3   show "have xs"                 ││                                      │
+│>  4   show item 7 of xs              ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+┌ calls ───────────────────────────────┐┌ output ──────────────────────────────┐
+│> start                               ││have xs                               │
+│                                      ││failure 2: there is no item 7 in xs; …│
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘│                                      │
+┌ condition ───────────────────────────┐│                                      │
+│no condition yet                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+n/b step  o over  u out  g/G ends  : jump  space play  +/- speed  ? help  q quit

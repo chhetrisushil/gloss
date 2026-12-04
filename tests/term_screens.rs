@@ -22,6 +22,9 @@ const SCREENS: &[Screen] = &[
     ("call_recursion", 5, "values", 80, 24),
     ("call_recursion", 5, "chart", 120, 40),
     ("loop_list", 4, "chart", 120, 40),
+    ("nested_grid", 5, "values", 80, 24),
+    ("fail_item", 3, "values", 80, 24),
+    ("call_recursion", 0, "help", 80, 24),
 ];
 
 fn tests_dir() -> PathBuf {
@@ -131,7 +134,7 @@ fn call_recursion_at_step_5_has_its_facts() {
     // and the condition last evaluated (step 4) is b = 12 -> no.
     for s in SCREENS
         .iter()
-        .filter(|s| s.0 == "call_recursion" && s.3 == 80)
+        .filter(|s| s.0 == "call_recursion" && s.1 == 5 && s.3 == 80)
     {
         let (g, name) = (screen_of(s), name_of(s));
         assert_eq!(g.cell(0, 0).style, Style::Heading, "{name}");
@@ -232,4 +235,91 @@ fn the_loop_list_screen_marks_the_walked_cell() {
     );
     assert!(row(&g, 22).contains("│price = 20") && row(&g, 31).contains("│150"));
     assert!(row(&g, 1).contains("┌ flowchart start"));
+}
+
+/// The text between the borders of the right-hand panel on `row` (80 columns: columns 41..79).
+fn right(g: &Grid, r: usize) -> String {
+    let text: String = row(g, r).chars().skip(41).take(38).collect();
+    text.trim_end().to_string()
+}
+
+#[test]
+fn the_nested_grid_is_cut_with_an_ellipsis_in_the_words_of_show() {
+    // Step 5 of nested_grid: grid is [[1, 9, 3], [4, 5, 6, 7]] and the last `show` printed it.
+    let g = screen_named("nested_grid.p5.values.80x24");
+    let shown = "list of (list of 1, 9, 3), (list of 4, 5, 6, 7)";
+    let cut: String = shown.chars().take(37).chain(['…']).collect();
+    assert_eq!(
+        row(&g, 0),
+        format!("step 5 of 5 | {shown} | paused"),
+        "status line"
+    );
+    let rows = [
+        (7, "│>  6   show grid"),
+        (13, "│> start"),
+        (20, "│no condition yet"),
+    ];
+    starts(&g, &rows, "nested_grid");
+    let head: String = shown.chars().take(30).collect();
+    assert_eq!(
+        right(&g, 2),
+        format!("grid = {head}…"),
+        "the value is cut at 38"
+    );
+    assert_eq!(right(&g, 13), "9");
+    assert_eq!(right(&g, 14), cut, "the last output row is the cut show");
+    assert!(
+        (41..79).all(|c| g.cell(c, 2).style != Style::Reverse),
+        "no item is marked"
+    );
+}
+
+#[test]
+fn the_failure_is_the_last_output_row() {
+    // fail_item ends with `fail 2: "there is no item 7 in xs; it has 3 items"` after the output
+    // "have xs".
+    let g = screen_named("fail_item.p3.values.80x24");
+    assert_eq!(
+        row(&g, 0),
+        "step 3 of 3 | there is no item 7 in xs; it has 3 items | paused"
+    );
+    starts(
+        &g,
+        &[(5, "│>  4   show item 7 of xs"), (13, "│> start")],
+        "fail_item",
+    );
+    assert_eq!(right(&g, 2), "xs = list of 4, 9, 2");
+    assert_eq!(right(&g, 13), "have xs");
+    assert!(right(&g, 14).starts_with("failure 2: there is no item 7 in xs; "));
+    assert!(right(&g, 14).ends_with('…'));
+    assert_eq!(right(&g, 15), "", "nothing below the failure");
+    assert_eq!(g.cell(41, 14).style, Style::Fail, "failure row");
+    assert_ne!(g.cell(41, 13).style, Style::Fail, "output row");
+}
+
+#[test]
+fn the_help_screen_lists_the_keys_over_the_panels() {
+    let g = screen_named("call_recursion.p0.help.80x24");
+    assert!(row(&g, 0).starts_with("step 0 of 10"));
+    assert!(row(&g, 1).starts_with("┌ help ─") && row(&g, 22).starts_with("└──"));
+    let keys = [
+        "n or Right   next step",
+        "b or Left    back one step",
+        "o            over: next step at the same depth or shallower",
+        "u            out: next step in the caller",
+        "g, G         first, last step",
+        ":            type a step number, then Enter",
+        "space        play or pause",
+        "+, -         speed",
+        "H J K L      scroll the chart left, down, up, right",
+        "f            follow the running box",
+        "Tab          flowchart or values (below 120 columns)",
+        "?            this help",
+        "q            quit",
+    ];
+    for (i, k) in keys.iter().enumerate() {
+        assert!(row(&g, 2 + i).starts_with(&format!("│{k}")), "help row {i}");
+    }
+    assert!(row(&g, 23).starts_with("n/b step  o over"), "hint stays");
+    assert!(!g.text().contains("┌ calls"), "the panels are covered");
 }
