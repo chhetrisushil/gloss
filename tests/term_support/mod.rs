@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use gloss::{ChartArrow, ChartBox, TextChart};
 
+use crate::golden_support::first_difference;
+
 const N: u8 = 1;
 const E: u8 = 2;
 const S: u8 = 4;
@@ -409,31 +411,4 @@ pub fn check_goldens(dir: &Path, charts: &[(String, String)], bless: bool) -> Re
         ));
     }
     Ok(())
-}
-
-/// The first line where `got` and `want` differ, as a message, or `None` when they are equal.
-fn first_difference(file: &str, got: &str, want: &str) -> Option<String> {
-    if got == want {
-        return None;
-    }
-    if got.lines().eq(want.lines()) {
-        let how = if got.ends_with('\n') != want.ends_with('\n') {
-            "the final newline differs"
-        } else {
-            "the files differ only in line endings"
-        };
-        return Some(format!("{file}: {how}"));
-    }
-    let at = got
-        .lines()
-        .zip(want.lines())
-        .position(|(g, w)| g != w)
-        .unwrap_or_else(|| got.lines().count().min(want.lines().count()));
-    let line = |t: &str| t.lines().nth(at).unwrap_or("<end of file>").to_string();
-    Some(format!(
-        "{file}: line {} differs\n  expected: {:?}\n  got:      {:?}",
-        at + 1,
-        line(want),
-        line(got)
-    ))
 }
