@@ -128,40 +128,39 @@ impl Grid {
         written
     }
 
-    /// Write `text` on grid row `row` inside `r`, cut with `…` when longer
-    /// than `r.w`; nothing is written outside `r`.
-    pub fn put_clipped(&mut self, r: Rect, row: usize, text: &str, style: Style) {
-        if r.w == 0 || row < r.row || row >= r.row + r.h {
-            return;
-        }
-        if text.chars().count() <= r.w {
-            self.put_within(r, row, text, style);
-        } else {
-            let head: String = text.chars().take(r.w - 1).collect();
-            self.put_within(r, row, &head, style);
-            self.put_within(
-                Rect {
-                    col: r.col + r.w - 1,
-                    ..r
-                },
-                row,
-                "\u{2026}",
-                style,
-            );
-        }
+    /// The columns and rows of `r` that lie on the grid.
+    fn clip(&self, r: Rect) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        let cols = r.col.min(self.w)..r.col.saturating_add(r.w).min(self.w);
+        let rows = r.row.min(self.h)..r.row.saturating_add(r.h).min(self.h);
+        (cols, rows)
     }
 
-    fn put_within(&mut self, r: Rect, row: usize, text: &str, style: Style) {
-        let room = r.w.min(self.w.saturating_sub(r.col));
-        let text: String = text.chars().take(room).collect();
-        self.put(r.col, row, &text, style);
+    /// Write `text` on grid row `row` inside `r` (as far as `r` is on the
+    /// grid), cut with `…` when longer than that; nothing is written outside.
+    pub fn put_clipped(&mut self, r: Rect, row: usize, text: &str, style: Style) {
+        let (cols, rows) = self.clip(r);
+        let room = cols.len();
+        if room == 0 || !rows.contains(&row) {
+            return;
+        }
+        if text.chars().count() <= room {
+            self.put(cols.start, row, text, style);
+        } else {
+            let head: String = text
+                .chars()
+                .take(room - 1)
+                .chain(Some('\u{2026}'))
+                .collect();
+            self.put(cols.start, row, &head, style);
+        }
     }
 
     /// Set every cell of `r` (clipped to the grid) to `ch`.
     pub fn fill(&mut self, r: Rect, ch: char, style: Style) {
         let ch = clean(ch);
-        for row in r.row..(r.row + r.h).min(self.h) {
-            for col in r.col..(r.col + r.w).min(self.w) {
+        let (cols, rows) = self.clip(r);
+        for row in rows {
+            for col in cols.clone() {
                 self.cells[row * self.w + col] = Cell { ch, style };
             }
         }
@@ -169,8 +168,9 @@ impl Grid {
 
     /// Change the style of `r` and keep the characters.
     pub fn restyle(&mut self, r: Rect, style: Style) {
-        for row in r.row..(r.row + r.h).min(self.h) {
-            for col in r.col..(r.col + r.w).min(self.w) {
+        let (cols, rows) = self.clip(r);
+        for row in rows {
+            for col in cols.clone() {
                 self.cells[row * self.w + col].style = style;
             }
         }
@@ -333,7 +333,52 @@ mod tests {
             "abcdefghij",
             Style::Plain,
         );
-        assert_eq!(g.text(), "  ab\n");
+        assert_eq!(g.text(), "  a…\n");
+        // A rect wholly off the grid, and one whose end overflows, write nothing.
+        let mut g = Grid::new(4, 1);
+        let r = Rect {
+            col: 9,
+            row: 0,
+            w: 3,
+            h: 1,
+        };
+        g.put_clipped(r, 0, "abc", Style::Plain);
+        let r = Rect {
+            col: 1,
+            row: 0,
+            w: usize::MAX,
+            h: usize::MAX,
+        };
+        g.put_clipped(r, 0, "xyzzy", Style::Plain);
+        assert_eq!(g.text(), " xy…\n");
+    }
+
+    #[test]
+    fn fill_and_restyle_stop_at_the_right_edge_and_leave_the_next_row_alone() {
+        let wide = Rect {
+            col: 2,
+            row: 0,
+            w: usize::MAX,
+            h: usize::MAX,
+        };
+        let mut g = Grid::new(4, 2);
+        g.fill(wide, 'x', Style::Dim);
+        assert_eq!(g.text(), "  xx\n  xx\n");
+        let mut g = Grid::new(4, 2);
+        g.put(0, 0, "abcd", Style::Plain);
+        g.put(0, 1, "efgh", Style::Plain);
+        g.restyle(
+            Rect {
+                col: 3,
+                row: 0,
+                w: 9,
+                h: 1,
+            },
+            Style::Reverse,
+        );
+        assert_eq!(g.cell(3, 0).style, Style::Reverse);
+        assert_eq!(g.cell(0, 1).style, Style::Plain);
+        assert_eq!(g.cell(1, 1).style, Style::Plain);
     }
 
     #[test]
