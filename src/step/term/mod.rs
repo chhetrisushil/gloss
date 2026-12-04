@@ -2,4 +2,5 @@
 
 pub mod fake;
 pub mod session;
+pub mod std_tty;
 pub mod tty;
