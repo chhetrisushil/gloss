@@ -74,6 +74,7 @@ impl Canvas {
     /// Writes a box cell: a locked or non-blank cell is left alone and counted as a conflict.
     pub fn put(&mut self, col: usize, row: usize, c: char) {
         if col >= self.w || row >= self.h {
+            debug_assert!(false, "a write outside the canvas");
             return;
         }
         let i = row * self.w + col;
@@ -106,12 +107,13 @@ pub struct ChartBox {
 }
 
 /// Draws a box (P17, X12): every cell is written once; a decision's two outer corner cells of its
-/// first and last rows stay blank and unlocked. Label chars are put through as given (the graph's
-/// labels are already spelled), except control characters, which become blanks.
+/// first and last rows stay blank and unlocked. Label chars are put through as given: cleaning is
+/// the graph's job (its labels went through `spell_invisible`), and the grid cleans on copy.
 pub(super) fn draw_box(c: &mut Canvas, b: &ChartBox, shape: Shape, calls: bool) {
     let label: Vec<Vec<char>> = b.label.iter().map(|l| l.chars().collect()).collect();
     let decision = shape == Shape::Decision;
-    let tip_row = 1 + b.label.len().saturating_sub(1) / 2;
+    // The upper middle interior row of the box as placed (X12).
+    let tip_row = 1 + b.h.saturating_sub(3) / 2;
     let side = if calls { '║' } else { '│' };
     for r in 0..b.h {
         for k in 0..b.w {
@@ -157,8 +159,7 @@ pub(super) fn draw_box(c: &mut Canvas, b: &ChartBox, shape: Shape, calls: bool) 
                 side
             } else {
                 let at = |l: &Vec<char>| l.get(k.wrapping_sub(2)).copied();
-                let ch = label.get(r - 1).and_then(at).unwrap_or(' ');
-                if ch.is_control() { ' ' } else { ch }
+                label.get(r - 1).and_then(at).unwrap_or(' ')
             };
             c.put(b.col + k, b.row + r, ch);
         }
@@ -222,6 +223,17 @@ mod tests {
     fn a_call_has_bars_for_sides() {
         let want = "┌───────┐\n║ run f ║\n└───────┘\n";
         assert_eq!(draw_one(Shape::Step, true, &["run f"]), want);
+    }
+
+    #[test]
+    fn a_tall_decision_has_its_tips_on_the_middle_interior_row() {
+        // The box as placed, two rows taller than its label needs: three interior rows.
+        let mut b = chart_box(&["if x"]);
+        b.h += 2;
+        let mut c = Canvas::new(b.w, b.h);
+        draw_box(&mut c, &b, Shape::Decision, false);
+        let want = " ╱────╲\n│ if x │\n<      >\n│      │\n ╲────╱\n";
+        assert_eq!(c.text(), want);
     }
 
     #[test]
