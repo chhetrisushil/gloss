@@ -373,3 +373,67 @@ pub fn all_charts() -> Vec<(String, TextChart, String)> {
     }
     out
 }
+
+/// Compares `charts` (`(NAME, text)`; the golden is `dir/NAME.txt`) with the goldens of `dir`.
+/// Every difference is reported together. With `bless` set it writes every golden and then
+/// returns `Err` (a bless run never passes); it never deletes one, so a golden with no chart
+/// is a `stale golden` failure either way.
+pub fn check_goldens(dir: &Path, charts: &[(String, String)], bless: bool) -> Result<(), String> {
+    let mut problems = Vec::new();
+    for (name, got) in charts {
+        let file = format!("{name}.txt");
+        if bless {
+            std::fs::write(dir.join(&file), got).unwrap();
+        } else {
+            match std::fs::read_to_string(dir.join(&file)) {
+                Ok(want) => problems.extend(first_difference(&file, got, &want)),
+                Err(_) => problems.push(format!("{file}: missing golden")),
+            }
+        }
+    }
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".txt"))
+        .filter(|n| !charts.iter().any(|(c, _)| format!("{c}.txt") == *n))
+        .collect();
+    names.sort();
+    problems.extend(names.iter().map(|n| format!("stale golden: {n}")));
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    if bless {
+        return Err(format!(
+            "blessed {} goldens, rerun without GLOSS_BLESS",
+            charts.len()
+        ));
+    }
+    Ok(())
+}
+
+/// The first line where `got` and `want` differ, as a message, or `None` when they are equal.
+fn first_difference(file: &str, got: &str, want: &str) -> Option<String> {
+    if got == want {
+        return None;
+    }
+    if got.lines().eq(want.lines()) {
+        let how = if got.ends_with('\n') != want.ends_with('\n') {
+            "the final newline differs"
+        } else {
+            "the files differ only in line endings"
+        };
+        return Some(format!("{file}: {how}"));
+    }
+    let at = got
+        .lines()
+        .zip(want.lines())
+        .position(|(g, w)| g != w)
+        .unwrap_or_else(|| got.lines().count().min(want.lines().count()));
+    let line = |t: &str| t.lines().nth(at).unwrap_or("<end of file>").to_string();
+    Some(format!(
+        "{file}: line {} differs\n  expected: {:?}\n  got:      {:?}",
+        at + 1,
+        line(want),
+        line(got)
+    ))
+}
