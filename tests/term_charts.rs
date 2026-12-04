@@ -10,7 +10,14 @@ use gloss::TextChart;
 use term_support::{all_charts, check_against_svg, check_chart, check_goldens};
 
 /// The flowchart cases that have goldens in `tests/term_charts/`.
-const CASES: &[&str] = &["straight", "continued", "if_chain", "loops", "jumps"];
+const CASES: &[&str] = &[
+    "straight",
+    "continued",
+    "if_chain",
+    "loops",
+    "jumps",
+    "calls",
+];
 
 fn blessing() -> bool {
     std::env::var_os("GLOSS_BLESS").is_some_and(|v| v == "1")
@@ -110,6 +117,44 @@ const FACTS: &[(&str, &[&str], &[&str], usize)] = &[
             "end",
         ],
         &["next", "yes", "no", "done"],
+        0,
+    ),
+    (
+        "calls.gloss:start",
+        &[
+            "feature start",
+            "run greet with 3",
+            "set n to (double with 4)",
+            "show n",
+            "show answer",
+            "if answer is 42",
+            "show \"right\"",
+            "end",
+        ],
+        &["yes", "no"],
+        4,
+    ),
+    (
+        "calls.gloss:greet",
+        &[
+            "feature greet",
+            "needs times as number",
+            "show times",
+            "end",
+        ],
+        &[],
+        0,
+    ),
+    (
+        "calls.gloss:answer",
+        &["feature answer", "give 42", "end"],
+        &[],
+        0,
+    ),
+    (
+        "calls.gloss:double",
+        &["feature double", "needs x as number", "give x * 2", "end"],
+        &[],
         0,
     ),
 ];
