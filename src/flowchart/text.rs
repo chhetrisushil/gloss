@@ -334,8 +334,65 @@ mod tests {
         draw_box(&mut c, &first, Shape::Step, false);
         let before = c.text();
         draw_box(&mut c, &chart_box(&["xyz"]), Shape::Step, true);
-        assert!(c.conflicts > 0);
+        // Every one of the 7 x 3 cells of the first box is hit once.
+        assert_eq!(c.conflicts, 21);
         assert_eq!(c.text(), before);
+    }
+
+    #[test]
+    fn a_three_line_decision_has_its_tips_on_the_middle_line() {
+        let want = " ╱─╲\n│ a │\n< b >\n│ c │\n ╲─╱\n";
+        assert_eq!(draw_one(Shape::Decision, false, &["a", "b", "c"]), want);
+    }
+
+    #[test]
+    fn boxes_need_label_width_plus_3_columns_and_lines_plus_1_rows() {
+        let g = graph_of("feature start\n  show 1,\n    2\n");
+        let l = layout(&g);
+        let (cols, rows) = boxes(&g, &l);
+        assert_eq!((cols.len(), rows.len()), (g.nodes.len(), g.nodes.len()));
+        let r = l.boxes[1];
+        assert_eq!(g.nodes[1].label.len(), 2);
+        let (c, w) = (cols[1], rows[1]);
+        assert_eq!(
+            (c.from, c.to, c.cells),
+            (r.x, r.x + r.w, label_width(&g.nodes[1].label) as i32 + 3)
+        );
+        assert_eq!((w.from, w.to, w.cells), (r.y, r.y + r.h, 3));
+    }
+
+    #[test]
+    fn the_needs_not_the_clamps_set_a_boxes_cells() {
+        let g = graph_of("feature start\n  show 1\n  show 2\n");
+        let mut l = layout(&g);
+        // Squeeze box 1 to 9 x 5 px and put box 2's edges just past it: only the needs keep room.
+        l.boxes[1].w = 9;
+        l.boxes[1].h = 5;
+        l.boxes[2].x = l.boxes[1].x + 20;
+        l.boxes[2].y = l.boxes[1].y + 10;
+        let b = place(&g, &l);
+        assert!(b[2].col > b[1].col + 6 + 3, "{b:?}");
+        assert!(b[2].row > b[1].row + 2, "{b:?}");
+    }
+
+    #[test]
+    fn a_decision_is_placed_with_pointed_ends_and_room_for_its_label() {
+        let src = "feature start\n  if 1 is 1\n    show 1\n";
+        let g = graph_of(src);
+        let b = place(&g, &layout(&g));
+        let d = g
+            .nodes
+            .iter()
+            .position(|n| n.shape == Shape::Decision)
+            .unwrap();
+        assert!(b[d].w >= label_width(&b[d].label) + 4);
+        let text = render_boxes(src);
+        assert_eq!(
+            (text.matches('╱').count(), text.matches('╲').count()),
+            (2, 2)
+        );
+        let tip = text.lines().find(|l| l.contains('<')).unwrap();
+        assert!(tip.starts_with("< ") && tip.ends_with(" >"), "{tip}");
     }
 
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
