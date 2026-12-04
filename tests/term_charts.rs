@@ -17,6 +17,7 @@ const CASES: &[&str] = &[
     "loops",
     "jumps",
     "calls",
+    "nested_linked_list",
 ];
 
 fn blessing() -> bool {
@@ -157,6 +158,22 @@ const FACTS: &[(&str, &[&str], &[&str], usize)] = &[
         &[],
         0,
     ),
+    (
+        "nested_linked_list.gloss:start",
+        &[
+            "feature start",
+            "set head to nothing as Cell",
+            "set head to Cell with value 3, next head",
+            "set head to Cell with value 1, next head",
+            "set c to head",
+            "repeat while c is not nothing",
+            "show value of c",
+            "set c to next of c",
+            "end",
+        ],
+        &["yes", "no"],
+        0,
+    ),
 ];
 
 #[test]
@@ -197,6 +214,27 @@ fn scratch(name: &str) -> PathBuf {
 
 fn one(name: &str, text: &str) -> (String, String) {
     (name.to_string(), text.to_string())
+}
+
+#[test]
+fn every_flowchart_case_has_text_chart_goldens() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let names = |dir: &str, ext: &str| -> std::collections::BTreeSet<String> {
+        let files = std::fs::read_dir(root.join(dir)).unwrap();
+        let names = files.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let ext = format!(".{ext}");
+        names
+            .filter_map(|n| n.strip_suffix(&ext).map(str::to_string))
+            .collect()
+    };
+    let cases = names("flowchart_cases", "gloss");
+    let listed = CASES.iter().map(|c| c.to_string()).collect();
+    assert_eq!(cases, listed, "CASES and tests/flowchart_cases differ");
+    assert_eq!(
+        names("flowchart_cases", "svg"),
+        names("term_charts", "txt"),
+        "a flowchart SVG has no text golden, or the reverse"
+    );
 }
 
 #[test]
