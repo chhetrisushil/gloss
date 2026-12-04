@@ -1,3 +1,4 @@
+#![deny(unsafe_code)]
 pub mod approve;
 pub mod ast;
 pub mod chars;

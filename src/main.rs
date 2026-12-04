@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 use std::io::{BufRead, IsTerminal, Write};
 
 /// The person at the terminal: questions go to standard error (the list stays on standard output), answers come from standard input.
