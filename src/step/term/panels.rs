@@ -105,6 +105,44 @@ pub fn draw_output(g: &mut Grid, r: Rect, model: &Model) {
     }
 }
 
+/// P11: `line L: TEXT`, then `NAME = VALUE, ... -> yes` (or `no`); the result stays when the
+/// values are cut.
+pub fn draw_condition(g: &mut Grid, r: Rect, model: &Model) {
+    let r = inner(r);
+    let Some(c) = &model.condition else {
+        g.put_clipped(r, r.row, "no condition yet", Style::Plain);
+        return;
+    };
+    g.put_clipped(
+        r,
+        r.row,
+        &format!("line {}: {}", c.line, c.text),
+        Style::Plain,
+    );
+    let at = |name: &String| Loc {
+        root: Root::Frame(0),
+        name: name.clone(),
+        path: vec![],
+    };
+    let mut all: Vec<Span> = Vec::new();
+    for (i, (name, v)) in c.values.iter().enumerate() {
+        let sep = if i > 0 { ", " } else { "" };
+        all.push(Span {
+            text: format!("{sep}{name} = "),
+            style: Style::Plain,
+        });
+        all.extend(spans(v, &at(name), &[]));
+    }
+    let tail = format!(" -> {}", if c.result { "yes" } else { "no" });
+    let room = r.w.saturating_sub(tail.chars().count());
+    let mut row = fit(all, room);
+    row.push(Span {
+        text: tail,
+        style: Style::Plain,
+    });
+    put_spans(g, r, r.row + 1, r.col, &row);
+}
+
 /// Put `spans` from `col` on `row`, never past the right edge of `r`. The text goes through
 /// `Grid::put`, which cleans it.
 fn put_spans(g: &mut Grid, r: Rect, row: usize, col: usize, spans: &[Span]) {
@@ -358,6 +396,53 @@ mod tests {
         let g = panel(draw_output, &m, OR);
         assert_eq!(rows(&g)[1], " a\u{b7}[2Jb\u{b7}c");
         crate::step::term::grid::only_known_escapes(&g.ansi(true)).unwrap();
+    }
+
+    #[test]
+    fn the_condition_shows_text_values_and_result() {
+        let g = panel(draw_condition, case("check_repeat_while", 2).model(), OR);
+        assert_eq!(
+            &rows(&g)[1..3],
+            [" line 3: n is less than 2", " n = 0 -> yes"]
+        );
+        let g = panel(draw_condition, case("check_repeat_while", 6).model(), OR);
+        assert_eq!(
+            &rows(&g)[1..3],
+            [" line 3: n is less than 2", " n = 2 -> no"]
+        );
+        let mut m = Model::new(1, &[]);
+        m.condition = Some(crate::step::Cond {
+            line: 4,
+            text: "a is b".into(),
+            values: vec![("a".into(), num("1")), ("b".into(), Value::Truth(true))],
+            result: false,
+        });
+        let g = panel(draw_condition, &m, OR);
+        assert_eq!(rows(&g)[2], " a = 1, b = yes -> no");
+    }
+
+    #[test]
+    fn a_long_condition_keeps_its_result() {
+        let mut m = Model::new(1, &[]);
+        m.condition = Some(crate::step::Cond {
+            line: 4,
+            text: "x".into(),
+            values: vec![("xs".into(), Value::Text("y".repeat(60)))],
+            result: true,
+        });
+        let g = panel(draw_condition, &m, Rect { w: 30, ..OR });
+        assert!(
+            rows(&g)[2].ends_with("\u{2026} -> yes"),
+            "{:?}",
+            rows(&g)[2]
+        );
+        assert_eq!(rows(&g)[2].chars().count(), 29);
+    }
+
+    #[test]
+    fn no_condition_yet() {
+        let g = panel(draw_condition, &Model::new(1, &[]), OR);
+        assert_eq!(rows(&g)[1], " no condition yet");
     }
 
     #[test]
