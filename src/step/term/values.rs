@@ -79,10 +79,67 @@ pub fn plain(spans: &[Span]) -> String {
     spans.iter().map(|s| s.text.as_str()).collect()
 }
 
+/// The spans' characters from `from` to `to`, keeping styles.
+fn slice(spans: &[Span], from: usize, to: usize) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    for s in spans {
+        let len = s.text.chars().count();
+        let (a, b) = (from.max(pos), to.min(pos + len));
+        if a < b {
+            let text: String = s.text.chars().skip(a - pos).take(b - a).collect();
+            out.push(Span {
+                text,
+                style: s.style,
+            });
+        }
+        pos += len;
+    }
+    out
+}
+
+/// At most `width` cells. A longer row is cut on the right with `…`, unless the first
+/// `Reverse` span (ending at `me`) would be cut: then it starts with `…` and shows the mark and
+/// up to three cells after it (`me + min(3, width - 3)`), ending in `…` if more follows.
+pub fn fit(spans: Vec<Span>, width: usize) -> Vec<Span> {
+    let total: usize = spans.iter().map(|s| s.text.chars().count()).sum();
+    if total <= width {
+        return spans;
+    }
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut me = 0;
+    let mut pos = 0;
+    for s in &spans {
+        pos += s.text.chars().count();
+        if s.style == Style::Reverse {
+            me = pos;
+            break;
+        }
+    }
+    let dots = span("…", Style::Plain);
+    if me < width {
+        let mut out = slice(&spans, 0, width - 1);
+        out.push(dots);
+        return out;
+    }
+    let e = total.min(me + 3.min(width.saturating_sub(3)));
+    let more = e < total;
+    let cells = width - 1 - more as usize;
+    let mut out = vec![dots.clone()];
+    out.extend(slice(&spans, e.saturating_sub(cells), e));
+    if more {
+        out.push(dots);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::step::model::Root;
+    use crate::trace::value::say;
 
     fn n(s: &str) -> Value {
         Value::Number(s.into())
@@ -108,6 +165,18 @@ mod tests {
                 ("amount".into(), n(amount)),
             ],
         }
+    }
+    fn one(text: &str, mark: Option<std::ops::Range<usize>>) -> Vec<Span> {
+        let Some(r) = mark else {
+            return vec![span(text, Style::Plain)];
+        };
+        let c: Vec<char> = text.chars().collect();
+        let s = |a: usize, b: usize, st| span(&c[a..b].iter().collect::<String>(), st);
+        vec![
+            s(0, r.start, Style::Plain),
+            s(r.start, r.end, Style::Reverse),
+            s(r.end, c.len(), Style::Plain),
+        ]
     }
     fn reversed(spans: &[Span]) -> Vec<&str> {
         spans
@@ -180,5 +249,64 @@ mod tests {
         other.name = "w".into();
         let s = spans(&list(&["1", "2"]), &loc(), &[mark(other, 1)]);
         assert!(reversed(&s).is_empty());
+    }
+
+    #[test]
+    fn fit_leaves_a_short_value_alone() {
+        let v = one("abcdef", Some(2..3));
+        assert_eq!(fit(v.clone(), 6), v);
+        assert_eq!(fit(v.clone(), 9), v);
+    }
+
+    #[test]
+    fn fit_cuts_the_right_end_when_the_mark_is_early_or_absent() {
+        assert_eq!(plain(&fit(one("abcdefghij", None), 6)), "abcde…");
+        assert_eq!(plain(&fit(one("abcdefghij", Some(4..5)), 6)), "abcde…");
+    }
+
+    #[test]
+    fn fit_scrolls_to_a_late_mark() {
+        assert_eq!(plain(&fit(one("abcdefghij", Some(7..8)), 6)), "…fghij");
+        assert_eq!(plain(&fit(one("abcdefghij", Some(5..6)), 6)), "…fghi…");
+    }
+
+    #[test]
+    fn fit_never_exceeds_the_width_and_keeps_the_mark() {
+        let text = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWX";
+        assert_eq!(text.chars().count(), 60);
+        for width in 4..=40 {
+            for m in 0..60 {
+                let s = fit(one(text, Some(m..m + 1)), width);
+                let want = text.chars().nth(m).unwrap().to_string();
+                assert!(plain(&s).chars().count() <= width, "width {width} mark {m}");
+                assert_eq!(reversed(&s), vec![want.as_str()], "width {width} mark {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_words_match_trace_say_where_say_does_not_cut() {
+        let long_free = Value::Text("say \"hi\" to Ann".into());
+        let values = vec![
+            n("3"),
+            n("7.5"),
+            long_free,
+            Value::Truth(true),
+            Value::Truth(false),
+            Value::Nothing("Item".into()),
+            Value::List(vec![]),
+            list(&["1", "2", "3"]),
+            Value::List(vec![Value::Text("a".into()), Value::Text("b\"".into())]),
+            expense("Tea", "3"),
+            Value::List(vec![expense("Tea", "3"), expense("Jam", "4")]),
+            Value::List(vec![list(&["1", "2"]), Value::List(vec![]), list(&["3"])]),
+            Value::Record {
+                name: "Empty".into(),
+                fields: vec![],
+            },
+        ];
+        for v in values {
+            assert_eq!(plain(&spans(&v, &loc(), &[])), say(&v));
+        }
     }
 }
