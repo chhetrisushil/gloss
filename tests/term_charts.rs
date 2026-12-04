@@ -5,7 +5,10 @@
 mod term_support;
 
 use gloss::TextChart;
-use term_support::check_chart;
+use term_support::{all_charts, check_chart};
+
+/// The number of charts the sweep finds today (14 examples and the flowchart cases), as a floor.
+const MIN_CHARTS_CHECKED: usize = 60;
 
 /// Nested loops with decisions, so arrows have words, lanes and corners.
 const LOOPS: &str = "feature start
@@ -103,6 +106,39 @@ fn an_arrow_that_does_not_touch_its_source_is_found() {
     let (col, row) = c.arrows[longest].cells[0];
     c.arrows[longest].cells[0] = (col + 5, row);
     fails_with(&c, "source");
+}
+
+#[test]
+fn a_moved_word_is_found() {
+    let mut c = chart(LOOPS);
+    let a = c.arrows.iter_mut().find(|a| a.label.is_some()).unwrap();
+    let (word, col, row) = a.label.take().unwrap();
+    a.label = Some((word.clone(), col + 1, row));
+    for k in 0..word.chars().count() {
+        c.cells[row * c.width + col + k] = ' ';
+    }
+    for (k, ch) in word.chars().enumerate() {
+        c.cells[row * c.width + col + 1 + k] = ch;
+    }
+    fails_with(&c, "word");
+}
+
+#[test]
+fn a_conflict_count_is_found() {
+    let mut c = chart(LOOPS);
+    c.conflicts = 1;
+    fails_with(&c, "conflicts");
+}
+
+#[test]
+fn every_example_and_flowchart_case_chart_is_sound() {
+    let all = all_charts();
+    assert!(all.len() >= MIN_CHARTS_CHECKED, "{}", all.len());
+    let bad: Vec<String> = all
+        .iter()
+        .filter_map(|(n, c)| check_chart(c).err().map(|e| format!("{n}: {e}")))
+        .collect();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]
