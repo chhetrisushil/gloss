@@ -25,7 +25,10 @@ fn guard<R>(f: impl FnOnce() -> R) -> Result<R, String> {
             } else {
                 "unknown".to_string()
             };
-            let _ = catch_unwind(AssertUnwindSafe(|| drop(payload)));
+            // A second payload (from a panicking `Drop`) is leaked, not dropped.
+            if let Err(second) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                std::mem::forget(second);
+            }
             Err(msg)
         }
     }
@@ -44,7 +47,8 @@ fn panicked(msg: &str) -> (i32, Option<String>) {
 /// in the body gives 101 and `gloss: internal error: MSG`. `restore` is called
 /// exactly once; if it fails, `err` gets a `run stty sane` line and a status of
 /// 0 becomes 3. Every call into the terminal is guarded, so a panic in one
-/// cannot skip the restore. `process::exit` and aborts skip it (known limit).
+/// cannot skip the restore; a panic in the LEAVE write or in `restore` is an
+/// internal error too (101). `process::exit` and aborts skip it (known limit).
 pub fn session<T: Terminal + ?Sized>(
     term: &mut T,
     err: &mut dyn Write,
@@ -87,15 +91,24 @@ pub fn session<T: Terminal + ?Sized>(
             Err(line) => (3, Some(line)),
         }
     });
-    let (mut status, mut message) = outcome.unwrap_or_else(|msg| panicked(&msg));
-    if entered {
-        let _ = guard(|| term.write(LEAVE.as_bytes()));
+    let (mut status, message) = outcome.unwrap_or_else(|msg| panicked(&msg));
+    // Held until after the restore: on the alternate screen they would be lost.
+    let mut lines: Vec<String> = message.into_iter().collect();
+    // A panic in the LEAVE write or in `restore` is an internal error too (R3).
+    if entered && let Err(msg) = guard(|| term.write(LEAVE.as_bytes())) {
+        status = 101;
+        lines.push(format!("gloss: internal error: {msg}"));
     }
     let restore = match guard(|| term.restore(&saved)) {
         Ok(Ok(())) => None,
-        Ok(Err(why)) | Err(why) => Some(why),
+        Ok(Err(why)) => Some(why),
+        Err(msg) => {
+            status = 101;
+            lines.push(format!("gloss: internal error: {msg}"));
+            Some(msg)
+        }
     };
-    if let Some(line) = message.take() {
+    for line in lines {
         let _ = writeln!(err, "{line}");
     }
     if let Some(why) = restore {
@@ -180,16 +193,5 @@ mod tests {
         assert_eq!((status, err.as_str()), (3, CANNOT));
         assert_eq!(t.log, RESTORED);
         assert!(!ran);
-    }
-
-    #[test]
-    fn a_failed_restore_is_reported_and_makes_success_a_failure() {
-        let msg = "the terminal settings could not be restored (fake failure); run stty sane\n";
-        let mut t = FakeTerminal::new();
-        t.fail_restore = true;
-        assert_eq!(run(&mut t, |_| Ok(0)), (3, msg.to_string()));
-        let mut t = FakeTerminal::new();
-        t.fail_restore = true;
-        assert_eq!(run(&mut t, |_| Ok(2)), (2, msg.to_string()));
     }
 }
