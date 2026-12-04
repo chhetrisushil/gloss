@@ -587,6 +587,132 @@ mod tests {
         assert_eq!((c.conflicts, c.ch[4 * 8 + 7]), (2, 'x'));
     }
 
+    /// The canvas of a program with its boxes and every route drawn, and each route's cells.
+    type Drawn = (Canvas, Vec<ChartBox>, Vec<Vec<(usize, usize, u8)>>);
+
+    fn drawn(src: &str) -> Drawn {
+        let g = graph_of(src);
+        let l = layout(&g);
+        let (cols, rows) = axes(&g, &l);
+        let placed = place(&g, &l);
+        let routes: Vec<_> = l
+            .routes
+            .iter()
+            .map(|r| route_cells(r, &cols, &rows))
+            .collect();
+        let cells = routes.iter().flatten();
+        let w = placed.iter().map(|b| b.col + b.w);
+        let h = placed.iter().map(|b| b.row + b.h);
+        let w = w.chain(cells.clone().map(|c| c.0 + 2)).max().unwrap_or(0);
+        let h = h.chain(cells.map(|c| c.1 + 2)).max().unwrap_or(0);
+        let mut c = Canvas::new(w, h);
+        for (b, n) in placed.iter().zip(&g.nodes) {
+            draw_box(&mut c, b, n.shape, n.calls);
+        }
+        for r in &routes {
+            c.line(r);
+        }
+        (c, placed, routes)
+    }
+
+    const CASES: [&str; 2] = [
+        include_str!("../../tests/flowchart_cases/loops.gloss"),
+        include_str!("../../tests/flowchart_cases/jumps.gloss"),
+    ];
+
+    #[test]
+    fn drawn_routes_are_contiguous_joined_and_end_one_cell_off_a_box() {
+        for src in CASES {
+            let (c, _, routes) = drawn(src);
+            assert!(routes.len() > 5);
+            assert_eq!(c.conflicts, 0);
+            for r in &routes {
+                assert!(!r.is_empty(), "a route needs at least its head's cell");
+                let at = |col: usize, row: usize| row * c.w + col;
+                let step = |a: (usize, usize), b: (usize, usize)| match (
+                    b.0 as i32 - a.0 as i32,
+                    b.1 as i32 - a.1 as i32,
+                ) {
+                    (0, -1) => N,
+                    (1, 0) => E,
+                    (0, 1) => S,
+                    (-1, 0) => W,
+                    d => panic!("not adjacent: {d:?}"),
+                };
+                for (i, &(col, row, _)) in r.iter().enumerate() {
+                    let (m, ch) = (c.mask[at(col, row)], c.ch[at(col, row)]);
+                    assert_eq!(ch, glyph(m), "the glyph follows the mask");
+                    let back = i.checked_sub(1).map(|p| step((col, row), (r[p].0, r[p].1)));
+                    let fwd = r.get(i + 1).map(|n| step((col, row), (n.0, n.1)));
+                    // Mutant: adjacent cells skipped (a gap) panics in step; an overwrite or a
+                    // direction-only glyph drops a neighbour's bit here.
+                    for bit in back.into_iter().chain(fwd) {
+                        assert_eq!(m & bit, bit, "{ch} at {col},{row}");
+                    }
+                    assert!(!c.locked[at(col, row)], "a line cell is not a box cell");
+                }
+                // The head's place: the last cell is straight into the border, which is a box
+                // cell, and the first cell touches the source border. Mutant: a corner as the
+                // last cell, or a cell missing before a border, fails here.
+                let (lc, lr, lm) = r[r.len() - 1];
+                let delta = |bit| match bit {
+                    N => (0, -1),
+                    E => (1, 0),
+                    S => (0, 1),
+                    _ => (-1, 0),
+                };
+                let opposite = |bit| match bit {
+                    N => S,
+                    E => W,
+                    S => N,
+                    _ => E,
+                };
+                let beyond = |cell: (usize, usize, u8), bit| {
+                    let d = delta(bit);
+                    at(
+                        (cell.0 as i32 + d.0) as usize,
+                        (cell.1 as i32 + d.1) as usize,
+                    )
+                };
+                assert!(
+                    c.locked[beyond((lc, lr, 0), opposite(lm))],
+                    "the target border"
+                );
+                if r.len() > 1 {
+                    let before = r[r.len() - 2].2;
+                    assert_eq!(before & opposite(lm), opposite(lm), "head out of line");
+                }
+                // The first cell's bit that is not toward its successor faces the source.
+                let first = r[0];
+                let onward = r.get(1).map_or(0, |n| step((first.0, first.1), (n.0, n.1)));
+                let from = first.2 & !onward;
+                assert!(c.locked[beyond(first, from)], "the source border");
+            }
+        }
+    }
+
+    #[test]
+    fn a_back_arrow_enters_the_left_border_on_an_interior_row() {
+        let (_, boxes, routes) = drawn(CASES[0]);
+        let mut back = 0;
+        for r in &routes {
+            let (col, row, m) = r[r.len() - 1];
+            if m != W {
+                continue;
+            }
+            let target = boxes
+                .iter()
+                .find(|b| b.col == col + 1 && b.row <= row && row < b.row + b.h)
+                .expect("a box on the left border");
+            assert!(
+                target.row < row && row + 1 < target.row + target.h,
+                "{row} {target:?}"
+            );
+            back += 1;
+        }
+        assert!(back > 0, "the loops case has back arrows");
+    }
+
     fn pairs(m: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> {
         m.iter().map(|(a, b)| (*a, *b)).collect()
     }
