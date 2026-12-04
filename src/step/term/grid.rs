@@ -206,6 +206,11 @@ impl Grid {
                     out.push_str(sgr(cell.style, colour));
                     prev = Some(cell.style);
                 }
+                debug_assert_eq!(
+                    clean(cell.ch),
+                    cell.ch,
+                    "a cell holds an uncleaned character"
+                );
                 out.push(cell.ch);
             }
         }
@@ -614,6 +619,16 @@ mod tests {
     }
 
     #[test]
+    fn heading_and_fail_are_each_bold_without_colour() {
+        let mut g = Grid::new(4, 1);
+        g.put(0, 0, "b", Style::Heading);
+        g.put(1, 0, "c", Style::Fail);
+        let off = String::from_utf8(g.ansi(false)).unwrap();
+        assert!(off.contains("\x1b[0m\x1b[1mb"), "{off:?}");
+        assert!(off.contains("\x1b[0m\x1b[1mc"), "{off:?}");
+    }
+
+    #[test]
     fn the_checker_accepts_exactly_what_the_viewer_writes() {
         use super::super::session::{ENTER, LEAVE};
         for ok in [
@@ -702,6 +717,44 @@ mod tests {
             let s = format!("a{}b", char::from_u32(u).unwrap());
             assert!(only_known_escapes(s.as_bytes()).is_err(), "U+{u:04X}");
         }
+    }
+
+    #[test]
+    fn the_checker_rejects_text_without_asking_clean() {
+        // Its own list of code points, written out again on purpose: the
+        // checker must not trust `clean` or `INVISIBLE`.
+        let mut bad: Vec<u32> = (0u32..0x20).filter(|&u| u != 0x1b).collect();
+        bad.push(0x7f);
+        for (lo, hi) in [
+            (0xad, 0xad),
+            (0x600, 0x605),
+            (0x61c, 0x61c),
+            (0x6dd, 0x6dd),
+            (0x70f, 0x70f),
+            (0x890, 0x891),
+            (0x8e2, 0x8e2),
+            (0x180e, 0x180e),
+            (0x200b, 0x200f),
+            (0x2028, 0x202e),
+            (0x2060, 0x2064),
+            (0x2066, 0x206f),
+            (0xfeff, 0xfeff),
+            (0xfff9, 0xfffb),
+            (0x110bd, 0x110bd),
+            (0x110cd, 0x110cd),
+            (0x13430, 0x1343f),
+            (0x1bca0, 0x1bca3),
+            (0x1d173, 0x1d17a),
+            (0xe0001, 0xe0001),
+            (0xe0020, 0xe007f),
+        ] {
+            bad.extend([lo, hi]);
+        }
+        for u in bad {
+            let s = format!("a{}b", char::from_u32(u).unwrap());
+            assert!(only_known_escapes(s.as_bytes()).is_err(), "U+{u:04X}");
+        }
+        assert!(only_known_escapes(b"a\xffb").is_err());
     }
 
     #[test]
