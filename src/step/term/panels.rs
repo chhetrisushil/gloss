@@ -1,7 +1,8 @@
 //! The source and calls panels (P10, P11). The caller draws the border.
 
 use super::grid::{Grid, Rect, Style};
-use crate::step::Frame;
+use super::values::{Span, fit, spans};
+use crate::step::{Frame, Loc, Model, Root, Value};
 
 /// The panel's inside: `r` less its one-cell border.
 fn inner(r: Rect) -> Rect {
@@ -77,10 +78,202 @@ pub fn draw_calls(g: &mut Grid, r: Rect, frames: &[Frame]) {
     }
 }
 
+/// Put `spans` from `col` on `row`, never past the right edge of `r`. The text goes through
+/// `Grid::put`, which cleans it.
+fn put_spans(g: &mut Grid, r: Rect, row: usize, col: usize, spans: &[Span]) {
+    let mut col = col;
+    for s in spans {
+        let room = (r.col + r.w).saturating_sub(col);
+        let text: String = s.text.chars().take(room).collect();
+        col += g.put(col, row, &text, s.style);
+    }
+}
+
+/// P11: the top frame's variables, then every table, one row each. Rows past the panel become
+/// `… K more` on the last visible row.
+pub fn draw_values(g: &mut Grid, r: Rect, model: &Model) {
+    let r = inner(r);
+    if r.h == 0 {
+        return;
+    }
+    let top = model.frames.len().saturating_sub(1);
+    let vars = model.frames.last().map_or(&[][..], |f| &f.vars[..]);
+    let loc = |root, name: &String| Loc {
+        root,
+        name: name.clone(),
+        path: vec![],
+    };
+    let entries: Vec<(String, &Value, Loc)> = vars
+        .iter()
+        .map(|(n, v)| (format!("{n} = "), v, loc(Root::Frame(top), n)))
+        .chain(
+            model
+                .tables
+                .iter()
+                .enumerate()
+                .map(|(i, (n, v))| (format!("{n} (table) = "), v, loc(Root::Table(i), n))),
+        )
+        .collect();
+    let shown = if entries.len() > r.h { r.h - 1 } else { r.h };
+    for (k, (label, v, at)) in entries.iter().take(shown).enumerate() {
+        let row = r.row + k;
+        let used = label.chars().count();
+        if used >= r.w {
+            g.put_clipped(r, row, label, Style::Plain);
+            continue;
+        }
+        g.put(r.col, row, label, Style::Plain);
+        let cut = fit(spans(v, at, &model.marks), r.w - used);
+        put_spans(g, r, row, r.col + used, &cut);
+    }
+    if entries.len() > shown {
+        let text = format!("\u{2026} {} more", entries.len() - shown);
+        g.put_clipped(r, r.row + shown, &text, Style::Plain);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step::Mark;
     use crate::step::term::player::Player;
+
+    const VR: Rect = Rect {
+        col: 0,
+        row: 0,
+        w: 32,
+        h: 6,
+    };
+
+    fn case(name: &str, pos: usize) -> Player {
+        let dir = format!("{}/tests/step_cases/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(format!("{dir}.gloss")).unwrap();
+        let trace = std::fs::read_to_string(format!("{dir}.trace")).unwrap();
+        let t = crate::check_program(&text)
+            .1
+            .unwrap()
+            .timeline(&trace)
+            .unwrap();
+        let mut p = Player::new(t);
+        p.goto(pos).unwrap();
+        p
+    }
+
+    fn num(s: &str) -> Value {
+        Value::Number(s.into())
+    }
+
+    fn values_grid(m: &Model, r: Rect) -> Grid {
+        let mut g = Grid::new(r.w, r.h);
+        draw_values(&mut g, r, m);
+        g
+    }
+
+    fn reversed(g: &Grid, row: usize) -> String {
+        (0..g.width())
+            .map(|c| g.cell(c, row))
+            .filter(|c| c.style == Style::Reverse)
+            .map(|c| c.ch)
+            .collect()
+    }
+
+    #[test]
+    fn variables_come_in_order_then_tables() {
+        let mut m = Model::new(1, &["expenses".to_string()]);
+        m.frames[0].vars = vec![("a".into(), num("48")), ("b".into(), num("36"))];
+        let g = values_grid(&m, VR);
+        assert_eq!(
+            &rows(&g)[1..4],
+            ["a = 48", "b = 36", "expenses (table) = empty list"].map(|s| format!(" {s}"))
+        );
+    }
+
+    #[test]
+    fn only_the_top_frame_is_shown() {
+        let mut m = Model::new(1, &[]);
+        m.frames[0].vars = vec![("outer".into(), num("1"))];
+        m.frames.push(Frame {
+            feature: "gcd".into(),
+            call_line: Some(8),
+            vars: vec![("a".into(), num("12")), ("b".into(), num("0"))],
+        });
+        assert_eq!(&rows(&values_grid(&m, VR))[1..4], [" a = 12", " b = 0", ""]);
+        let p = case("call_recursion", 5);
+        assert_eq!(
+            &rows(&values_grid(p.model(), VR))[1..4],
+            [" a = 12", " b = 0", ""]
+        );
+    }
+
+    #[test]
+    fn the_loop_marker_is_reverse_on_the_walked_cell() {
+        let p = case("loop_list", 4);
+        let g = values_grid(p.model(), VR);
+        assert_eq!(rows(&g)[1], " prices = list of 150, 20");
+        assert_eq!(rows(&g)[2], " price = 20");
+        assert_eq!(reversed(&g, 1), "20");
+        assert_eq!(reversed(&g, 2), "");
+    }
+
+    #[test]
+    fn a_table_marker_is_shown() {
+        let p = case("loop_table", 5);
+        let g = values_grid(p.model(), Rect { w: 80, ..VR });
+        let r = rows(&g);
+        assert!(
+            r[2].starts_with(" rows (table) = list of (Row with name \"  a\""),
+            "{r:?}"
+        );
+        assert_eq!(reversed(&g, 2), "(Row with name \"b\", n 2)");
+        assert_eq!(reversed(&g, 1), "");
+    }
+
+    #[test]
+    fn rows_past_the_panel_become_a_count() {
+        let mut m = Model::new(1, &[]);
+        m.frames[0].vars = (1..=12).map(|i| (format!("v{i}"), num("1"))).collect();
+        let g = values_grid(&m, Rect { h: 6, ..VR });
+        assert_eq!(
+            &rows(&g)[1..5],
+            [" v1 = 1", " v2 = 1", " v3 = 1", " \u{2026} 9 more"]
+        );
+        m.frames[0].vars.truncate(4);
+        assert_eq!(rows(&values_grid(&m, Rect { h: 6, ..VR }))[4], " v4 = 1");
+    }
+
+    #[test]
+    fn a_long_value_keeps_its_marked_item_visible() {
+        let mut m = Model::new(1, &[]);
+        let items: Vec<Value> = (100..140).map(|i| num(&i.to_string())).collect();
+        m.frames[0].vars = vec![("xs".into(), Value::List(items))];
+        let at = Loc {
+            root: Root::Frame(0),
+            name: "xs".into(),
+            path: vec![],
+        };
+        m.marks.push(Mark {
+            frame: 0,
+            at,
+            item: 30,
+        });
+        let g = values_grid(&m, VR);
+        assert_eq!(reversed(&g, 1), "129");
+        assert!(
+            rows(&g)[1].starts_with(" xs = \u{2026}"),
+            "{:?}",
+            rows(&g)[1]
+        );
+        assert!(rows(&g)[1].chars().count() <= 31);
+    }
+
+    #[test]
+    fn hostile_values_are_cleaned_on_the_grid() {
+        let mut m = Model::new(1, &[]);
+        m.frames[0].vars = vec![("t".into(), Value::Text("a\x1b[2Jb\u{202e}c".into()))];
+        let g = values_grid(&m, VR);
+        assert_eq!(rows(&g)[1], " t = \"a\u{b7}[2Jb\u{b7}c\"");
+        crate::step::term::grid::only_known_escapes(&g.ansi(true)).unwrap();
+    }
 
     const R: Rect = Rect {
         col: 0,
