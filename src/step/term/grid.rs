@@ -128,6 +128,54 @@ impl Grid {
         written
     }
 
+    /// Write `text` on grid row `row` inside `r`, cut with `…` when longer
+    /// than `r.w`; nothing is written outside `r`.
+    pub fn put_clipped(&mut self, r: Rect, row: usize, text: &str, style: Style) {
+        if r.w == 0 || row < r.row || row >= r.row + r.h {
+            return;
+        }
+        if text.chars().count() <= r.w {
+            self.put_within(r, row, text, style);
+        } else {
+            let head: String = text.chars().take(r.w - 1).collect();
+            self.put_within(r, row, &head, style);
+            self.put_within(
+                Rect {
+                    col: r.col + r.w - 1,
+                    ..r
+                },
+                row,
+                "\u{2026}",
+                style,
+            );
+        }
+    }
+
+    fn put_within(&mut self, r: Rect, row: usize, text: &str, style: Style) {
+        let room = r.w.min(self.w.saturating_sub(r.col));
+        let text: String = text.chars().take(room).collect();
+        self.put(r.col, row, &text, style);
+    }
+
+    /// Set every cell of `r` (clipped to the grid) to `ch`.
+    pub fn fill(&mut self, r: Rect, ch: char, style: Style) {
+        let ch = clean(ch);
+        for row in r.row..(r.row + r.h).min(self.h) {
+            for col in r.col..(r.col + r.w).min(self.w) {
+                self.cells[row * self.w + col] = Cell { ch, style };
+            }
+        }
+    }
+
+    /// Change the style of `r` and keep the characters.
+    pub fn restyle(&mut self, r: Rect, style: Style) {
+        for row in r.row..(r.row + r.h).min(self.h) {
+            for col in r.col..(r.col + r.w).min(self.w) {
+                self.cells[row * self.w + col].style = style;
+            }
+        }
+    }
+
     /// Rows right-trimmed of spaces, each ending with `\n`.
     pub fn text(&self) -> String {
         let mut out = String::new();
@@ -229,5 +277,83 @@ mod tests {
         let mut g = Grid::new(5, 1);
         g.put(0, 0, "a b", Style::Plain);
         assert_eq!(g.text(), "a b\n");
+    }
+
+    #[test]
+    fn fill_cleans_too() {
+        let mut g = Grid::new(3, 1);
+        g.fill(
+            Rect {
+                col: 0,
+                row: 0,
+                w: 3,
+                h: 1,
+            },
+            '\u{1b}',
+            Style::Plain,
+        );
+        assert_eq!(g.text(), "···\n");
+    }
+
+    #[test]
+    fn put_clipped_cuts_with_an_ellipsis_inside_its_rect() {
+        let r = |w| Rect {
+            col: 1,
+            row: 1,
+            w,
+            h: 1,
+        };
+        let mut g = Grid::new(10, 3);
+        g.put_clipped(r(6), 1, "abcdefghij", Style::Plain);
+        assert_eq!(g.text(), "\n abcde…\n\n");
+        let mut g = Grid::new(10, 3);
+        g.put_clipped(r(6), 1, "abcdef", Style::Plain);
+        assert_eq!(g.text(), "\n abcdef\n\n");
+        let mut g = Grid::new(10, 3);
+        g.put_clipped(r(1), 1, "abc", Style::Plain);
+        assert_eq!(g.text(), "\n …\n\n");
+        let mut g = Grid::new(10, 3);
+        g.put_clipped(r(0), 1, "abc", Style::Plain);
+        g.put_clipped(r(6), 0, "abc", Style::Plain);
+        g.put_clipped(r(6), 2, "abc", Style::Plain);
+        assert_eq!(g.text(), "\n\n\n");
+    }
+
+    #[test]
+    fn put_clipped_stays_inside_a_rect_that_overhangs_the_grid() {
+        let mut g = Grid::new(4, 1);
+        g.put_clipped(
+            Rect {
+                col: 2,
+                row: 0,
+                w: 9,
+                h: 1,
+            },
+            0,
+            "abcdefghij",
+            Style::Plain,
+        );
+        assert_eq!(g.text(), "  ab\n");
+    }
+
+    #[test]
+    fn restyle_keeps_the_characters_and_changes_only_the_style() {
+        let mut g = Grid::new(4, 1);
+        g.put(0, 0, "abcd", Style::Plain);
+        g.restyle(
+            Rect {
+                col: 1,
+                row: 0,
+                w: 2,
+                h: 5,
+            },
+            Style::Reverse,
+        );
+        assert_eq!(g.text(), "abcd\n");
+        let styles: Vec<Style> = (0..4).map(|c| g.cell(c, 0).style).collect();
+        assert_eq!(
+            styles,
+            [Style::Plain, Style::Reverse, Style::Reverse, Style::Plain]
+        );
     }
 }
