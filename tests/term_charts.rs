@@ -4,8 +4,92 @@
 
 mod term_support;
 
+use std::path::{Path, PathBuf};
+
 use gloss::TextChart;
-use term_support::{all_charts, check_against_svg, check_chart};
+use term_support::{all_charts, check_against_svg, check_chart, check_goldens};
+
+/// A fresh empty folder under the cargo target tmp dir; the test removes it itself.
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("term-charts-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn one(name: &str, text: &str) -> (String, String) {
+    (name.to_string(), text.to_string())
+}
+
+#[test]
+fn a_bless_run_fails_even_when_it_writes() {
+    let dir = scratch("bless");
+    let charts = vec![one("a.start", "x\n")];
+    let err = check_goldens(&dir, &charts, true).unwrap_err();
+    assert!(err.contains("blessed 1"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.start.txt")).unwrap(),
+        "x\n"
+    );
+    check_goldens(&dir, &charts, false).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_bless_run_never_deletes_a_stale_golden() {
+    let dir = scratch("bless-stale");
+    std::fs::write(dir.join("old.start.txt"), "old\n").unwrap();
+    let err = check_goldens(&dir, &[one("a.start", "x\n")], true).unwrap_err();
+    assert!(
+        err.contains("stale golden") && err.contains("old.start.txt"),
+        "{err}"
+    );
+    assert!(dir.join("old.start.txt").is_file());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_stale_or_missing_golden_is_reported() {
+    let dir = scratch("stale-missing");
+    std::fs::write(dir.join("a.start.txt"), "x\n").unwrap();
+    std::fs::write(dir.join("extra.start.txt"), "x\n").unwrap();
+    let charts = vec![one("a.start", "x\n"), one("b.start", "x\n")];
+    let err = check_goldens(&dir, &charts, false).unwrap_err();
+    assert!(err.contains("stale golden: extra.start.txt"), "{err}");
+    assert!(err.contains("b.start.txt: missing golden"), "{err}");
+    assert!(!err.contains("a.start.txt:"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_differing_golden_names_its_first_difference() {
+    let dir = scratch("differs");
+    std::fs::write(dir.join("a.start.txt"), "p\nq\nr\n").unwrap();
+    let err = check_goldens(&dir, &[one("a.start", "p\nX\nr\n")], false).unwrap_err();
+    assert!(
+        err.contains("line 2") && err.contains("\"q\"") && err.contains("\"X\""),
+        "{err}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn final_newline_and_line_ending_differences_are_named() {
+    let dir = scratch("newlines");
+    std::fs::write(dir.join("a.start.txt"), "p\nq").unwrap();
+    let err = check_goldens(&dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
+    assert!(err.contains("final newline"), "{err}");
+    std::fs::write(dir.join("a.start.txt"), "p\r\nq\n").unwrap();
+    let err = check_goldens(&dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
+    assert!(err.contains("line endings"), "{err}");
+    std::fs::write(dir.join("a.start.txt"), "p\n").unwrap();
+    let err = check_goldens(&dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
+    assert!(
+        err.contains("line 2") && err.contains("<end of file>"),
+        "{err}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 /// Statements that call features, and a decision that calls one.
 const CALLS: &str = "feature start
