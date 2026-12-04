@@ -1,0 +1,24 @@
+step 5 of 10 | line 5: calling gcd with a = 12, b = 0 | paused
+┌ source ──────────────────────────────┐┌ flowchart gcd (follow) ──────────────┐
+│>  1 feature gcd                      ││ ┌──────────────────────────────────┐ │
+│   2   needs a as number, b as number ││ │ feature gcd                      │ │
+│   3   if b is 0                      ││ │ needs a as number, b as number   │ │
+│   4     give a                       ││ └──────────────────────────────────┘ │
+│~  5   give gcd with b, remainder of …││                  ▼                   │
+│   6                                  ││           ╱───────────────╲          │
+│   7 feature start                    ││          < if b is 0       >─────────│
+│~  8   show "gcd is ", (gcd with 48, …││           ╲───────────────╱  no      │
+│                                      ││                  ▼yes                │
+└──────────────────────────────────────┘│             ┌──────────┐             │
+┌ calls ───────────────────────────────┐│             │ give a   │─────────────│
+│  start                               ││             └──────────┘             │
+│  gcd  (line 8)                       ││                  ┌───────────────────│
+│  gcd  (line 5)                       ││                  ▼                   │
+│> gcd  (line 5)                       ││──────────────────────────────────────│
+│                                      ││give gcd with b, remainder of a by b  │
+└──────────────────────────────────────┘│──────────────────────────────────────│
+┌ condition ───────────────────────────┐│                  ┌───────────────────│
+│line 3: b is 0                        ││                  ▼                   │
+│b = 12 -> no                          ││               ┌───────┐              │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+n/b step  o over  u out  g/G ends  : jump  space play  +/- speed  ? help  q quit
