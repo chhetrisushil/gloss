@@ -308,10 +308,35 @@ mod tests {
             assert_eq!(g.cell(x, 0).style, Style::Heading);
         }
         assert_eq!(g.cell(1, 0).style, Style::Plain);
+        assert_eq!(g.cell(7, 0).ch, ' ');
+        assert_eq!(g.cell(7, 0).style, Style::Plain);
         let mut g = Grid::new(10, 3);
         frame(&mut g, r(0, 0, 10, 3), "a long title");
         let top: String = (0..10).map(|x| g.cell(x, 0).ch).collect();
         assert_eq!(top, "┌ a lon\u{2026} ┐");
+    }
+
+    #[test]
+    fn a_frame_with_no_title_or_no_room_for_one_still_draws() {
+        let top = |w: usize, title: &str| {
+            let mut g = Grid::new(w, 3);
+            frame(&mut g, r(0, 0, w, 3), title);
+            (0..w).map(|x| g.cell(x, 0).ch).collect::<String>()
+        };
+        assert_eq!(top(8, ""), "┌  ────┐");
+        assert_eq!(top(3, "calls"), "┌─┐");
+        assert_eq!(top(2, "calls"), "┌┐");
+        assert_eq!(top(1, "calls"), " ");
+    }
+
+    #[test]
+    fn a_caption_with_no_room_is_dropped_and_the_line_keeps_its_width() {
+        // Below the fixed parts (15 + 3 + 6) there is no room at all: the
+        // caption is empty and the line is cut to the width.
+        let s = status_line(10, 5, 10, "abc", None);
+        assert_eq!(s, "step 5 of ");
+        let s = status_line(24, 5, 10, "abc", None);
+        assert_eq!(s, "step 5 of 10 |  | paused");
     }
 
     #[test]
