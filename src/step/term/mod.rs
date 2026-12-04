@@ -2,6 +2,7 @@
 
 pub mod fake;
 pub mod grid;
+pub mod panels;
 pub mod player;
 pub mod screen;
 pub mod session;
