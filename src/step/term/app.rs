@@ -101,7 +101,7 @@ impl App {
             if d < 0 {
                 v.saturating_sub(n)
             } else {
-                v + d as usize * n
+                v.saturating_add(d as usize * n)
             }
         };
         self.scroll = (
