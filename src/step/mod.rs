@@ -7,6 +7,7 @@ mod json;
 pub mod model;
 mod nav;
 pub(crate) mod page;
+pub mod term;
 
 use crate::ast::program::Program;
 use crate::source::Source;
