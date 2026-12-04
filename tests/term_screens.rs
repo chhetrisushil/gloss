@@ -20,6 +20,8 @@ type Screen = (&'static str, usize, &'static str, usize, usize);
 const SCREENS: &[Screen] = &[
     ("call_recursion", 5, "chart", 80, 24),
     ("call_recursion", 5, "values", 80, 24),
+    ("call_recursion", 5, "chart", 120, 40),
+    ("loop_list", 4, "chart", 120, 40),
 ];
 
 fn tests_dir() -> PathBuf {
@@ -127,7 +129,10 @@ fn starts(g: &Grid, rows: &[(usize, &str)], name: &str) {
 fn call_recursion_at_step_5_has_its_facts() {
     // step 5 is `push gcd call 5 a=12 b=0`: cursor line 1, frames start, gcd 8, gcd 5, gcd 5,
     // and the condition last evaluated (step 4) is b = 12 -> no.
-    for s in SCREENS {
+    for s in SCREENS
+        .iter()
+        .filter(|s| s.0 == "call_recursion" && s.3 == 80)
+    {
         let (g, name) = (screen_of(s), name_of(s));
         assert_eq!(g.cell(0, 0).style, Style::Heading, "{name}");
         assert_eq!(
@@ -163,4 +168,68 @@ fn call_recursion_at_step_5_has_its_facts() {
             assert_ne!(g.cell(c, r).style, Style::Reverse, "other box not lit");
         }
     }
+}
+
+fn screen_named(name: &str) -> Grid {
+    screen_of(SCREENS.iter().find(|s| name_of(s) == name).unwrap())
+}
+
+#[test]
+fn call_recursion_at_120_by_40_shows_all_six_panels() {
+    // Same step 5 as at 80 by 24, on the wide layout: values and output are always shown.
+    let g = screen_named("call_recursion.p5.chart.120x40");
+    let name = "call_recursion 120";
+    assert_eq!(
+        row(&g, 0),
+        "step 5 of 10 | line 5: calling gcd with a = 12, b = 0 | paused"
+    );
+    let rows = [
+        (2, "│>  1 feature gcd"),
+        (6, "│~  5   give gcd"),
+        (9, "│~  8   show \"gcd is \""),
+        (21, "│  start"),
+        (22, "│  gcd  (line 8)"),
+        (23, "│  gcd  (line 5)"),
+        (24, "│> gcd  (line 5)"),
+        (36, "│line 3: b is 0"),
+        (37, "│b = 12 -> no"),
+        (39, "n/b step  o over"),
+    ];
+    starts(&g, &rows, name);
+    for (r, title) in [(1, "flowchart gcd"), (20, "values"), (30, "output")] {
+        assert!(row(&g, r).contains(&format!("┌ {title}")), "{title}");
+    }
+    assert!(row(&g, 21).contains("│a = 12") && row(&g, 22).contains("│b = 0"));
+    let (c, r) = find(&g, "│ feature gcd");
+    assert_eq!(g.cell(c + 2, r).style, Style::Reverse, "running box lit");
+    let (c, r) = find(&g, "║ give gcd");
+    assert_ne!(g.cell(c + 2, r).style, Style::Reverse, "call box not lit");
+}
+
+#[test]
+fn the_loop_list_screen_marks_the_walked_cell() {
+    // Step 4: `set f0.price: 150 -> 20`, `marker f0.prices: 1 -> 2`, cursor at line 3; the
+    // output so far is "150"; no condition has been evaluated.
+    let g = screen_named("loop_list.p4.chart.120x40");
+    assert_eq!(row(&g, 0), "step 4 of 5 | line 3: price is 20 | paused");
+    let rows = [
+        (4, "│>  3   for each price in prices"),
+        (21, "│> start"),
+        (36, "│no condition yet"),
+        (39, "n/b step  o over"),
+    ];
+    starts(&g, &rows, "loop_list 120");
+    let (c, r) = find(&g, "prices = list of 150, 20");
+    let list = c + "prices = list of ".len();
+    let style = |i: usize| g.cell(list + i, r).style;
+    assert!(
+        (0..3).all(|i| style(i) == Style::Plain),
+        "150 is not marked"
+    );
+    assert!(
+        (5..7).all(|i| style(i) == Style::Reverse),
+        "item 2 is marked"
+    );
+    assert!(row(&g, 22).contains("│price = 20") && row(&g, 31).contains("│150"));
+    assert!(row(&g, 1).contains("┌ flowchart start"));
 }
