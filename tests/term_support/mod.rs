@@ -264,9 +264,55 @@ fn svg_facts(svg: &str) -> (Vec<(bool, bool)>, usize, Vec<String>) {
     (boxes, arrows, words)
 }
 
+/// A box's shape as the graph has it: a decision has its tip and inset corners, a call has its
+/// bars (R12).
+fn check_shape(c: &TextChart, i: usize, decision: bool, calls: bool) -> Result<(), String> {
+    let b = &c.boxes[i];
+    let at = |k: usize, r: usize| c.cell(b.col + k, b.row + r);
+    let (last_k, last_r) = (b.w - 1, b.h - 1);
+    let bad = |what: &str| Err(format!("shape: box {i} {what}"));
+    if !decision {
+        let corners = [at(0, 0), at(last_k, 0), at(0, last_r), at(last_k, last_r)];
+        let side = if calls { '║' } else { '│' };
+        let sides = (1..last_r).all(|r| at(0, r) == side && at(last_k, r) == side);
+        return if corners == ['┌', '┐', '└', '┘'] && sides {
+            Ok(())
+        } else {
+            bad(&format!("is not a rectangle with {side:?} sides"))
+        };
+    }
+    let tips: Vec<usize> = (1..last_r).filter(|&r| at(0, r) == '<').collect();
+    let [tip] = tips[..] else {
+        return bad("has not exactly one left tip");
+    };
+    let insets = [
+        at(1, 0),
+        at(last_k - 1, 0),
+        at(1, last_r),
+        at(last_k - 1, last_r),
+    ];
+    let others = (1..last_r).filter(|&r| r != tip);
+    let sides = others
+        .into_iter()
+        .all(|r| at(0, r) == '│' && at(last_k, r) == '│');
+    let blanks = [at(0, 0), at(last_k, 0), at(0, last_r), at(last_k, last_r)];
+    let bar = if calls { '║' } else { ' ' };
+    let ok = at(last_k, tip) == '>'
+        && insets == ['╱', '╲', '╲', '╱']
+        && sides
+        && blanks == [' '; 4]
+        && at(1, tip) == bar
+        && at(last_k - 1, tip) == bar;
+    if ok {
+        Ok(())
+    } else {
+        bad("is not a decision with its tips, corners and bars")
+    }
+}
+
 /// Checks a chart against the SVG flowchart of the same feature, an independent output of the
-/// same layout (R12): the same number of boxes and arrows and the same words; then the chart's
-/// own invariants.
+/// same layout (R12): the same boxes, arrows and words, and each box's shape and calls as the
+/// graph has them; then the chart's own invariants.
 pub fn check_against_svg(chart: &TextChart, svg: &str) -> Result<(), String> {
     let (boxes, arrows, mut words) = svg_facts(svg);
     let cross = |what: &str, got: usize, want: usize| {
@@ -287,7 +333,11 @@ pub fn check_against_svg(chart: &TextChart, svg: &str) -> Result<(), String> {
             "cross-check: words: {drawn:?} but the SVG has {words:?}"
         ));
     }
-    check_chart(chart)
+    check_chart(chart)?;
+    for (i, &(decision, calls)) in boxes.iter().enumerate() {
+        check_shape(chart, i, decision, calls)?;
+    }
+    Ok(())
 }
 
 /// The `.gloss` files of `dir`, sorted.

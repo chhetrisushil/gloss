@@ -7,6 +7,20 @@ mod term_support;
 use gloss::TextChart;
 use term_support::{all_charts, check_against_svg, check_chart};
 
+/// Statements that call features, and a decision that calls one.
+const CALLS: &str = "feature start
+  run greet with 3
+  if answer is 42
+    show \"right\"
+
+feature greet
+  needs times as number
+  show times
+
+feature answer
+  give 42
+";
+
 /// The first feature's chart and its SVG flowchart.
 fn pair(text: &str) -> (TextChart, String) {
     let checked = gloss::check_program(text).1.unwrap();
@@ -24,6 +38,14 @@ fn box_at(c: &TextChart, start: &str) -> usize {
     c.boxes
         .iter()
         .position(|b| b.label[0].starts_with(start))
+        .unwrap()
+}
+
+/// The row inside box `i` that has a decision's `<` tip.
+fn tip_row(c: &TextChart, i: usize) -> usize {
+    let b = &c.boxes[i];
+    (1..b.h - 1)
+        .find(|&r| c.cell(b.col, b.row + r) == '<')
         .unwrap()
 }
 
@@ -227,4 +249,57 @@ fn a_dropped_word_is_found() {
         .unwrap()
         .label = None;
     svg_fails_with(&c, &svg, "cross-check: words");
+}
+
+#[test]
+fn a_decision_drawn_as_a_rectangle_is_found() {
+    let (mut c, svg) = pair(LOOPS);
+    let i = box_at(&c, "for each x");
+    let (w, h) = (c.boxes[i].w, c.boxes[i].h);
+    let tip = tip_row(&c, i);
+    let rect = [
+        (0, 0, '┌'),
+        (w - 1, 0, '┐'),
+        (0, h - 1, '└'),
+        (w - 1, h - 1, '┘'),
+    ];
+    for (k, r, ch) in rect {
+        put(&mut c, i, k, r, ch);
+    }
+    for (k, r) in [(1, 0), (w - 2, 0), (1, h - 1), (w - 2, h - 1)] {
+        put(&mut c, i, k, r, '─');
+    }
+    put(&mut c, i, 0, tip, '│');
+    put(&mut c, i, w - 1, tip, '│');
+    check_chart(&c).unwrap();
+    svg_fails_with(&c, &svg, "shape");
+}
+
+#[test]
+fn a_missing_decision_tip_is_found() {
+    let (mut c, svg) = pair(LOOPS);
+    let i = box_at(&c, "for each x");
+    let tip = tip_row(&c, i);
+    put(&mut c, i, 0, tip, '│');
+    check_chart(&c).unwrap();
+    svg_fails_with(&c, &svg, "shape");
+}
+
+#[test]
+fn a_call_bar_drawn_as_a_plain_side_is_found() {
+    let (mut c, svg) = pair(CALLS);
+    let i = box_at(&c, "run greet");
+    put(&mut c, i, 0, 1, '│');
+    check_chart(&c).unwrap();
+    svg_fails_with(&c, &svg, "shape");
+}
+
+#[test]
+fn a_calling_decision_missing_its_bar_is_found() {
+    let (mut c, svg) = pair(CALLS);
+    let i = box_at(&c, "if answer");
+    let tip = tip_row(&c, i);
+    put(&mut c, i, 1, tip, ' ');
+    check_chart(&c).unwrap();
+    svg_fails_with(&c, &svg, "shape");
 }
