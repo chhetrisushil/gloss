@@ -3,9 +3,61 @@
 //! not the drawing code's.
 #![allow(dead_code)] // shared by several test crates, each using some of it
 
-use gloss::{ChartBox, TextChart};
+use gloss::{ChartArrow, ChartBox, TextChart};
+
+const N: u8 = 1;
+const E: u8 = 2;
+const S: u8 = 4;
+const W: u8 = 8;
+
+/// The line bits of a line glyph, or `None` for any other character.
+fn bits(c: char) -> Option<u8> {
+    Some(match c {
+        '│' => N | S,
+        '─' => E | W,
+        '┌' => S | E,
+        '┐' => S | W,
+        '└' => N | E,
+        '┘' => N | W,
+        '├' => N | S | E,
+        '┤' => N | S | W,
+        '┬' => E | W | S,
+        '┴' => E | W | N,
+        '┼' => N | E | S | W,
+        _ => return None,
+    })
+}
+
+/// The step `(dx, dy)` an arrowhead points along, or `None` for any other character.
+fn pointing(c: char) -> Option<(i64, i64)> {
+    Some(match c {
+        '▼' => (0, 1),
+        '▲' => (0, -1),
+        '▶' => (1, 0),
+        '◀' => (-1, 0),
+        _ => return None,
+    })
+}
 
 type Pt = (usize, usize);
+
+fn step(p: Pt, d: (i64, i64)) -> Option<Pt> {
+    let (c, r) = (p.0 as i64 + d.0, p.1 as i64 + d.1);
+    (c >= 0 && r >= 0).then_some((c as usize, r as usize))
+}
+
+/// The bit of the step from `from` to the adjacent `to`, or `None` when they are not adjacent.
+fn bit_toward(from: Pt, to: Pt) -> Option<u8> {
+    match (to.0 as i64 - from.0 as i64, to.1 as i64 - from.1 as i64) {
+        (0, -1) => Some(N),
+        (1, 0) => Some(E),
+        (0, 1) => Some(S),
+        (-1, 0) => Some(W),
+        _ => None,
+    }
+}
+
+const NEIGHBOURS: [(i64, i64); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
 fn inside(b: &ChartBox, p: Pt) -> bool {
     (b.col..b.col + b.w).contains(&p.0) && (b.row..b.row + b.h).contains(&p.1)
@@ -77,6 +129,75 @@ fn check_box(c: &TextChart, i: usize, b: &ChartBox) -> Result<(), String> {
     Ok(())
 }
 
+/// The cell beside `p` that lies in `b`, if any.
+fn beside(p: Pt, b: &ChartBox) -> Option<Pt> {
+    let near = NEIGHBOURS.iter().filter_map(|d| step(p, *d));
+    near.into_iter().find(|q| inside(b, *q))
+}
+
+/// Invariant 3 for one arrow: its path joins its neighbours, touches the source border and ends
+/// in the right head at the target border.
+fn check_arrow(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
+    let n = a.cells.len();
+    if n == 0 || a.cells[n - 1] != a.head {
+        return Err(format!("head: arrow {i} has no head as its last cell"));
+    }
+    let Some(mut prev) = beside(a.cells[0], &c.boxes[a.from]) else {
+        return Err(format!("source: arrow {i} does not touch its source box"));
+    };
+    for (k, &p) in a.cells[..n - 1].iter().enumerate() {
+        let next = a.cells[k + 1];
+        let (Some(back), Some(fwd)) = (bit_toward(p, prev), bit_toward(p, next)) else {
+            return Err(format!(
+                "join: arrow {i} cell {k} {p:?} is not next to its neighbours"
+            ));
+        };
+        let got = c.cell(p.0, p.1);
+        if bits(got).is_none_or(|m| m & (back | fwd) != back | fwd) {
+            return Err(format!(
+                "join: arrow {i} cell {k} {p:?} is {got:?}, a gap in the line"
+            ));
+        }
+        prev = p;
+    }
+    let h = a.head;
+    let glyph = c.cell(h.0, h.1);
+    let Some(d) = pointing(glyph) else {
+        return Err(format!(
+            "head: arrow {i} ends in {glyph:?}, not an arrowhead"
+        ));
+    };
+    let ahead = step(h, d).filter(|q| inside(&c.boxes[a.to], *q));
+    if ahead.is_none() || step(h, (-d.0, -d.1)) != Some(prev) {
+        return Err(format!(
+            "head: arrow {i} head {glyph:?} does not point from its line into its target"
+        ));
+    }
+    Ok(())
+}
+
+/// Invariant 4: the arrowheads in the cells outside boxes are exactly the arrows' head cells.
+fn check_heads(chart: &TextChart) -> Result<(), String> {
+    let mut heads: Vec<Pt> = chart.arrows.iter().map(|a| a.head).collect();
+    let mut drawn = Vec::new();
+    for r in 0..chart.height {
+        for col in 0..chart.width {
+            let in_box = chart.boxes.iter().any(|b| inside(b, (col, r)));
+            if !in_box && pointing(chart.cell(col, r)).is_some() {
+                drawn.push((col, r));
+            }
+        }
+    }
+    heads.sort_unstable_by_key(|p| (p.1, p.0));
+    heads.dedup();
+    if drawn != heads {
+        return Err(format!(
+            "heads: the arrowheads drawn {drawn:?} are not the arrows' heads {heads:?}"
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a chart against D84: every box drawn, every arrow joined (P20).
 pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     if chart.cells.len() != chart.width * chart.height {
@@ -85,5 +206,8 @@ pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     for (i, b) in chart.boxes.iter().enumerate() {
         check_box(chart, i, b)?;
     }
-    Ok(())
+    for (i, a) in chart.arrows.iter().enumerate() {
+        check_arrow(chart, i, a)?;
+    }
+    check_heads(chart)
 }
