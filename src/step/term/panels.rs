@@ -777,19 +777,23 @@ mod tests {
         let cur = &p.model().cursor;
         let lit = c.lit(cur.line, cur.end);
         assert!(!lit.is_empty());
-        let g = chart_grid(c, &lit, (0, 0));
-        for row in 0..g.height() {
-            for col in 0..g.width() {
-                let inside = lit.iter().any(|&i| {
-                    let b = &c.boxes[i];
-                    (b.col + 1..b.col + 1 + b.w).contains(&col)
-                        && (b.row + 1..b.row + 1 + b.h).contains(&row)
-                });
-                assert_eq!(
-                    g.cell(col, row).style == Style::Reverse,
-                    inside,
-                    "{col},{row}"
-                );
+        let b = &c.boxes[lit[0]];
+        // Whole, shifted, and partly outside the window (cut on its top-left).
+        for s in [(0, 0), (1, 1), (b.col + 2, b.row + 1)] {
+            let g = chart_grid(c, &lit, s);
+            for row in 0..g.height() {
+                for col in 0..g.width() {
+                    let (x, y) = (col + s.0, row + s.1);
+                    let inside = (1..g.width() - 1).contains(&col)
+                        && (1..g.height() - 1).contains(&row)
+                        && lit.iter().any(|&i| {
+                            let b = &c.boxes[i];
+                            (b.col + 1..b.col + 1 + b.w).contains(&x)
+                                && (b.row + 1..b.row + 1 + b.h).contains(&y)
+                        });
+                    let is = g.cell(col, row).style == Style::Reverse;
+                    assert_eq!(is, inside, "{col},{row} at {s:?}");
+                }
             }
         }
     }
@@ -798,15 +802,17 @@ mod tests {
     fn scrolling_moves_the_window() {
         let c = &charts("feature start\n  set a to 1\n  show a\n")[0];
         let g = chart_grid(c, &[], (2, 1));
-        for (col, row) in [(0, 0), (1, 0), (3, 2)] {
-            assert_eq!(
-                g.cell(col + 1, row + 1).ch,
-                clean_of(c.cell(col + 2, row + 1))
-            );
+        let mut seen = 0;
+        for row in 0..c.height {
+            for col in 0..c.width {
+                let want = clean_of(c.cell(col + 2, row + 1));
+                assert_eq!(g.cell(col + 1, row + 1).ch, want, "{col},{row}");
+                seen += (want != ' ') as usize;
+            }
         }
+        assert!(seen > 10, "the window must show chart cells");
         let g = chart_grid(c, &[0], (c.width + 9, c.height + 9));
-        assert!(g.text().trim().is_empty() || !g.text().contains('\u{2502}'));
-        assert_eq!(g.cell(1, 1).ch, ' ');
+        assert!(g.text().trim().is_empty());
     }
 
     fn clean_of(c: char) -> char {
@@ -878,6 +884,29 @@ mod tests {
         assert_eq!(up, (0, 89));
     }
 
+    fn follows(
+        chart: (usize, usize),
+        b: (usize, usize, usize, usize),
+        at: (usize, usize),
+    ) -> (usize, usize) {
+        follow_scroll(&synth(chart.0, chart.1, b), &[0], (38, 20), at)
+    }
+
+    #[test]
+    fn follow_moves_horizontally_both_ways() {
+        let big = (100, 100);
+        assert_eq!(follows(big, (80, 5, 10, 3), (0, 0)), (53, 0));
+        assert_eq!(follows(big, (5, 5, 10, 3), (50, 0)), (4, 0));
+        assert_eq!(follows(big, (50, 5, 10, 3), (45, 0)), (45, 0));
+    }
+
+    #[test]
+    fn follow_context_stops_at_the_chart_edges() {
+        let big = (100, 100);
+        assert_eq!(follows(big, (0, 0, 10, 3), (30, 30)), (0, 0));
+        assert_eq!(follows(big, (90, 97, 10, 3), (0, 0)), (62, 80));
+    }
+
     #[test]
     fn follow_does_not_move_when_the_box_is_already_visible() {
         let c = synth(60, 100, (10, 90, 12, 3));
@@ -921,12 +950,12 @@ mod tests {
             let c = cs.iter().find(|c| c.feature == cur.feature).unwrap();
             let lit = c.lit(cur.line, cur.end);
             assert_eq!(lit.len(), 1, "step {pos}: {cur:?}");
-            let (view, at) = ((c.width, 6), follow_scroll(c, &lit, (c.width, 6), (0, 0)));
+            let widest = c.boxes.iter().map(|b| b.w).max().unwrap();
+            let view = (widest + 3, 6);
+            let at = follow_scroll(c, &lit, view, (0, 0));
             let b = &c.boxes[lit[0]];
-            assert!(
-                b.row >= at.1 && b.row + b.h <= at.1 + view.1.max(b.h),
-                "{pos}"
-            );
+            assert!(b.row >= at.1 && b.row + b.h <= at.1 + view.1, "{pos}");
+            assert!(b.col >= at.0 && b.col + b.w <= at.0 + view.0, "{pos}");
         }
     }
 }
