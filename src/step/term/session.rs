@@ -6,10 +6,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::tty::Terminal;
 
-/// Alternate screen, hide the cursor, clear.
-pub const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[2J";
-/// Reset attributes, show the cursor, leave the alternate screen.
-pub const LEAVE: &str = "\x1b[0m\x1b[?25h\x1b[?1049l";
+/// Alternate screen, hide the cursor, autowrap off (a row that overflows
+/// must not wrap or scroll), clear.
+pub const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J";
+/// Reset attributes, show the cursor, autowrap on, leave the alternate screen.
+pub const LEAVE: &str = "\x1b[0m\x1b[?25h\x1b[?7h\x1b[?1049l";
 
 /// Run `f`, turning a panic into its message (`&str` or `String`, else
 /// `unknown`). The payload is dropped under its own guard, so a payload whose
@@ -159,6 +160,12 @@ pub fn session<T: Terminal + ?Sized>(
 mod tests {
     use super::super::fake::FakeTerminal;
     use super::*;
+
+    #[test]
+    fn enter_stops_autowrap_and_leave_restores_it_in_order() {
+        assert_eq!(ENTER, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J");
+        assert_eq!(LEAVE, "\x1b[0m\x1b[?25h\x1b[?7h\x1b[?1049l");
+    }
 
     const CANNOT: &str = "gloss step --view terminal cannot use the terminal (fake failure)\n";
 
