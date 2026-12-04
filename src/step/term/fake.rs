@@ -26,6 +26,11 @@ pub struct FakeTerminal {
     pub fail_raw: bool,
     pub fail_restore: bool,
     pub fail_write: bool,
+    pub fail_install: bool,
+    /// `Some((n, sig))`: once `n` reads have been made, `pending_signal` is `sig`.
+    pub signal_after: Option<(usize, i32)>,
+    /// How many times `read` was called.
+    pub reads: usize,
     /// `written.len()` when `restore` was called.
     pub restored_after: Option<usize>,
 }
@@ -43,6 +48,9 @@ impl FakeTerminal {
             fail_raw: false,
             fail_restore: false,
             fail_write: false,
+            fail_install: false,
+            signal_after: None,
+            reads: 0,
             restored_after: None,
         }
     }
@@ -102,6 +110,7 @@ impl Terminal for FakeTerminal {
     }
 
     fn read(&mut self, buf: &mut [u8]) -> Result<Read, String> {
+        self.reads += 1;
         match self.input.pop_front() {
             None | Some(Input::Eof) => Ok(Read::Eof),
             Some(Input::Timeout) => Ok(Read::Timeout),
@@ -120,6 +129,25 @@ impl Terminal for FakeTerminal {
         }
         self.written.extend_from_slice(bytes);
         Ok(())
+    }
+
+    fn install_signals(&mut self) -> Result<(), String> {
+        self.log.push("install signals".to_string());
+        if self.fail_install {
+            return Err(FAILURE.to_string());
+        }
+        Ok(())
+    }
+
+    fn pending_signal(&self) -> Option<i32> {
+        match self.signal_after {
+            Some((n, sig)) if self.reads >= n => Some(sig),
+            _ => None,
+        }
+    }
+
+    fn uninstall_signals(&mut self) {
+        self.log.push("uninstall signals".to_string());
     }
 }
 
@@ -167,6 +195,24 @@ mod tests {
         let mut t = FakeTerminal::new();
         t.write(b"ab").unwrap();
         assert_eq!(t.written, b"ab");
+    }
+
+    #[test]
+    fn the_fake_logs_signals_and_counts_reads_for_signal_after() {
+        let mut t = FakeTerminal::new();
+        t.signal_after = Some((2, 15));
+        t.install_signals().unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(t.pending_signal(), None);
+        let _ = t.read(&mut buf);
+        assert_eq!(t.pending_signal(), None);
+        let _ = t.read(&mut buf);
+        assert_eq!((t.reads, t.pending_signal()), (2, Some(15)));
+        t.uninstall_signals();
+        assert_eq!(t.log, ["install signals", "uninstall signals"]);
+        let mut t = FakeTerminal::new();
+        t.fail_install = true;
+        assert_eq!(t.install_signals(), Err("fake failure".to_string()));
     }
 
     #[test]

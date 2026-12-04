@@ -407,6 +407,16 @@ mod ordered {
             }
             self.inner.write(bytes)
         }
+        fn install_signals(&mut self) -> Result<(), String> {
+            self.ev.borrow_mut().push("install".into());
+            self.inner.install_signals()
+        }
+        fn pending_signal(&self) -> Option<i32> {
+            self.inner.pending_signal()
+        }
+        fn uninstall_signals(&mut self) {
+            self.ev.borrow_mut().push("uninstall".into());
+        }
     }
 
     /// An `err` that logs each finished line as `err:LINE`.

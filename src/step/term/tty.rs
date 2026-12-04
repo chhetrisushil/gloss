@@ -24,4 +24,9 @@ pub trait Terminal {
     fn size(&mut self) -> Option<(usize, usize)>;
     fn read(&mut self, buf: &mut [u8]) -> Result<Read, String>;
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
+    /// Catch SIGHUP, SIGINT and SIGTERM (P25); `uninstall_signals` puts the old handlers back.
+    fn install_signals(&mut self) -> Result<(), String>;
+    /// The first signal caught since `install_signals`.
+    fn pending_signal(&self) -> Option<i32>;
+    fn uninstall_signals(&mut self);
 }
