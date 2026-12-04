@@ -17,15 +17,98 @@ pub enum Effect {
 /// The longest number the jump prompt takes; more digits are ignored.
 const JUMP_DIGITS: usize = 12;
 
-#[derive(Default)]
+/// Speed `S` steps a second; each 0.1 s tick adds `S` and 10 buys a step (P14).
+const STEP_COST: u32 = 10;
+const SCROLL: (usize, usize) = (8, 4);
+
 pub struct App {
+    playing: bool,
+    speed: u32,
+    acc: u32,
+    follow: bool,
+    scroll: (usize, usize),
+    show_values: bool,
     help: bool,
     jump: Option<String>,
 }
 
+impl Default for App {
+    fn default() -> App {
+        App::new()
+    }
+}
+
 impl App {
     pub fn new() -> App {
-        App::default()
+        App {
+            playing: false,
+            speed: 5,
+            acc: 0,
+            follow: true,
+            scroll: (0, 0),
+            show_values: false,
+            help: false,
+            jump: None,
+        }
+    }
+
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn speed(&self) -> u32 {
+        self.speed
+    }
+
+    pub fn follow(&self) -> bool {
+        self.follow
+    }
+
+    pub fn scroll(&self) -> (usize, usize) {
+        self.scroll
+    }
+
+    pub fn show_values(&self) -> bool {
+        self.show_values
+    }
+
+    pub fn clamp_scroll(&mut self, max_col: usize, max_row: usize) {
+        self.scroll = (self.scroll.0.min(max_col), self.scroll.1.min(max_row));
+    }
+
+    /// Used by follow: the position the chart was scrolled to to show the box.
+    pub fn set_scroll_to(&mut self, col: usize, row: usize) {
+        self.scroll = (col, row);
+    }
+
+    /// One 0.1 s read timeout: plays a step when the accumulator reaches 10.
+    pub fn tick(&mut self, p: &mut Player) -> Result<Effect, String> {
+        if !self.playing {
+            return Ok(Effect::None);
+        }
+        self.acc += self.speed;
+        if self.acc < STEP_COST {
+            return Ok(Effect::None);
+        }
+        self.acc -= STEP_COST;
+        p.next()?;
+        self.playing = p.pos() < p.len();
+        Ok(Effect::Redraw)
+    }
+
+    fn scroll_by(&mut self, dx: isize, dy: isize) {
+        let at = |v: usize, d: isize, n: usize| {
+            if d < 0 {
+                v.saturating_sub(n)
+            } else {
+                v + d as usize * n
+            }
+        };
+        self.scroll = (
+            at(self.scroll.0, dx, SCROLL.0),
+            at(self.scroll.1, dy, SCROLL.1),
+        );
+        self.follow = false;
     }
 
     pub fn help(&self) -> bool {
@@ -74,6 +157,24 @@ impl App {
         match key {
             Key::Char(':') => self.jump = Some(String::new()),
             Key::Char('?') => self.help = true,
+            Key::Tab => self.show_values = !self.show_values,
+            Key::Char('f') => self.follow = true,
+            Key::Char('H') => self.scroll_by(-1, 0),
+            Key::Char('L') => self.scroll_by(1, 0),
+            Key::Char('K') => self.scroll_by(0, -1),
+            Key::Char('J') => self.scroll_by(0, 1),
+            Key::Char('+') => self.speed = (self.speed + 1).min(10),
+            Key::Char('-') => self.speed = (self.speed - 1).max(1),
+            Key::Char(' ') => {
+                if self.playing {
+                    self.playing = false;
+                } else {
+                    if p.pos() == p.len() {
+                        p.first()?;
+                    }
+                    (self.playing, self.acc) = (true, 0);
+                }
+            }
             Key::Char('q') => return Ok(Effect::Quit),
             Key::Char('n') | Key::Right => p.next()?,
             Key::Char('b') | Key::Left => p.back()?,
@@ -130,6 +231,100 @@ mod tests {
         assert_eq!(p.pos(), 3);
         a.key(Key::Left, &mut p).unwrap();
         assert_eq!(p.pos(), 2);
+    }
+
+    fn ticks(a: &mut App, p: &mut Player, n: usize) -> Vec<usize> {
+        (0..n)
+            .map(|_| {
+                a.tick(p).unwrap();
+                p.pos()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn speed_stays_between_one_and_ten() {
+        let (mut p, mut a) = (player(), App::new());
+        assert_eq!(a.speed(), 5);
+        for _ in 0..10 {
+            assert_eq!(a.key(Key::Char('+'), &mut p), Ok(Effect::Redraw));
+        }
+        assert_eq!(a.speed(), 10);
+        press(&mut a, &mut p, &[Key::Char('-'); 20]);
+        assert_eq!(a.speed(), 1);
+    }
+
+    #[test]
+    fn play_takes_a_step_per_the_accumulator() {
+        let (mut p, mut a) = (player(), App::new());
+        assert_eq!(a.tick(&mut p), Ok(Effect::None));
+        a.key(Key::Char(' '), &mut p).unwrap();
+        assert_eq!(ticks(&mut a, &mut p, 4), [0, 1, 1, 2]);
+        press(&mut a, &mut p, &[Key::Char('+'); 5]);
+        assert_eq!(ticks(&mut a, &mut p, 3), [3, 4, 5]);
+        press(&mut a, &mut p, &[Key::Char('-'); 9]);
+        p.goto(0).unwrap();
+        a.acc = 0;
+        let got = ticks(&mut a, &mut p, 10);
+        assert_eq!(got[..9], [0; 9]);
+        assert_eq!(got[9], 1);
+        assert_eq!(a.tick(&mut p), Ok(Effect::None));
+    }
+
+    #[test]
+    fn play_stops_at_the_last_step_and_space_there_restarts() {
+        let (mut p, mut a) = (player(), App::new());
+        press(&mut a, &mut p, &[Key::Char('+'); 5]);
+        p.goto(9).unwrap();
+        a.key(Key::Char(' '), &mut p).unwrap();
+        assert_eq!(a.tick(&mut p), Ok(Effect::Redraw));
+        assert_eq!((p.pos(), a.playing()), (10, false));
+        assert_eq!(a.tick(&mut p), Ok(Effect::None));
+        a.key(Key::Char(' '), &mut p).unwrap();
+        assert_eq!((p.pos(), a.playing()), (0, true));
+    }
+
+    #[test]
+    fn space_toggles_and_a_manual_move_keeps_playing() {
+        let (mut p, mut a) = (player(), App::new());
+        a.key(Key::Char(' '), &mut p).unwrap();
+        assert!(a.playing());
+        a.key(Key::Char('n'), &mut p).unwrap();
+        assert!(a.playing());
+        assert_eq!(a.key(Key::Char(' '), &mut p), Ok(Effect::Redraw));
+        assert!(!a.playing());
+    }
+
+    #[test]
+    fn scroll_keys_move_by_eight_and_four_and_turn_follow_off() {
+        let (mut p, mut a) = (player(), App::new());
+        assert!(a.follow());
+        for (k, want) in [
+            ('L', (8, 0)),
+            ('J', (8, 4)),
+            ('H', (0, 4)),
+            ('K', (0, 0)),
+            ('H', (0, 0)),
+        ] {
+            assert_eq!(a.key(Key::Char(k), &mut p), Ok(Effect::Redraw));
+            assert_eq!((a.scroll(), a.follow()), (want, false), "{k}");
+            a.follow = true;
+        }
+        a.follow = false;
+        a.key(Key::Char('f'), &mut p).unwrap();
+        assert!(a.follow());
+    }
+
+    #[test]
+    fn tab_flips_the_right_column_and_clamp_pulls_scroll_back() {
+        let (mut p, mut a) = (player(), App::new());
+        a.key(Key::Tab, &mut p).unwrap();
+        assert!(a.show_values());
+        a.key(Key::Tab, &mut p).unwrap();
+        assert!(!a.show_values());
+        a.set_scroll_to(50, 50);
+        a.clamp_scroll(10, 3);
+        assert_eq!(a.scroll(), (10, 3));
     }
 
     #[test]
