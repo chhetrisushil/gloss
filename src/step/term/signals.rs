@@ -76,6 +76,46 @@ fn takes_over(previous: usize) -> bool {
     previous != SIG_IGN
 }
 
+/// The handlers that were in place before `install`.
+pub(crate) struct Handlers {
+    saved: Vec<(i32, usize)>,
+}
+
+impl Handlers {
+    /// Catch the three signals and clear the flag. A signal that was ignored
+    /// stays ignored. If one cannot be set, those already set are put back.
+    pub(crate) fn install() -> Result<Handlers, String> {
+        clear();
+        let mut done = Handlers { saved: Vec::new() };
+        for sig in [SIGHUP, SIGINT, SIGTERM] {
+            // `signal` returns the old handler only after replacing it, so an
+            // ignored signal is live-handled for the instants before it is put
+            // back below (accepted, X18b).
+            let previous = match set_handler(sig, handler_address()) {
+                Ok(previous) => previous,
+                Err(why) => {
+                    done.uninstall();
+                    return Err(why);
+                }
+            };
+            if takes_over(previous) {
+                done.saved.push((sig, previous));
+            } else if let Err(why) = set_handler(sig, previous) {
+                done.uninstall();
+                return Err(why);
+            }
+        }
+        Ok(done)
+    }
+
+    /// Put the saved handlers back, last first.
+    pub(crate) fn uninstall(self) {
+        for (sig, previous) in self.saved.into_iter().rev() {
+            let _ = set_handler(sig, previous);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +202,27 @@ mod tests {
         assert_eq!(unsafe { raise(SIGHUP) }, 0);
         assert_eq!(pending(), Some(SIGHUP));
         assert_eq!(set_handler(SIGHUP, prev).unwrap(), handler_address());
+        clear();
+    }
+
+    #[test]
+    fn install_and_uninstall_round_trip_every_handler() {
+        let _g = lock();
+        let before: Vec<usize> = [SIGHUP, SIGINT, SIGTERM].map(current).to_vec();
+        on_signal(SIGINT);
+        let handlers = Handlers::install().unwrap();
+        assert_eq!(pending(), None, "install clears the flag");
+        for (sig, was) in [SIGHUP, SIGINT, SIGTERM].into_iter().zip(&before) {
+            let now = current(sig);
+            if takes_over(*was) {
+                assert_eq!(now, handler_address());
+            } else {
+                assert_eq!(now, SIG_IGN, "an ignored signal stays ignored");
+            }
+        }
+        handlers.uninstall();
+        let after: Vec<usize> = [SIGHUP, SIGINT, SIGTERM].map(current).to_vec();
+        assert_eq!(after, before);
         clear();
     }
 }
