@@ -19,8 +19,9 @@ const CASE_FILES: [&str; 9] = [
 ];
 
 /// The `main.gloss` of each case folder in `dir`, sorted; an error naming every problem: a
-/// plain file among the folders, a folder without `main.gloss` or `main.out`, a `main.*` file
-/// that is not part of a case, or `main.files` that is not a folder.
+/// plain file among the folders, a folder without `main.gloss` and `main.out` (`main.err`
+/// when `main.status` is 3, and then no run file), a `main.*` file that is not part of a case,
+/// or `main.files` that is not a folder.
 fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut mains = Vec::new();
     let mut problems = Vec::new();
@@ -30,9 +31,34 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
             problems.push(format!("{} is not a case folder", case.display()));
             continue;
         }
-        for needed in ["main.gloss", "main.out"] {
-            if !case.join(needed).is_file() {
-                problems.push(format!("{} has no {needed}", case.display()));
+        // A case that does not build (status 3) has its compile messages in `main.err` and
+        // nothing a run would use; any other case has the run's output in `main.out`.
+        let main = case.join("main.gloss");
+        let builds = !main.is_file() || case_status(&main) != 3;
+        let (needed, ignored): (&[&str], &[&str]) = if builds {
+            (&["main.gloss", "main.out"], &[])
+        } else {
+            (
+                &["main.gloss", "main.err"],
+                &[
+                    "main.out",
+                    "main.in",
+                    "main.args",
+                    "main.links",
+                    "main.allow",
+                    "main.tests.out",
+                    "main.files",
+                ],
+            )
+        };
+        for name in needed {
+            if !case.join(name).is_file() {
+                problems.push(format!("{} has no {name}", case.display()));
+            }
+        }
+        for name in ignored {
+            if case.join(name).exists() {
+                problems.push(format!("{} is ignored by a case with status 3", name));
             }
         }
         for item in std::fs::read_dir(&case).map_err(|e| e.to_string())? {
@@ -41,14 +67,25 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
             let known = if name == "main.files" {
                 path.is_dir()
             } else {
-                !name.starts_with("main.") || (CASE_FILES.contains(&name.as_str()) && path.is_file())
+                !name.starts_with("main.")
+                    || (CASE_FILES.contains(&name.as_str()) && path.is_file())
             };
             if !known {
                 problems.push(format!("{} is not part of a case", path.display()));
             }
         }
-        mains.push(case.join("main.gloss"));
+        mains.push(main);
     }
     mains.sort();
-    if problems.is_empty() { Ok(mains) } else { Err(problems.join("; ")) }
+    if problems.is_empty() {
+        Ok(mains)
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+/// The run's exit status a case expects: `main.status`, else 0.
+fn case_status(case: &Path) -> i32 {
+    let text = std::fs::read_to_string(case.with_extension("status")).unwrap_or_default();
+    text.trim().parse().unwrap_or(0)
 }

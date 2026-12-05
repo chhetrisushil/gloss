@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use super::cases::{left_behind, link_name, seed_files};
+use crate::ir::Module;
 use crate::irsim::{Faults, Files, run_with};
 use crate::lower::lower_units;
 use crate::program::folder::StdFolder;
@@ -20,8 +21,7 @@ include!(concat!(
 /// and the leak check, or its compile messages when it does not build, with what it expects.
 fn run_multi_case(case: &Path) -> Result<(), String> {
     let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
-    let status: i32 =
-        beside("status").map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
+    let status = case_status(case);
     let text = std::fs::read_to_string(case).unwrap();
     let folder = StdFolder::new(case.parent().unwrap());
     let (diagnostics, checked) = crate::check_files("main.gloss", &text, &folder);
@@ -40,6 +40,23 @@ fn run_multi_case(case: &Path) -> Result<(), String> {
         return Err(format!("{case:?}: builds, but main.status is 3"));
     }
     let module = lower_units(&checked.loaded, &checked.types).expect("lowers");
+    let args = case_lines(case, "args");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let input = beside("in").unwrap_or_default();
+    let out = beside("out").expect("every case has a main.out");
+    let want = (status, out, beside("err").unwrap_or_default());
+    run_module(case, &module, &input, &args, want)
+}
+
+/// Runs `module` with the case's seeded files and links, and compares what it left behind, its
+/// status, output and error, and the leak check, with `want`.
+fn run_module(
+    case: &Path,
+    module: &Module,
+    input: &[u8],
+    args: &[&str],
+    want: (i32, Vec<u8>, Vec<u8>),
+) -> Result<(), String> {
     let mut files = Files::default();
     let seeded = case.with_extension("files");
     if seeded.is_dir() {
@@ -47,22 +64,10 @@ fn run_multi_case(case: &Path) -> Result<(), String> {
     }
     let targets = case_lines(case, "links");
     files.links = targets.iter().map(|l| link_name(l).to_string()).collect();
-    let args = case_lines(case, "args");
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let input = beside("in").unwrap_or_default();
-    let o = run_with(
-        &module,
-        "_start",
-        &input,
-        &args,
-        Faults::default(),
-        &mut files,
-    );
+    let o = run_with(module, "_start", input, args, Faults::default(), &mut files);
     if let Err(problem) = compare_trees(&left_behind(&o.files, &targets), &expected_tree(case)) {
         return Err(format!("{case:?}: the files differ: {problem}"));
     }
-    let want = (status, beside("out").expect("every case has a main.out"));
-    let want = (want.0, want.1, beside("err").unwrap_or_default());
     let got = (o.status, o.stdout, o.stderr);
     if got != want {
         return Err(format!("{case:?}: got {got:?}, want {want:?}"));
