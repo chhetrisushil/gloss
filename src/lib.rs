@@ -16,6 +16,7 @@ pub mod lower;
 pub mod number;
 pub mod parser;
 pub mod permissions;
+pub mod program;
 pub mod runtime;
 pub mod source;
 pub mod step;
