@@ -230,12 +230,16 @@ pub fn check_units(loaded: &Loaded) -> CheckResult {
     }
     // Task 9 turns on bodies for every unit
     ctx.set_current(0);
+    let before = ctx.diags.len();
     let info = check_bodies(&mut ctx);
-    // A refused reference has its own message and no other on its line.
+    // Interim until Task 9: body checks resolve references themselves. A refused reference has
+    // its own message, so the body checks' messages on its line (unit 0) are dropped.
     let rejected = std::mem::take(&mut ctx.rejected);
+    let mut at = 0;
     ctx.diags.retain(|d| {
-        let unit = d.file.as_ref().map_or(0, |(i, _)| *i as usize);
-        !d.line.is_some_and(|l| rejected.contains(&(unit, l)))
+        at += 1;
+        let body = at > before && d.file.is_none();
+        !(body && d.line.is_some_and(|l| rejected.contains(&(0, l))))
     });
     let refused = std::mem::take(&mut ctx.refused);
     ctx.diags.extend(refused);
