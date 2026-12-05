@@ -389,6 +389,7 @@ const QUOTED_MULTI: &[MultiCase] = &[
 const ILLUSTRATIVE: &[&str] = &[
     "\"link.gloss\" is a link to a file outside the program's folder",
     "\"bad.gloss\" cannot be read: it is not text",
+    "\"real.gloss\" is the main file, which this program names \"link.gloss\"; write it that way",
     "this program has more than 1000 files",
     "this file has more than 1048575 lines, too many for a program in several files",
     "gloss trace does not handle programs in several files yet",
