@@ -122,6 +122,18 @@ impl Parser<'_> {
             return Ok(self.mk(line, K::Fact { fact, of }));
         }
         let kind = match self.peek() {
+            Some(Tok::Name(name))
+                if followed_by_of
+                    && matches!(self.peek_at(2), Some(Tok::File(_)))
+                    && self.peek_at(3) != Some(&Tok::Kw(Kw::With)) =>
+            {
+                let name = name.clone();
+                let Some(Tok::File(file)) = self.peek_at(2).cloned() else {
+                    unreachable!("checked above")
+                };
+                self.pos += 3;
+                K::InFile { name, file }
+            }
             Some(Tok::Name(name)) if followed_by_of => {
                 let field = name.clone();
                 self.pos += 2;
