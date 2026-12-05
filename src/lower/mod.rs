@@ -11,6 +11,8 @@ mod fix_tests;
 mod list;
 #[cfg(test)]
 mod memory_tests;
+#[cfg(test)]
+mod multi_tests;
 mod notes;
 mod nothing;
 mod path;
@@ -117,7 +119,6 @@ impl<'a> Context<'a> {
 pub(crate) struct Lowerer<'a> {
     pub module: &'a mut Module,
     pub mode: Mode,
-    #[allow(dead_code)] // read by the calls of the next branch
     pub cx: Context<'a>,
     pub src: &'a Source,
     pub program: &'a Program,
