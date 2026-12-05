@@ -61,14 +61,49 @@ fn features_named_alike_in_two_files_have_their_own_names() {
 }
 
 #[test]
+fn a_loop_variable_of_a_used_files_record_is_shown_by_its_bare_name() {
+    let d = "record Expense\n  name as text\n\nfeature count_rows\n  \
+             set xs to list of (Expense with name \"a\")\n  for each x in xs\n    show name of x\n";
+    let out = explain(MAIN, d);
+    assert!(
+        out.contains("\n  x: Expense, loop variable on line 6, at [rbp-"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_used_files_continued_and_entry_headers_carry_the_path() {
+    let out = explain(MAIN, D);
+    assert!(
+        out.contains("\nd.gloss line 4: feature count_rows (continued)\n"),
+        "{out}"
+    );
+    let entry = "\nd.gloss line 4: feature count_rows\n    push rbp\n";
+    assert!(out.contains(entry), "{out}");
+}
+
+#[test]
 fn a_types_name_in_the_listing_is_shown_in_its_own_file() {
     let out = explain(MAIN, D);
     assert!(
         out.contains("\n  e: Expense, created on line 5, at [rbp-"),
         "{out}"
     );
-    // A path shows only in a header, or in the name of a routine called.
+    // A path shows only in a P17 header or in the name of a routine (called or listed).
     for line in out.lines().filter(|l| l.contains(".gloss/")) {
-        assert!(line.trim_start().starts_with("call f_"), "{line}\n{out}");
+        let t = line.trim_start();
+        let routine = t.starts_with("call f_") || t.starts_with("routine f_");
+        assert!(routine, "{line}\n{out}");
+    }
+    for line in out.lines().filter(|l| l.contains("d.gloss")) {
+        let header = line.starts_with("feature ")
+            || line.starts_with("d.gloss line ")
+            || line.starts_with("failure ")
+            || line.starts_with("Explain ")
+            || line.trim_start().starts_with("call f_")
+            || line.contains("run count_rows of d.gloss")
+            // The runtime's own text naming the file in a failure message.
+            || line.contains("; \"d.gloss ");
+        assert!(header, "{line}\n{out}");
     }
 }
