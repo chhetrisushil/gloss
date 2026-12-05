@@ -4,17 +4,15 @@
 //! change does not rewrite every case). Run with `GLOSS_BLESS=1` to rewrite the `.out` files; the
 //! test then fails, so a bless run never passes silently.
 
+mod golden_support;
 mod run_support;
 
 use std::path::{Path, PathBuf};
 
+use golden_support::blessing;
 use run_support::TempDir;
 
 include!("explain_sweep.inc");
-
-fn blessing() -> bool {
-    std::env::var_os("GLOSS_BLESS").is_some_and(|v| v == "1")
-}
 
 fn cases() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/explain_cases");

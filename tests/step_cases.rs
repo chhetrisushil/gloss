@@ -4,19 +4,17 @@
 //! (an empty file will do to start): bless only rewrites an existing one, and the sweep rejects
 //! a case without it.
 
+mod golden_support;
 mod run_support;
 mod step_support;
 
 use std::path::{Path, PathBuf};
 
+use golden_support::blessing;
 use run_support::TempDir;
 use step_support::timeline_of;
 
 include!("step_sweep.inc");
-
-fn blessing() -> bool {
-    std::env::var_os("GLOSS_BLESS").is_some_and(|v| v == "1")
-}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")

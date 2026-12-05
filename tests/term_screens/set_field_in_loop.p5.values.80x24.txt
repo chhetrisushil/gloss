@@ -1,0 +1,24 @@
+step 5 of 6 | line 8: amount of e becomes 12 | paused
+┌ source ──────────────────────────────┐┌ values ──────────────────────────────┐
+│   1 record Expense                   ││expenses = …th name "Food", amount 12)│
+│   2   name as text                   ││e = Expense with name "Food", amount …│
+│   3   amount as number               ││                                      │
+│   4                                  ││                                      │
+│   5 feature start                    ││                                      │
+│   6   set expenses to list of (Expen…││                                      │
+│   7   for each e in expenses         ││                                      │
+│>  8     set amount of e to 12        ││                                      │
+│   9   show expenses                  ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+┌ calls ───────────────────────────────┐┌ output ──────────────────────────────┐
+│> start                               ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘│                                      │
+┌ condition ───────────────────────────┐│                                      │
+│no condition yet                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+n/b step  o over  u out  g/G ends  : jump  space play  +/- speed  ? help  q quit
