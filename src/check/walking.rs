@@ -44,8 +44,8 @@ fn restructures(kind: &StmtKind) -> Option<&str> {
             target: Target::Var(name),
             ..
         }
-        | StmtKind::Clear(name, _)
-        | StmtKind::Load(name, _)
+        | StmtKind::Clear(name, None)
+        | StmtKind::Load(name, None)
         | StmtKind::Set {
             target: Target::Var(name),
             ..
@@ -200,7 +200,7 @@ fn changes_walked(kind: &StmtKind, walked: &PathKey, aliases: &Walking) -> bool 
         | StmtKind::Multiply { target, .. }
         | StmtKind::Divide { target, .. } => conflicts(target, false, walked, aliases),
         StmtKind::Append { target, .. } => conflicts(target, true, walked, aliases),
-        StmtKind::Clear(name, _) | StmtKind::Load(name, _) => {
+        StmtKind::Clear(name, None) | StmtKind::Load(name, None) => {
             conflicts(&Target::Var(name.clone()), false, walked, aliases)
         }
         _ => false,

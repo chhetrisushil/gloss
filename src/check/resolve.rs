@@ -228,6 +228,18 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The key of the table `name` as written in unit `unit`, with no message: `None` when its
+    /// `of FILE` is refused or no such table is there.
+    pub fn table_key(&self, unit: usize, name: &str, file: Option<&str>) -> Option<String> {
+        let at = match file {
+            None => unit,
+            Some(p) => self.unit_used(unit, p)?,
+        };
+        let there = &self.units[at];
+        let found = there.program.tables().any(|t| t.name == name);
+        found.then(|| key(there.path.as_deref(), name))
+    }
+
     /// The table `name` as written in the current file, with no `of FILE` or after the checks
     /// of P11 (reported once). A missing table in the current file gives `None` with no message.
     pub fn table_of(&mut self, name: &str, file: Option<&str>, line: u32) -> Option<Ty> {

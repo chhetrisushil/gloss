@@ -170,7 +170,10 @@ impl Walk<'_, '_> {
     fn target_ty(&mut self, line: Line, target: &Target) -> Ty {
         let program = self.ctx.program;
         match target {
-            Target::InFile { .. } => Ty::Error,
+            Target::InFile { name, file } => self
+                .ctx
+                .table_of(name, Some(file), line)
+                .unwrap_or(Ty::Error),
             Target::Var(name) => {
                 if let Some(t) = self.vars.get(name) {
                     return t.clone();
@@ -422,8 +425,7 @@ impl Walk<'_, '_> {
             StmtKind::Load(name, Some(file))
             | StmtKind::Save(name, Some(file))
             | StmtKind::Clear(name, Some(file)) => {
-                // Interim: a table of another file is reported by `names` until built.
-                self.ctx.resolve_table(name, Some(file), stmt.line);
+                self.ctx.table_of(name, Some(file), stmt.line);
             }
             StmtKind::Load(name, None)
             | StmtKind::Save(name, None)

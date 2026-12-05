@@ -35,6 +35,14 @@ pub fn check_mutation(ctx: &mut Ctx, inputs: &[(String, Ty)], body: &[Stmt]) {
     Mutation { ctx, inputs }.stmts(body, &mut Vec::new());
 }
 
+/// The target a path of fields and items starts from.
+fn root_of(t: &Target) -> &Target {
+    match t {
+        Target::Field { of, .. } | Target::Item { of, .. } => root_of(of),
+        other => other,
+    }
+}
+
 /// The variable a statement changes, and whether it replaces the whole variable.
 ///
 /// This gives the root of the target, not its path, on purpose: `protect` only asks whether
@@ -48,10 +56,12 @@ fn changed(kind: &StmtKind) -> Option<(&str, bool)> {
         | StmtKind::Add { target, .. }
         | StmtKind::Subtract { target, .. }
         | StmtKind::Multiply { target, .. }
-        | StmtKind::Divide { target, .. } => {
-            Some((target.root(), matches!(target, Target::Var(_))))
+        | StmtKind::Divide { target, .. }
+        | StmtKind::Append { target, .. } => {
+            // A table of another file is no local name.
+            let local = !matches!(root_of(target), Target::InFile { .. });
+            local.then(|| (target.root(), matches!(target, Target::Var(_))))
         }
-        StmtKind::Append { target, .. } => Some((target.root(), matches!(target, Target::Var(_)))),
         StmtKind::Ask { into, .. } => Some((into, true)),
         _ => None,
     }
