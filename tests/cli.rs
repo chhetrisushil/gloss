@@ -1356,3 +1356,100 @@ fn the_not_built_yet_line_is_gone() {
         assert!(!err.contains("not built yet"), "{err}");
     }
 }
+
+const USING: &str = "use \"r.gloss\"\nfeature start\n  run f of r.gloss\n";
+const USED: &str = "feature f\n  show 1\n";
+
+/// A program in two files, in a folder of its own; the main file is the one returned.
+fn two_files(tag: &str, main: &str, used: &str) -> TempFile {
+    let p = temp_named(tag, "main.gloss", main);
+    std::fs::write(p.with_file_name("r.gloss"), used).unwrap();
+    p
+}
+
+#[test]
+fn build_reads_used_files() {
+    let p = two_files("multibuild", USING, USED);
+    let (code, out, err) = gloss(&["build", p.to_str().unwrap()]);
+    // Lowering does not handle several files yet (X4); the next task turns this into `Built main`.
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (3, "", "programs in several files are not built yet.\n")
+    );
+}
+
+#[test]
+fn an_error_in_a_used_file_is_shown_with_its_path() {
+    let p = two_files("multierr", USING, "feature f\n  show nope\n");
+    let (code, _, err) = gloss(&["build", p.to_str().unwrap()]);
+    assert_eq!(code, 3);
+    assert!(err.contains("r.gloss line 2: "), "{err}");
+}
+
+#[test]
+fn format_formats_one_file_and_opens_no_other() {
+    let text = "use \"gone.gloss\"\n\nfeature start\n  show 1\n";
+    let p = temp_named("multifmt", "main.gloss", text);
+    let (code, out, err) = gloss(&["format", p.to_str().unwrap()]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (0, "main.gloss is already formatted\n", "")
+    );
+}
+
+#[test]
+fn trace_flowchart_and_step_refuse_programs_in_several_files() {
+    let p = two_files("multirefuse", USING, USED);
+    let path = p.to_str().unwrap();
+    let before = leftovers(&p);
+    for (args, word) in [
+        (vec!["trace", path], "trace"),
+        (vec!["flowchart", path], "flowchart"),
+        (vec!["step", path, "--view", "terminal"], "step"),
+        (vec!["step", path, "--view", "web"], "step"),
+    ] {
+        let (code, out, err) = gloss(&args);
+        let said = format!("gloss {word} does not handle programs in several files yet\n");
+        assert_eq!((code, out.as_str(), err.as_str()), (3, "", said.as_str()));
+    }
+    assert_eq!(leftovers(&p), before);
+}
+
+#[test]
+fn a_used_file_with_an_error_shows_the_error_not_the_refusal() {
+    let p = two_files("multirefuse2", USING, "feature f\n  show nope\n");
+    let path = p.to_str().unwrap();
+    for args in [vec!["trace", path], vec!["flowchart", path]] {
+        let (code, _, err) = gloss(&args);
+        assert_eq!(code, 3);
+        assert!(err.contains("r.gloss line 2: "), "{err}");
+        assert!(!err.contains("several files"), "{err}");
+    }
+}
+
+#[test]
+fn test_and_explain_say_several_files_are_not_built_yet() {
+    let main = format!("{USING}\ntest \"t\"\n  show 1\n");
+    let p = two_files("multitest", &main, USED);
+    for command in ["test", "explain"] {
+        let (code, _, err) = gloss(&[command, p.to_str().unwrap()]);
+        assert_eq!(code, 3, "{command}");
+        let stops = err.ends_with("programs in several files are not built yet.\n");
+        assert!(stops || err.contains("Linux only"), "{err}");
+    }
+}
+
+#[test]
+fn a_bare_file_name_means_the_current_folder() {
+    let p = two_files("multicwd", USING, USED);
+    let o = Command::new(env!("CARGO_BIN_EXE_gloss"))
+        .args(["flowchart", "main.gloss"])
+        .current_dir(p.parent().unwrap())
+        .output()
+        .unwrap();
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert_eq!(
+        err,
+        "gloss flowchart does not handle programs in several files yet\n"
+    );
+}
