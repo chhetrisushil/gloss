@@ -430,6 +430,41 @@ mod tests {
         assert_eq!(p.pos(), 0);
     }
 
+    /// Section 11 of the language spec lists the keys in one bullet, each in backticks. Every
+    /// listed key does something here, and a listed name this test cannot map fails it, so the
+    /// spec and the code cannot drift apart.
+    #[test]
+    fn every_key_the_spec_lists_is_handled() {
+        let spec = include_str!("../../../spec/v0.md");
+        let bullet = spec
+            .lines()
+            .find(|l| l.starts_with("- The terminal view's keys:"))
+            .expect("the keys bullet");
+        let tokens: Vec<&str> = bullet.split('`').skip(1).step_by(2).collect();
+        assert_eq!(tokens.len(), 25, "{tokens:?}");
+        for token in tokens {
+            let (key, in_jump) = match token {
+                "→" => (Key::Right, false),
+                "←" => (Key::Left, false),
+                "Enter" => (Key::Enter, true),
+                "Backspace" => (Key::Backspace, true),
+                "Esc" => (Key::Esc, true),
+                "Tab" => (Key::Tab, false),
+                "space" => (Key::Char(' '), false),
+                "Ctrl-C" | "Ctrl-D" => (Key::Interrupt, false),
+                one if one.chars().count() == 1 => (Key::Char(one.chars().next().unwrap()), false),
+                other => panic!("the spec lists `{other}`, which this test cannot map"),
+            };
+            let (mut p, mut a) = (player(), App::new());
+            p.goto(3).unwrap();
+            if in_jump {
+                a.key(Key::Char(':'), &mut p).unwrap();
+            }
+            let effect = a.key(key, &mut p).unwrap();
+            assert_ne!(effect, Effect::None, "`{token}` does nothing");
+        }
+    }
+
     #[test]
     fn a_failing_move_is_an_error_for_the_loop() {
         let mut t = timeline();
