@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn keys_in_one_read_cause_one_redraw() {
-        // X7: "nnq" would quit at once; the one-read case is "nn" then a timeout.
+        // X7: "nnq" would quit at once; the one-read case is "nn" then end of input.
         let mut t = FakeTerminal::new().with_input(vec![bytes("nn"), Input::Eof]);
         assert_eq!(go(&mut t), Ok(0));
         assert_eq!(t.log, ["size", "size"]);
@@ -133,6 +133,11 @@ mod tests {
         let mut t = FakeTerminal::new()
             .with_input(vec![bytes("q")])
             .with_size(0, 5);
+        go(&mut t).unwrap();
+        assert!(written(&t).contains("\x1b[24;1H"));
+        let mut t = FakeTerminal::new()
+            .with_input(vec![bytes("q")])
+            .with_size(5, 0);
         go(&mut t).unwrap();
         assert!(written(&t).contains("\x1b[24;1H"));
     }
@@ -195,6 +200,8 @@ mod tests {
         let last = &out[out.rfind("\x1b[1;1H").unwrap()..];
         assert!(last.contains("paused") && last.contains("step 10 of 10"));
         assert!(!out.contains("step 11"));
+        // The first draw, "+++++", " ", then one frame per step taken (5 to 10).
+        assert_eq!(out.matches("\x1b[1;1H").count(), 8);
     }
 
     #[test]
@@ -233,6 +240,47 @@ mod tests {
             go(&mut t),
             Err("gloss step: cannot use the terminal (fake failure)".to_string())
         );
+    }
+
+    #[test]
+    fn a_signal_on_a_bytes_read_ends_the_loop_with_no_redraw() {
+        let input = vec![bytes("n"), bytes("n"), Input::Panic];
+        let mut t = FakeTerminal::new().with_input(input);
+        t.signal_after = Some((2, 15));
+        assert_eq!(go(&mut t), Ok(0));
+        assert_eq!(t.reads, 2);
+        assert_eq!(t.log, ["size", "size"]);
+    }
+
+    #[test]
+    fn a_read_error_is_reported_as_an_error_text() {
+        let mut t = FakeTerminal::new();
+        t.fail_read = true;
+        assert_eq!(
+            go(&mut t),
+            Err("gloss step: cannot use the terminal (fake failure)".to_string())
+        );
+    }
+
+    #[test]
+    fn colour_on_writes_the_colour_codes() {
+        let mut t = FakeTerminal::new().with_input(vec![bytes("q")]);
+        run_loop(&mut t, &mut viewer(), true).unwrap();
+        assert!(written(&t).contains("\x1b[1;36m"));
+    }
+
+    #[test]
+    fn a_write_error_in_a_redraw_is_status_three_after_the_restore() {
+        let mut t = FakeTerminal::new().with_input(vec![bytes("n")]);
+        t.fail_write_after = Some(1); // ENTER and the first frame, then fail
+        let mut err = Vec::new();
+        let status = session(&mut t, &mut err, |t| run_loop(t, &mut viewer(), true));
+        assert_eq!(status, 3);
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "gloss step: cannot use the terminal (fake failure)\n"
+        );
+        assert_eq!(t.log, RESTORED);
     }
 
     #[test]
