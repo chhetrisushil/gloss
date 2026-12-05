@@ -8,8 +8,9 @@ use std::process::Command;
 use std::sync::LazyLock;
 
 use gloss::parser::parse_stmts_str;
+use gloss::program::folder::MemFolder;
 use gloss::source::Source;
-use gloss::{check_source, format_source, parse_source};
+use gloss::{check_files, check_source, format_source, parse_source};
 use run_support::{DEADLINE, TempDir, run_limited, run_within, skip};
 
 static SPEC: LazyLock<String> = LazyLock::new(|| include_str!("../spec/v0.md").to_string());
@@ -53,7 +54,8 @@ fn blocks_in(markdown: &str) -> Vec<String> {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Class {
-    Future,
+    /// A program in several files: the main file, checked with its used files.
+    Multi,
     Program,
     Top,
     Snippet,
@@ -63,7 +65,7 @@ fn classify(block: &str) -> Class {
     let first = block.lines().next().unwrap_or("");
     let top_starts = ["record ", "table ", "feature ", "test ", "note "];
     if block.contains("use \"") {
-        Class::Future
+        Class::Multi
     } else if block.contains("feature start") {
         Class::Program
     } else if first == "note" || top_starts.iter().any(|s| first.starts_with(s)) {
@@ -72,6 +74,19 @@ fn classify(block: &str) -> Class {
         Class::Snippet
     }
 }
+
+/// The files section 16's program uses, as they would sit in its folder.
+const SECTION_16_FILES: &[(&str, &str)] = &[
+    (
+        "data.gloss",
+        "record Expense\n  amount as number\n\ntable expenses of Expense in \"expenses.csv\"\n",
+    ),
+    (
+        "reports.gloss",
+        "feature print_report\n  show 1\n\nfeature monthly_total\n  needs kind as text\n  give 1\n",
+    ),
+    ("billing/reports.gloss", "feature print_invoice\n  show 1\n"),
+];
 
 /// First lines of program blocks that show a warning on purpose; none do today.
 const INTENTIONAL_WARNINGS: &[&str] = &[];
@@ -107,7 +122,12 @@ fn check_block(index: usize, block: &str, class: Class) {
     let first = block.lines().next().unwrap_or("");
     let name = format!("spec block {index} ({class:?}, first line {first:?})");
     match class {
-        Class::Future => {}
+        Class::Multi => {
+            let folder = MemFolder::new(SECTION_16_FILES);
+            let (diags, _) = check_files("main.gloss", block, &folder);
+            assert!(diags.is_empty(), "{name}: diagnostics: {diags:?}");
+            assert_formats_to_itself(&name, block);
+        }
         Class::Program => {
             let diags = check_source(block);
             let warnings: Vec<_> = diags.iter().filter(|d| !d.is_error()).collect();
@@ -152,8 +172,10 @@ fn every_spec_example_compiles() {
         "only {} gloss blocks found",
         blocks.len()
     );
-    // [future, program, top, snippet]: adding or removing an example must
-    // update these numbers deliberately.
+    // [multi, program, top, snippet]: adding or removing an example must
+    // update these numbers deliberately. Section 16's block used to be `Future`
+    // (never compiled); it is now a program in several files that is checked with
+    // `SECTION_16_FILES`, so the first count is still 1 and now means something.
     assert_eq!(counts, [1, 8, 4, 2], "blocks per class");
 }
 
