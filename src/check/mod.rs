@@ -224,7 +224,10 @@ pub fn check(program: &Program, src: &Source) -> CheckResult {
 /// Runs every check pass over a program's files; `types` is `Some` only when no errors were found.
 pub fn check_units(loaded: &Loaded) -> CheckResult {
     let mut ctx = Ctx::new(loaded);
-    names::check_program(&mut ctx);
+    for i in 0..loaded.units.len() {
+        ctx.set_current(i);
+        names::check_program(&mut ctx);
+    }
     // Task 9 turns on bodies for every unit
     ctx.set_current(0);
     let info = check_bodies(&mut ctx);

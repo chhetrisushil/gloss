@@ -98,17 +98,15 @@ fn of_file_references(ctx: &mut Ctx) {
     lines.dedup();
     for line in lines {
         let msg = "of FILE is not built yet";
-        ctx.diags.push(Diagnostic::error(ctx.src, line, msg));
+        ctx.diags.push(ctx.error(line, msg));
     }
 }
 
 pub fn check_program(ctx: &mut Ctx) {
-    for u in &ctx.program.uses {
-        let msg = "programs in several files are not built yet";
-        ctx.diags.push(Diagnostic::error(ctx.src, u.line, msg));
-    }
     of_file_references(ctx);
-    start_rules(ctx);
+    if ctx.current == 0 {
+        start_rules(ctx);
+    }
     program_names(ctx);
     fields(ctx);
     input_names(ctx);
@@ -127,7 +125,7 @@ fn start_rules(ctx: &mut Ctx) {
         Some(f) => {
             if let Some(n) = f.needs.first() {
                 let msg = "start cannot have a needs line; it is where the program begins";
-                ctx.diags.push(Diagnostic::error(ctx.src, n.line, msg));
+                ctx.diags.push(ctx.error(n.line, msg));
             }
         }
     }
@@ -163,7 +161,7 @@ fn program_names(ctx: &mut Ctx) {
         } else {
             continue;
         };
-        ctx.diags.push(Diagnostic::error(ctx.src, line, problem));
+        ctx.diags.push(ctx.error(line, problem));
     }
 }
 
@@ -182,7 +180,7 @@ fn input_names(ctx: &mut Ctx) {
     for need in ctx.program.features().flat_map(|f| &f.needs) {
         if let Some(noun) = ctx.declared_as(&need.name) {
             let msg = format!("{} is {noun}; an input cannot reuse its name", need.name);
-            ctx.diags.push(Diagnostic::error(ctx.src, need.line, msg));
+            ctx.diags.push(ctx.error(need.line, msg));
         }
     }
 }
@@ -195,10 +193,10 @@ fn fields(ctx: &mut Ctx) {
             let first = by_lower.get(&f.name.to_lowercase()).copied();
             if seen.insert(&f.name, f.line).is_some() {
                 let msg = format!("{} already has a field named {}", r.name, f.name);
-                ctx.diags.push(Diagnostic::error(ctx.src, f.line, msg));
+                ctx.diags.push(ctx.error(f.line, msg));
             } else if let Some(other) = first {
                 let msg = format!("{} and {other} differ only in case; rename one", f.name);
-                ctx.diags.push(Diagnostic::error(ctx.src, f.line, msg));
+                ctx.diags.push(ctx.error(f.line, msg));
             }
             by_lower.entry(f.name.to_lowercase()).or_insert(&f.name);
         }
@@ -210,7 +208,7 @@ fn test_titles(ctx: &mut Ctx) {
     for t in ctx.program.tests() {
         if let Some(first) = seen.get(t.title.as_str()) {
             let msg = format!("Another test already has this title (line {first})");
-            ctx.diags.push(Diagnostic::error(ctx.src, t.line, msg));
+            ctx.diags.push(ctx.error(t.line, msg));
         } else {
             seen.insert(&t.title, t.line);
         }
@@ -308,11 +306,11 @@ fn table_files(ctx: &mut Ctx) {
                     "{} and {other} differ only in case; on some systems they are the same file",
                     t.path
                 );
-                ctx.diags.push(Diagnostic::warning(ctx.src, t.line, msg));
+                ctx.diags.push(ctx.warning(t.line, msg));
             }
             continue;
         };
-        ctx.diags.push(Diagnostic::error(ctx.src, t.line, problem));
+        ctx.diags.push(ctx.error(t.line, problem));
     }
 }
 
@@ -334,7 +332,7 @@ fn unknown_records(ctx: &mut Ctx) {
         if known.iter().any(|k| k == name) {
             continue;
         }
-        let mut d = Diagnostic::error(ctx.src, line, format!("There is no record named {name}"));
+        let mut d = ctx.error(line, format!("There is no record named {name}"));
         if let Some(s) = similar::nearest(name, known.iter().copied()) {
             d = d.suggest(s);
         }
@@ -401,7 +399,7 @@ fn self_holding(ctx: &mut Ctx) {
         let msg = format!(
             "{n} as {s} would make every {l} hold another {l} forever. Write {n} as {s} or nothing, or children as list of {s}"
         );
-        ctx.diags.push(Diagnostic::error(ctx.src, f.line, msg));
+        ctx.diags.push(ctx.error(f.line, msg));
     }
 }
 
@@ -430,7 +428,7 @@ fn flat_tables(ctx: &mut Ctx) {
                 "{n} cannot be a table: {field} of {} is {what}, and a table file holds only numbers, text and truth. Keep {n} in a list instead",
                 r.name
             );
-            ctx.diags.push(Diagnostic::error(ctx.src, t.line, msg));
+            ctx.diags.push(ctx.error(t.line, msg));
         }
     }
 }
@@ -507,12 +505,36 @@ mod tests {
         ));
     }
 
+    fn files(main: &str, files: &[(&str, &str)]) -> Vec<String> {
+        let folder = crate::program::folder::MemFolder::new(files);
+        let (ds, _) = crate::check_files("main.gloss", main, &folder);
+        ds.iter().map(|d| d.render()).collect()
+    }
+
     #[test]
-    fn a_use_line_is_not_built_yet() {
-        let p = "use \"a.gloss\"\nfeature start\n  show 1\n";
+    fn the_same_name_in_two_files_is_fine() {
+        let main = "use \"a.gloss\"\nfeature total\n  give 1\nfeature start\n  show total\n";
+        let a = "feature total\n  give 2\n";
+        assert_eq!(files(main, &[("a.gloss", a)]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_duplicate_within_a_file_is_still_an_error() {
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let a = "feature f\n  show 1\nfeature f\n  show 2\n";
         assert_eq!(
-            diags(p),
-            ["line 1: use \"a.gloss\". programs in several files are not built yet."]
+            files(main, &[("a.gloss", a)]),
+            ["a.gloss line 3: feature f. f is already used on line 1 for a feature."]
+        );
+    }
+
+    #[test]
+    fn start_in_a_used_file_is_not_the_main_start() {
+        let main = "use \"a.gloss\"\nfeature other\n  show 1\n";
+        let a = "feature f\n  show 1\n";
+        assert_eq!(
+            files(main, &[("a.gloss", a)]),
+            ["This program has no feature start, so it has nowhere to begin."]
         );
     }
 
