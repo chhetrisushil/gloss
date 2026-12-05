@@ -18,6 +18,9 @@ fn is_path(c: char) -> bool {
 /// When a file name starts at `start`, the end of it, `.gloss` included.
 fn file_end(text: &str, start: usize) -> Option<usize> {
     let rest = &text[start..];
+    if !rest.starts_with(|c: char| is_path(c) || c == '/') {
+        return None;
+    }
     let run = rest
         .find(|c: char| !(is_path(c) || c == '/'))
         .unwrap_or(rest.len());

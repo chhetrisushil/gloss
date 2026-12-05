@@ -168,6 +168,11 @@ impl Parser<'_> {
         }
         let name = self.parse_name(verb)?;
         if let Some(file) = self.eat_of_file() {
+            if !top && verb == "append" {
+                return Err(self.err(format!(
+                    "append cannot add to a part of {name} of {file}; only a whole table of another file can be appended to"
+                )));
+            }
             if !top || verb != "append" {
                 return Err(self.err(format!(
                     "{verb} cannot change {name} of {file}; only append adds to a table in another file"
@@ -447,7 +452,17 @@ mod tests {
                 )
             );
         }
-        assert!(perr("append x to a of t of r.gloss").contains("only append"));
+        for src in [
+            "append x to a of t of r.gloss",
+            "append x to item 1 of t of r.gloss",
+        ] {
+            assert_eq!(
+                perr(src),
+                format!(
+                    "line 1: {src}. append cannot add to a part of t of r.gloss; only a whole table of another file can be appended to."
+                )
+            );
+        }
     }
 
     #[test]
