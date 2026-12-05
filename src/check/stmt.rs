@@ -381,7 +381,8 @@ impl Walk<'_, '_> {
                 let at = (stmt.line, feature.as_str(), file.as_deref());
                 let ty = super::combine::call_type(self.ctx, self.results, at, &args, vars);
                 if self.ctx.diags.len() == kept {
-                    super::features::check_run(self.ctx, stmt.line, feature, inputs, &ty);
+                    let written = super::features::written(feature, file.as_deref());
+                    super::features::check_run(self.ctx, stmt.line, &written, inputs, &ty);
                 }
             }
             StmtKind::If {

@@ -367,6 +367,92 @@ mod tests {
         assert!(info.features.contains_key("a.gloss/f"));
     }
 
+    fn lines(main: &str, files: &[(&str, &str)]) -> Vec<String> {
+        let result = checked(main, files);
+        result.diagnostics.iter().map(Diagnostic::render).collect()
+    }
+
+    const PRINT: &str = "feature print\n  needs n as number\n  show n\n";
+
+    #[test]
+    fn run_of_another_file_checks_its_inputs() {
+        let main = "use \"r.gloss\"\nfeature start\n  run print of r.gloss with \"x\"\n";
+        assert_eq!(
+            lines(main, &[("r.gloss", PRINT)]),
+            [
+                "line 3: run print of r.gloss with \"x\". The input n of print of r.gloss is a number; \"x\" is text."
+            ]
+        );
+        let main = "use \"r.gloss\"\nfeature start\n  run print of r.gloss\n";
+        assert_eq!(
+            lines(main, &[("r.gloss", PRINT)]),
+            ["line 3: run print of r.gloss. print of r.gloss needs 1 input: n; this call gives 0."]
+        );
+    }
+
+    #[test]
+    fn a_call_of_another_file_has_its_result_type() {
+        let m = "feature double\n  needs n as number\n  give n * 2\n";
+        let main =
+            "use \"m.gloss\"\nfeature start\n  set n to double of m.gloss with 2\n  show n + 1\n";
+        assert_eq!(lines(main, &[("m.gloss", m)]), [] as [&str; 0]);
+        let main = "use \"m.gloss\"\nfeature start\n  set n to double of m.gloss with 2\n  show n + \"x\"\n";
+        let got = lines(main, &[("m.gloss", m)]);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("needs numbers on both sides"), "{got:?}");
+    }
+
+    #[test]
+    fn a_bare_feature_of_another_file() {
+        let t = "feature total\n  give 4\nfeature two\n  needs n as number\n  give n\n";
+        let main = "use \"t.gloss\"\nfeature start\n  show total of t.gloss + 1\n";
+        assert_eq!(lines(main, &[("t.gloss", t)]), [] as [&str; 0]);
+        let main = "use \"t.gloss\"\nfeature start\n  show two of t.gloss\n";
+        assert_eq!(
+            lines(main, &[("t.gloss", t)]),
+            [
+                "line 3: show two of t.gloss. two of t.gloss needs 1 input: n, as in two of t.gloss with ...."
+            ]
+        );
+    }
+
+    #[test]
+    fn features_in_two_files_may_call_each_other() {
+        let a = "use \"main.gloss\"\nfeature ping\n  needs n as number\n  if n is 0\n    give 0\n  give pong of main.gloss with n - 1\n";
+        let main = "use \"a.gloss\"\nfeature pong\n  needs n as number\n  if n is 0\n    give 1\n  give ping of a.gloss with n - 1\nfeature start\n  show (pong with 3)\n";
+        assert_eq!(lines(main, &[("a.gloss", a)]), [] as [&str; 0]);
+        let a = "use \"main.gloss\"\nfeature ping\n  needs n as number\n  give pong of main.gloss with n\n";
+        let main = "use \"a.gloss\"\nfeature pong\n  needs n as number\n  give ping of a.gloss with n\nfeature start\n  show (pong with 3)\n";
+        let got = lines(main, &[("a.gloss", a)]);
+        assert_eq!(
+            got,
+            [
+                "line 2: feature pong. cannot work out what pong gives; add a give that does not call pong.",
+                "a.gloss line 2: feature ping. cannot work out what ping gives; add a give that does not call ping."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_feature_result_inferred_across_files() {
+        let a = "use \"b.gloss\"\nfeature f\n  give g of b.gloss\n";
+        let b = "feature g\n  give \"x\"\n";
+        let main = "use \"a.gloss\"\nfeature start\n  set n to f of a.gloss\n  show n + 1\n";
+        let got = lines(main, &[("a.gloss", a), ("b.gloss", b)]);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("needs numbers on both sides"), "{got:?}");
+    }
+
+    #[test]
+    fn two_features_named_alike_with_different_results() {
+        let t = "feature total\n  give \"text\"\n";
+        let main = "use \"t.gloss\"\nfeature total\n  give 5\nfeature start\n  show total + 1\n  show total of t.gloss + 1\n  show (total is 5)\n  show (total of t.gloss is \"text\")\n";
+        let got = lines(main, &[("t.gloss", t)]);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("line 6:"), "{got:?}");
+        assert!(got[0].contains("needs numbers on both sides"), "{got:?}");
+    }
+
     #[test]
     fn check_units_of_one_unit_is_check() {
         let text = "feature start\n  show nope\n";

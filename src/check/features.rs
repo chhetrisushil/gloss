@@ -91,6 +91,14 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
     results
 }
 
+/// The text a reference to a feature is written as: `NAME`, or `NAME of FILE`.
+pub fn written(feature: &str, file: Option<&str>) -> String {
+    match file {
+        None => feature.to_string(),
+        Some(file) => format!("{feature} of {file}"),
+    }
+}
+
 /// The key of a feature named in file `from`, written with `file` or not, when it names a used
 /// file or this one. No message: the checks of P11 word a refusal.
 fn feature_key(ctx: &Ctx, from: usize, name: &str, file: Option<&str>) -> Option<String> {

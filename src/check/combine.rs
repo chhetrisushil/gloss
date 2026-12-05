@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use super::expr::{Env, needs_a_type, report, report_at, ty_of, type_of_loose, type_value};
 use super::narrow;
+use super::resolve::What;
 use super::types::fits;
 use super::{Ctx, Ty, similar};
 use crate::ast::print;
@@ -154,16 +155,17 @@ pub fn call_type(
     vars: &BTreeMap<String, Ty>,
 ) -> Ty {
     let program = ctx.program;
-    if let Some(file) = file {
-        // Interim: a feature of another file is not typed yet. A refused reference is said once.
-        ctx.resolve_feature(feature, Some(file), line);
-        return Ty::Error;
-    }
-    let Some(decl) = ctx.feature(feature) else {
+    // A refusal of `of FILE` has its own message, said once, so a refused call is silent here.
+    let Some((key, decl)) = ctx.feature_of(What::Feature, feature, file, line) else {
+        if file.is_some() {
+            return Ty::Error;
+        }
         let near = similar::nearest(feature, program.features().map(|f| f.name.as_str()));
         let msg = format!("There is no feature named {feature}");
         return report_at(ctx, line, msg, near);
     };
+    let feature = ctx.shown(&key);
+    let feature = feature.as_str();
     let input_names: Vec<&str> = decl.needs.iter().map(|n| n.name.as_str()).collect();
     if decl.needs.len() != args.len() {
         let msg = format!(
@@ -198,7 +200,7 @@ pub fn call_type(
             ctx.mark_boxed(arg, got, &want);
         }
     }
-    match results.get(&ctx.own_key(feature)) {
+    match results.get(&key) {
         Some(ty) => {
             ctx.pending += usize::from(*ty == Ty::Error);
             ty.clone()

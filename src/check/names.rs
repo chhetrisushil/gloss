@@ -137,17 +137,16 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
 }
 
 /// Resolves every `of FILE` reference of the current file (P11) and warns of a `use` that no
-/// reference names. Interim: a reference that resolves is still "not built yet", once a line.
+/// reference names. Interim: a record or table that resolves is still "not built yet", once a line.
 fn file_references(ctx: &mut Ctx) {
     let mut refs = file_refs(ctx.program);
     refs.sort_by(|a, b| (a.line, &a.file, &a.name).cmp(&(b.line, &b.file, &b.name)));
     refs.dedup_by(|a, b| (a.line, &a.file, &a.name, a.what) == (b.line, &b.file, &b.name, b.what));
     let mut open: Vec<u32> = Vec::new();
     for r in &refs {
-        if ctx
-            .resolve(r.what, &r.name, Some(&r.file), r.line)
-            .is_some()
-        {
+        // A feature of another file is typed by the body checks; the rest is not built yet.
+        let found = ctx.resolve(r.what, &r.name, Some(&r.file), r.line);
+        if found.is_some_and(|k| ctx.feature_by_key(&k).is_none()) {
             open.push(r.line);
         }
     }
@@ -534,10 +533,8 @@ mod tests {
     }
 
     #[test]
-    fn of_file_is_not_built_yet_on_each_form_that_resolves() {
+    fn of_file_is_not_built_yet_on_each_record_and_table_form_that_resolves() {
         for (src, line) in [
-            ("feature start\n  run go of a.gloss\n", 2),
-            ("feature start\n  set t to f of a.gloss with 1\n", 2),
             ("feature start\n  set e to E of a.gloss with x 1\n", 2),
             ("feature start\n  set e to empty list of E of a.gloss\n", 2),
             ("feature start\n  needs e as E of a.gloss\n  show 1\n", 2),
@@ -546,13 +543,10 @@ mod tests {
                 "feature start\n  needs e as list of list of E of a.gloss\n  show 1\n",
                 2,
             ),
-            ("feature start\n  show 1 + (f of a.gloss with 2)\n", 2),
             (
                 "feature start\n  set es to list of (E of a.gloss with x 1)\n",
                 2,
             ),
-            ("test \"t\"\n  run go of a.gloss\n", 2),
-            ("feature start\n  show total of a.gloss\n", 2),
             ("feature start\n  show count of t of a.gloss\n", 2),
             ("feature start\n  for each e in t of a.gloss\n    skip\n", 2),
             ("feature start\n  append 1 to t of a.gloss\n", 2),
@@ -560,7 +554,6 @@ mod tests {
                 "feature start\n  set n to 1\n  append n to t of a.gloss\n",
                 3,
             ),
-            ("test \"t\"\n  expect f of a.gloss is 1\n", 2),
             ("feature start\n  load t of a.gloss\n", 2),
             ("feature start\n  save t of a.gloss\n", 2),
             ("feature start\n  clear t of a.gloss\n", 2),
@@ -576,6 +569,19 @@ mod tests {
                     && d.ends_with("of FILE is not built yet.")),
                 "{src}: {ds:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_feature_of_a_used_file_is_not_reported_as_not_built() {
+        for src in [
+            "feature start\n  run go of a.gloss\n",
+            "feature start\n  set t to f of a.gloss with 1\n  show t\n",
+            "feature start\n  show total of a.gloss\n",
+            "feature start\n  show 1\ntest \"t\"\n  expect (f of a.gloss with 1) is 1\n",
+        ] {
+            let ds = in_a(&format!("use \"a.gloss\"\n{src}"));
+            assert_eq!(ds, [] as [&str; 0], "{src}");
         }
     }
 
@@ -655,7 +661,6 @@ mod tests {
         assert_eq!(
             in_a(main),
             [
-                "line 3: show total of a.gloss. of FILE is not built yet.",
                 "line 4: show t of a.gloss. of FILE is not built yet.",
                 "line 5: show totl of a.gloss. There is no feature or table named totl in a.gloss. Did you mean total?",
             ]
@@ -741,13 +746,10 @@ mod tests {
         let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
         let a = "use \"main.gloss\"\nfeature f\n  run start of main.gloss\n";
         let got = files(main, &[("a.gloss", a)]);
-        assert!(
-            got.contains(
-                &"a.gloss line 3: run start of main.gloss. of FILE is not built yet.".to_string()
-            ),
-            "{got:?}"
+        assert_eq!(
+            got,
+            ["line 1: warning: use \"a.gloss\". \"a.gloss\" is used but nothing from it is named."]
         );
-        assert!(!got.iter().any(|d| d.contains("is this file")), "{got:?}");
     }
 
     #[test]
