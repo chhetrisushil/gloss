@@ -1,0 +1,11 @@
+use "one.gloss"
+
+feature total
+  needs n as number
+  give n + 100
+
+feature both
+  needs n as number
+  set mine to total with n
+  set theirs to total of one.gloss with n
+  give mine + theirs

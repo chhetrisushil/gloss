@@ -1,0 +1,5 @@
+use "a/b/c.gloss"
+
+feature through
+  set v to bottom of a/b/c.gloss
+  give v + 1

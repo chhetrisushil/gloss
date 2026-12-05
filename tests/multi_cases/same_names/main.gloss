@@ -1,0 +1,13 @@
+use "one.gloss"
+use "two/two.gloss"
+
+feature total
+  needs n as number
+  give n + 1
+
+feature start
+  set a to total with 5
+  set b to total of one.gloss with 5
+  set c to total of two/two.gloss with 5
+  set d to both of two/two.gloss with 5
+  show a, " ", b, " ", c, " ", d

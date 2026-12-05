@@ -1,0 +1,7 @@
+use "a/top.gloss"
+use "a/b/c.gloss"
+
+feature start
+  set x to bottom of a/b/c.gloss
+  set y to through of a/top.gloss
+  show x, " ", y
