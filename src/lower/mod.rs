@@ -625,6 +625,13 @@ fn lower_program(
             module.descs.iter().position(done).map(|i| i as u32)
         })
         .collect();
+    if loaded.units.len() > 1 {
+        let paths: Vec<&str> = loaded.units[1..]
+            .iter()
+            .map(|u| u.path.as_deref().unwrap_or_default())
+            .collect();
+        runtime::add_err_file(&mut module, &paths);
+    }
     size_stack_checks(&mut module);
     let backend = match mode {
         Mode::Real => runtime::Backend::Real,

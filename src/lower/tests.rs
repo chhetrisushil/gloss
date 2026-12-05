@@ -1788,3 +1788,33 @@ fn a_recursive_feature_that_changes_a_record_keeps_a_small_frame() {
     let deepen = m.functions.iter().find(|f| f.name == "f_deepen").unwrap();
     assert!(deepen.slots <= 6, "{} slots", deepen.slots);
 }
+
+#[test]
+fn a_single_file_build_has_the_runtime_routines_it_had() {
+    let text = "feature start\n  set n to 0\n  show 6 / n\n";
+    let names = [
+        "f_start",
+        "permissions_text",
+        "tables_init",
+        "fail_end",
+        "err_text",
+        "write_all",
+        "write_loop",
+        "fail_begin",
+        "err_int",
+        "flush",
+        "out_text",
+        "out_bytes",
+        "buf_bytes",
+        "out_number",
+        "number_format",
+        "_start",
+        "args_check",
+        "stack_init",
+        "stack_limit",
+        "heap_init",
+    ];
+    let m = lowered(text).unwrap();
+    let got: Vec<&str> = m.functions.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(got, names);
+}
