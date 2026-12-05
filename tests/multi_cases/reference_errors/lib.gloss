@@ -1,0 +1,7 @@
+record Item
+  name as text
+
+table items of Item in "items.csv"
+
+feature helper
+  show "helped"
