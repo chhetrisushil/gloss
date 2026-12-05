@@ -1,4 +1,4 @@
-use crate::chars::unshowable;
+use crate::chars::spell_invisible;
 use crate::source::Source;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +20,19 @@ pub struct Diagnostic {
 
 /// The most characters of a source line a rendered message repeats.
 const MAX_ECHO: usize = 200;
+
+/// `text` as echoed in a message: cut at `MAX_ECHO` characters, ending in "…", with every
+/// character that cannot be seen written as `\u{XXXX}`.
+pub(crate) fn echoed(text: &str) -> String {
+    let mut chars = text.chars();
+    let kept: String = chars.by_ref().take(MAX_ECHO).collect();
+    let kept = spell_invisible(&kept);
+    if chars.next().is_some() {
+        format!("{kept}…")
+    } else {
+        kept
+    }
+}
 
 impl Diagnostic {
     fn at(severity: Severity, src: &Source, line: u32, problem: impl Into<String>) -> Self {
@@ -70,23 +83,7 @@ impl Diagnostic {
     /// The source line as echoed in a message: cut at `MAX_ECHO` characters, ending in "…".
     /// Every character that cannot be seen is written as `\u{XXXX}`.
     fn echoed_line(&self) -> String {
-        let mut chars = self.source_line.chars();
-        let kept: String = chars
-            .by_ref()
-            .take(MAX_ECHO)
-            .map(|c| {
-                if unshowable(c) {
-                    format!("\\u{{{:04X}}}", c as u32)
-                } else {
-                    c.to_string()
-                }
-            })
-            .collect();
-        if chars.next().is_some() {
-            format!("{kept}…")
-        } else {
-            kept
-        }
+        echoed(&self.source_line)
     }
 
     pub fn render(&self) -> String {

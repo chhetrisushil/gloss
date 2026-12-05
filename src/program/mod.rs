@@ -3,6 +3,7 @@
 pub mod path;
 
 /// The key of `name` in the file at `path`; `None` is the main file, whose keys are bare names.
+/// `shown` reads a key's path as everything before its last `/`, so names must never contain `/`.
 pub fn key(path: Option<&str>, name: &str) -> String {
     match path {
         None => name.to_string(),
@@ -12,7 +13,8 @@ pub fn key(path: Option<&str>, name: &str) -> String {
 
 /// A key as a message shows it: `NAME` for a name in file `here` (`None` is the main file),
 /// `NAME of PATH` for a name in another file. A key without `/` belongs to the main file,
-/// whose own path is `main`.
+/// whose own path is `main`. A key's path is everything before its last `/`; this relies on
+/// names never containing `/` (paths may).
 pub fn shown(key: &str, here: Option<&str>, main: &str) -> String {
     let (path, name) = match key.rsplit_once('/') {
         Some((path, name)) => (path, name),

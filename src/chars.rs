@@ -42,3 +42,13 @@ pub fn unshowable(c: char) -> bool {
     let within = |ranges: &[(u32, u32)]| ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&code));
     c.is_control() || within(INVISIBLE) || within(SPACES)
 }
+
+/// `text` with each invisible character written `\u{XXXX}`, so the text in a message cannot
+/// reorder or hide anything (M2-R30).
+pub fn spell_invisible(text: &str) -> String {
+    let spell = |c: char| match unshowable(c) {
+        true => format!("\\u{{{:04X}}}", c as u32),
+        false => c.to_string(),
+    };
+    text.chars().map(spell).collect()
+}
