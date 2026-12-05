@@ -185,6 +185,16 @@ mod tests {
     }
 
     #[test]
+    fn restored_after_counts_the_bytes_written_before_the_restore() {
+        let mut t = FakeTerminal::new();
+        t.write(b"abc").unwrap();
+        t.restore("saved:1").unwrap();
+        t.write(b"de").unwrap();
+        assert_eq!(t.restored_after, Some(3));
+        assert_eq!(t.written, b"abcde");
+    }
+
+    #[test]
     fn failure_switches_fail_only_their_call() {
         let mut t = FakeTerminal::new();
         t.fail_save = true;

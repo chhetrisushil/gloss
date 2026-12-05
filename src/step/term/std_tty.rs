@@ -59,6 +59,10 @@ impl Stty {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let why = match out.status.signal() {
                 Some(n) => format!("killed by signal {n}"),
+                None if stderr.trim().is_empty() => match out.status.code() {
+                    Some(n) => format!("exit status {n}"),
+                    None => "failed".to_string(),
+                },
                 None => stderr.trim().to_string(),
             };
             Err(format!(
@@ -71,13 +75,13 @@ impl Stty {
     }
 }
 
-/// The terminal of this process.
 // A zero-byte read faster than this is not a real timeout (a real one takes
 // about 100 ms).
 const QUICK: Duration = Duration::from_millis(10);
 // This many quick zero reads in a row mean the input has gone (R4).
 const QUICK_LIMIT: u32 = 50;
 
+/// The terminal of this process.
 pub struct StdTerminal {
     stty: Stty,
     /// The standard input given to `stty` (inherited, so it acts on the terminal).
@@ -212,6 +216,16 @@ mod tests {
         };
         let e = s.run(&["-g"], Stdio::null()).unwrap_err();
         assert!(e.starts_with("stty -g failed: "), "{e}");
+    }
+
+    #[test]
+    fn a_failure_with_no_stderr_gives_the_exit_status() {
+        // `false` exits with 1 and prints nothing.
+        let s = Stty {
+            program: "false".into(),
+        };
+        let e = s.run(&["-g"], Stdio::null()).unwrap_err();
+        assert_eq!(e, "false -g failed: exit status 1");
     }
 
     #[test]

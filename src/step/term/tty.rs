@@ -19,14 +19,18 @@ pub trait Terminal {
     fn save(&mut self) -> Result<String, String>;
     /// Raw mode (`stty raw -echo min 0 time 1`, P3).
     fn raw(&mut self) -> Result<(), String>;
+    /// Puts back the settings `save` returned.
     fn restore(&mut self, saved: &str) -> Result<(), String>;
     /// `(columns, rows)`.
     fn size(&mut self) -> Option<(usize, usize)>;
+    /// Reads up to `buf.len()` bytes, waiting at most the read timeout (P3).
     fn read(&mut self, buf: &mut [u8]) -> Result<Read, String>;
+    /// Writes every byte to the terminal and flushes.
     fn write(&mut self, bytes: &[u8]) -> Result<(), String>;
     /// Catch SIGHUP, SIGINT and SIGTERM (P25); `uninstall_signals` puts the old handlers back.
     fn install_signals(&mut self) -> Result<(), String>;
     /// The first signal caught since `install_signals`.
     fn pending_signal(&self) -> Option<i32>;
+    /// Puts the handlers from before `install_signals` back.
     fn uninstall_signals(&mut self);
 }
