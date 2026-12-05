@@ -89,3 +89,8 @@ fn case_status(case: &Path) -> i32 {
     let text = std::fs::read_to_string(case.with_extension("status")).unwrap_or_default();
     text.trim().parse().unwrap_or(0)
 }
+
+/// The exit status `gloss test` gives for its output: 1 when a test failed, else 0.
+fn tests_status(out: &[u8]) -> i32 {
+    i32::from(!String::from_utf8_lossy(out).contains(", 0 failed\n"))
+}

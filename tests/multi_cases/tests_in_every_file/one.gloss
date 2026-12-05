@@ -1,0 +1,13 @@
+use "deep/deep.gloss"
+
+record Row
+  name as text
+
+table rows of Row in "rows.csv"
+
+test "the table starts empty"
+  expect count of rows is 0
+
+test "the deep file answers"
+  set a to answer of deep/deep.gloss
+  expect a is 42

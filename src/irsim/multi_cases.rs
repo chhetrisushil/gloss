@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::cases::{left_behind, link_name, seed_files};
 use crate::ir::Module;
 use crate::irsim::{Faults, Files, run_with};
-use crate::lower::lower_units;
+use crate::lower::{lower_tests_units, lower_units};
 use crate::program::folder::StdFolder;
 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run_sweep.inc"));
@@ -45,7 +45,13 @@ fn run_multi_case(case: &Path) -> Result<(), String> {
     let input = beside("in").unwrap_or_default();
     let out = beside("out").expect("every case has a main.out");
     let want = (status, out, beside("err").unwrap_or_default());
-    run_module(case, &module, &input, &args, want)
+    run_module(case, &module, &input, &args, want)?;
+    let Some(tests) = beside("tests.out") else {
+        return Ok(());
+    };
+    let module = lower_tests_units(&checked.loaded, &checked.types).expect("lowers");
+    let want = (tests_status(&tests), tests, Vec::new());
+    run_module(case, &module, b"", &[], want)
 }
 
 /// Runs `module` with the case's seeded files and links, and compares what it left behind, its

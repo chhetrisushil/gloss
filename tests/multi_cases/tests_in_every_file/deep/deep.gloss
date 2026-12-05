@@ -1,0 +1,6 @@
+feature answer
+  give 42
+
+test "the answer is 42"
+  set a to answer
+  expect a is 42

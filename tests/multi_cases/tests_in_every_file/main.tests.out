@@ -1,0 +1,11 @@
+pass  main sees the table of one
+pass  main calls the file without tests
+
+one.gloss:
+pass  the table starts empty
+pass  the deep file answers
+
+deep/deep.gloss:
+pass  the answer is 42
+
+5 passed, 0 failed

@@ -1,0 +1,14 @@
+use "one.gloss"
+use "plain.gloss"
+
+feature start
+  set n to twice of plain.gloss with 4
+  show n
+  show count of rows of one.gloss
+
+test "main sees the table of one"
+  expect count of rows of one.gloss is 0
+
+test "main calls the file without tests"
+  set n to twice of plain.gloss with 5
+  expect n is 10

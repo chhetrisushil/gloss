@@ -175,5 +175,24 @@ fn every_multi_case_builds_and_runs() {
                 "{name}"
             );
         }
+        if let Some(want) = beside("tests.out") {
+            let tests = checked
+                .test_executable()
+                .unwrap_or_else(|d| panic!("{}", d.render()));
+            if let Some(ran) = run_in_work(&case, name, tests, &[]) {
+                let want = (tests_status(&want), want, Vec::new());
+                assert_eq!(
+                    ran.unwrap_or_else(|e| panic!("{name}: {e}")),
+                    want,
+                    "{name} tests"
+                );
+            }
+        }
     }
+}
+
+#[test]
+fn the_tests_status_follows_the_summary() {
+    assert_eq!(tests_status(b"pass  a\n\n1 passed, 0 failed\n"), 0);
+    assert_eq!(tests_status(b"fail  a\n\n0 passed, 1 failed\n"), 1);
 }
