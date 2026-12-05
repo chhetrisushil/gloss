@@ -431,8 +431,9 @@ mod tests {
     }
 
     /// Section 11 of the language spec lists the keys in one bullet, each in backticks. Every
-    /// listed key does something here, and a listed name this test cannot map fails it, so the
-    /// spec and the code cannot drift apart.
+    /// listed key acts (its effect is not `None`), a listed name this test cannot map fails,
+    /// and every printable ASCII key the bullet does not list is ignored. It does not check
+    /// what each key does; the navigation tests do.
     #[test]
     fn every_key_the_spec_lists_is_handled() {
         let spec = include_str!("../../../spec/v0.md");
@@ -442,6 +443,14 @@ mod tests {
             .expect("the keys bullet");
         let tokens: Vec<&str> = bullet.split('`').skip(1).step_by(2).collect();
         assert_eq!(tokens.len(), 25, "{tokens:?}");
+        for c in ' '..='~' {
+            let listed = tokens.contains(&c.to_string().as_str()) || c == ' ';
+            if !listed {
+                let (mut p, mut a) = (player(), App::new());
+                p.goto(3).unwrap();
+                assert_eq!(a.key(Key::Char(c), &mut p), Ok(Effect::None), "`{c}`");
+            }
+        }
         for token in tokens {
             let (key, in_jump) = match token {
                 "→" => (Key::Right, false),

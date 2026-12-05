@@ -1240,7 +1240,7 @@ fn a_failed_stty_is_a_refusal() {
         (
             3,
             "",
-            "gloss step --view terminal cannot use the terminal (fake failure)\n"
+            "gloss step: cannot use the terminal (fake failure)\n"
         )
     );
 }

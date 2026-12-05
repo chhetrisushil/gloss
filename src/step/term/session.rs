@@ -60,10 +60,7 @@ pub fn session<T: Terminal + ?Sized>(
     let saved = match guard(|| term.save()) {
         Ok(Ok(saved)) => saved,
         Ok(Err(why)) => {
-            let _ = writeln!(
-                err,
-                "gloss step --view terminal cannot use the terminal ({why})"
-            );
+            let _ = writeln!(err, "gloss step: cannot use the terminal ({why})");
             return 3;
         }
         Err(msg) => {
@@ -76,17 +73,13 @@ pub fn session<T: Terminal + ?Sized>(
         if let Err(why) = term.install_signals() {
             return (
                 3,
-                Some(format!(
-                    "gloss step --view terminal cannot use the terminal ({why})"
-                )),
+                Some(format!("gloss step: cannot use the terminal ({why})")),
             );
         }
         if let Err(why) = term.raw() {
             return (
                 3,
-                Some(format!(
-                    "gloss step --view terminal cannot use the terminal ({why})"
-                )),
+                Some(format!("gloss step: cannot use the terminal ({why})")),
             );
         }
         // Set before the write: a partial write of `ENTER` still needs `LEAVE`.
@@ -167,7 +160,7 @@ mod tests {
         assert_eq!(LEAVE, "\x1b[0m\x1b[?25h\x1b[?7h\x1b[?1049l");
     }
 
-    const CANNOT: &str = "gloss step --view terminal cannot use the terminal (fake failure)\n";
+    const CANNOT: &str = "gloss step: cannot use the terminal (fake failure)\n";
 
     fn run(
         t: &mut FakeTerminal,
@@ -592,7 +585,7 @@ mod ordered {
                 "install",
                 "restore",
                 "uninstall",
-                "err:gloss step --view terminal cannot use the terminal (fake failure)"
+                "err:gloss step: cannot use the terminal (fake failure)"
             ]
         );
         assert!(!ran && written.is_empty());
@@ -671,7 +664,7 @@ mod ordered {
                 "raw",
                 "restore",
                 "uninstall",
-                "err:gloss step --view terminal cannot use the terminal (fake failure)"
+                "err:gloss step: cannot use the terminal (fake failure)"
             ]
         );
         assert!(written.is_empty());
