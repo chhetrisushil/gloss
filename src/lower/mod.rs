@@ -126,7 +126,6 @@ pub(crate) struct Lowerer<'a> {
     pub mode: Mode,
     pub cx: Context<'a>,
     pub src: &'a Source,
-    pub program: &'a Program,
     pub called: Vec<String>,
     pub body: Vec<Inst>,
     pub types: &'a TypeInfo,
@@ -303,7 +302,6 @@ impl<'a> Lowerer<'a> {
             mode,
             cx,
             src: cx.src(),
-            program: cx.program(),
             called: Vec::new(),
             body: vec![Inst::Enter(slots.len() as u32)],
             types,
@@ -608,11 +606,13 @@ fn lower_program(
     }
     module
         .functions
-        .push(table::tables_init(program, &mut called, mode));
-    module.table_records = program
+        .push(table::tables_init(context, &mut called, mode));
+    module.table_records = context
         .tables()
-        .map(|t| {
-            let done = |d: &crate::ir::Desc| matches!(d, crate::ir::Desc::Record { name, .. } if *name == t.record);
+        .into_iter()
+        .map(|(u, t)| {
+            let record = context.record_key(u, &t.record, t.record_file.as_deref());
+            let done = |d: &crate::ir::Desc| matches!(d, crate::ir::Desc::Record { name, .. } if *name == record);
             module.descs.iter().position(done).map(|i| i as u32)
         })
         .collect();

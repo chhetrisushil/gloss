@@ -1,11 +1,40 @@
 //! Tables in memory: `Global::Tables` holds the address of a block of two words per table,
-//! in declaration order: the table's list, then its loaded flag; a test build adds a third,
-//! the table's pretend file.
-use super::{Lowerer, Mode};
-use crate::ast::program::Program;
-use crate::ast::stmt::Target;
+//! of every file, in load order and then declaration order: the table's list, then its loaded
+//! flag; a test build adds a third, the table's pretend file.
+use super::{Context, Lowerer, Mode};
+use crate::ast::program::TableDecl;
+use crate::check::Ty;
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Data, Function, Global, Inst, Reg};
+use crate::program::load::unit_used;
+
+impl<'a> Context<'a> {
+    /// Every table of the program, with the file it is declared in, in slot order.
+    pub fn tables(&self) -> Vec<(usize, &'a TableDecl)> {
+        let units: &'a [crate::program::load::Unit] = self.units;
+        let each = units.iter().enumerate();
+        each.flat_map(|(u, unit)| unit.program.tables().map(move |t| (u, t)))
+            .collect()
+    }
+
+    /// The slot of the table `name` written in the file being lowered, with `file` after it or
+    /// not.
+    pub fn table_slot_of(&self, name: &str, file: Option<&str>) -> Option<usize> {
+        let at = match file {
+            None => self.unit,
+            Some(p) => unit_used(self.units, self.main, self.unit, p)?,
+        };
+        let same = |(u, t): &(usize, &TableDecl)| *u == at && t.name == name;
+        self.tables().iter().position(same)
+    }
+
+    /// The type of the list that holds the rows of the table in slot `index`.
+    pub fn table_rows_ty(&self, index: usize) -> Ty {
+        let (unit, table) = self.tables()[index];
+        let record = self.record_key(unit, &table.record, table.record_file.as_deref());
+        Ty::List(Box::new(Ty::Record(record)))
+    }
+}
 
 /// The size in bytes of one table's entry in the block: 16 in a real or trace build; a test build
 /// adds the pretend file (`runtime::ENTRY_BYTES`).
@@ -67,10 +96,20 @@ pub fn save_names(path: &str) -> Result<SaveNames, String> {
 /// A table's list starts with room for this many rows, as `list of` does.
 const ROOM: i64 = 4;
 
-impl Lowerer<'_> {
-    /// The index of the table `name`, when it names one; a variable never reuses a table's name.
+impl<'a> Lowerer<'a> {
+    /// The index of the table `name` of the file being lowered, when it names one; a variable
+    /// never reuses a table's name.
     pub fn table_index(&self, name: &str) -> Option<usize> {
-        self.program.tables().position(|t| t.name == name)
+        self.cx.table_slot_of(name, None)
+    }
+
+    /// The table `index`, and the key of the record it holds.
+    fn table_decl(&self, index: usize) -> (&'a TableDecl, String) {
+        let (unit, table) = self.cx.tables()[index];
+        let record = self
+            .cx
+            .record_key(unit, &table.record, table.record_file.as_deref());
+        (table, record)
     }
 
     /// Puts the list of table `index` in `a`.
@@ -115,14 +154,8 @@ impl Lowerer<'_> {
             from: Reg::B,
         });
         self.emit(Inst::LoadSlot(Reg::A, old));
-        self.release_old(&Target::Var(
-            self.program
-                .tables()
-                .nth(index)
-                .expect("a table")
-                .name
-                .clone(),
-        ));
+        let ty = self.cx.table_rows_ty(index);
+        self.release_old_ty(&ty);
     }
 
     /// `clear t`: a new empty list replaces the table's (a list a caller copied earlier keeps
@@ -143,11 +176,7 @@ impl Lowerer<'_> {
     /// form as compile-time texts. Only when it has read the whole file is the list stored as
     /// the table's, and the loaded flag set; a failure ends the program before that.
     pub fn read_table(&mut self, index: usize) -> Result<(), Diagnostic> {
-        let table = self
-            .program
-            .tables()
-            .nth(index)
-            .expect("a table of that index");
+        let (table, record) = self.table_decl(index);
         check_table_path(&table.path)
             .map_err(|message| Diagnostic::error(self.src, self.line, &message))?;
         let pretend = self.mode == Mode::Test;
@@ -158,7 +187,7 @@ impl Lowerer<'_> {
             self.push_text(&[table.path.as_bytes(), b"\0"].concat());
         }
         self.push_text(crate::permissions::display_name(&table.path).as_bytes());
-        let desc = self.record_desc(&table.record);
+        let desc = self.record_desc(&record);
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::Const(Reg::A, i64::from(self.line)));
@@ -179,11 +208,7 @@ impl Lowerer<'_> {
     /// failure 8 (the flag is always 1) and no file: `pretend_save` takes the table's index,
     /// the list, the descriptor and the line, and keeps the CSV text as the pretend file.
     pub fn save_table(&mut self, index: usize) -> Result<(), Diagnostic> {
-        let table = self
-            .program
-            .tables()
-            .nth(index)
-            .expect("a table of that index");
+        let (table, record) = self.table_decl(index);
         if self.mode == Mode::Test {
             check_table_path(&table.path)
                 .map_err(|message| Diagnostic::error(self.src, self.line, &message))?;
@@ -191,7 +216,7 @@ impl Lowerer<'_> {
             self.emit(Inst::Push(Reg::A));
             self.load_table(index);
             self.emit(Inst::Push(Reg::A));
-            let desc = self.record_desc(&table.record);
+            let desc = self.record_desc(&record);
             self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
             self.emit(Inst::Push(Reg::A));
             self.emit(Inst::Const(Reg::A, i64::from(self.line)));
@@ -220,7 +245,7 @@ impl Lowerer<'_> {
         self.emit(Inst::JumpIf(Cond::Eq, unloaded));
         self.load_table(index);
         self.emit(Inst::Push(Reg::A));
-        let desc = self.record_desc(&table.record);
+        let desc = self.record_desc(&record);
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
         let shown = |s: &str| crate::permissions::display_name(s).into_bytes();
@@ -255,8 +280,8 @@ impl Lowerer<'_> {
 /// `tables_init`: allocates the block, gives each table a new empty list and a loaded flag of 0
 /// (a fresh block is zeroed), or of 1 in a test build, where every table starts cleared.
 /// A program with no tables allocates nothing. Slot 1 is the block.
-pub fn tables_init(program: &Program, called: &mut Vec<String>, mode: Mode) -> Function {
-    let n = program.tables().count() as i32;
+pub fn tables_init(context: Context, called: &mut Vec<String>, mode: Mode) -> Function {
+    let n = context.tables().len() as i32;
     let mut body = vec![Inst::Enter(1)];
     if n > 0 {
         for name in ["alloc", "list_new"] {

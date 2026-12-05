@@ -12,7 +12,7 @@ use crate::ir::{Inst, Reg};
 /// with the slot's address in `a`.
 pub enum Place {
     Slot(u32),
-    Table(String),
+    Table(usize),
     Memory,
 }
 
@@ -36,7 +36,14 @@ impl Lowerer<'_> {
         self.work_out(positions)?;
         match target {
             Target::Var(name) if self.table_index(name).is_some() => {
-                Ok((Place::Table(name.clone()), None))
+                Ok((Place::Table(self.table_index(name).expect("a table")), None))
+            }
+            Target::InFile { name, file } => {
+                let index = self.cx.table_slot_of(name, Some(file));
+                Ok((
+                    Place::Table(index.expect("the checker found the table")),
+                    None,
+                ))
             }
             // A change through a loop variable goes through the walked path, each step made
             // unique, to the current item's slot (P11).
@@ -62,7 +69,6 @@ impl Lowerer<'_> {
                 self.emit(Inst::AddImm(Reg::A, offset));
                 Ok((Place::Memory, index))
             }
-            Target::InFile { .. } => unreachable!("the checker reports of FILE for now"),
             Target::Item { position, of } => {
                 self.load_target(of)?;
                 let list = self.new_temp();
@@ -88,8 +94,7 @@ impl Lowerer<'_> {
                 self.unique(&ty, "unique_block");
                 self.emit(Inst::StoreSlot(slot, Reg::A));
             }
-            Place::Table(name) => {
-                let table = self.table_index(&name).expect("a table place");
+            Place::Table(table) => {
                 self.table_slot(table);
                 self.unique(&ty, "unique");
             }
@@ -116,9 +121,8 @@ impl Lowerer<'_> {
             Target::Var(name) => match self.vars.get(name) {
                 Some(ty) => ty.clone(),
                 None => {
-                    let table = self.program.tables().find(|t| t.name == *name);
-                    let record = table.expect("the checker knows the name").record.clone();
-                    Ty::List(Box::new(Ty::Record(record)))
+                    let index = self.table_index(name).expect("the checker knows the name");
+                    self.cx.table_rows_ty(index)
                 }
             },
             Target::Field { field, of } => {
@@ -127,7 +131,11 @@ impl Lowerer<'_> {
                 };
                 self.field_ty(&record, field)
             }
-            Target::InFile { .. } => unreachable!("the checker reports of FILE for now"),
+            Target::InFile { name, file } => {
+                let index = self.cx.table_slot_of(name, Some(file));
+                self.cx
+                    .table_rows_ty(index.expect("the checker found the table"))
+            }
             Target::Item { of, .. } => match self.step_ty(of) {
                 Ty::List(item) => *item,
                 _ => unreachable!("the checker knows a list here"),
