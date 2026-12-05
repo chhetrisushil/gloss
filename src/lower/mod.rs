@@ -27,6 +27,8 @@ mod teardown_tests;
 mod temp_tests;
 mod test;
 #[cfg(test)]
+mod test_files_tests;
+#[cfg(test)]
 mod tests;
 mod trace;
 #[cfg(test)]
@@ -97,10 +99,6 @@ impl<'a> Context<'a> {
 
     pub fn src(&self) -> &'a Source {
         &self.units[self.unit].src
-    }
-
-    pub fn program(&self) -> &'a Program {
-        &self.units[self.unit].program
     }
 
     /// The same program, lowering file `unit`.
@@ -581,7 +579,6 @@ fn lower_program(
         types,
         tables: &tables,
     };
-    let program = main.program();
     let mut module = Module::default();
     // A test or trace build has its own `_start`, put in before the runtime's would be.
     let mut called = match mode {
@@ -604,8 +601,16 @@ fn lower_program(
     match mode {
         Mode::Real => {}
         Mode::Test => {
-            for (i, test) in program.tests().enumerate() {
-                let f = test::lower_test((&mut module, mode), context, i, test, &mut called)?;
+            let every = loaded.units.iter().enumerate();
+            let tests = every.flat_map(|(u, unit)| unit.program.tests().map(move |t| (u, t)));
+            for (i, (u, test)) in tests.enumerate() {
+                let f = test::lower_test(
+                    (&mut module, mode),
+                    context.in_unit(u),
+                    i,
+                    test,
+                    &mut called,
+                )?;
                 module.functions.push(f);
             }
             let driver = test::lower_driver((&mut module, mode), context, &mut called);

@@ -55,7 +55,19 @@ pub(super) fn lower_driver(
     main.emit(Inst::Const(Reg::A, 0));
     main.emit(Inst::StoreSlot(passed, Reg::A));
     main.emit(Inst::StoreSlot(failed, Reg::A));
-    for (i, test) in context.program().tests().enumerate() {
+    let every = context.units.iter().enumerate();
+    let tests = every.flat_map(|(u, unit)| {
+        let heading = (u > 0).then(|| unit.path.clone().unwrap_or_default());
+        unit.program
+            .tests()
+            .enumerate()
+            .map(move |(n, t)| (t, heading.clone().filter(|_| n == 0)))
+    });
+    for (i, (test, heading)) in tests.enumerate() {
+        if let Some(path) = heading {
+            main.push_text(format!("\n{path}:\n").as_bytes());
+            main.call("report_text");
+        }
         let title = super::fail::spell_invisible(&test.title);
         let (parent, lost, pass, fail, next) = (
             main.new_label(),

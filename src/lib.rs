@@ -119,8 +119,7 @@ impl Checked {
 
     /// The program `test_executable` encodes, before encoding.
     pub fn test_module(&self) -> Result<ir::Module, Diagnostic> {
-        self.several_files()?;
-        lower::lower_tests(self.program(), &self.types, self.src())
+        lower::lower_tests_units(&self.loaded, &self.types)
     }
 
     /// Lowers and encodes the executable `gloss trace` runs.
