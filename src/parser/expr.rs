@@ -273,7 +273,7 @@ impl Parser<'_> {
             Some(Tok::Kw(Kw::Number)) => Ok(ItemType::Plain(PlainType::Number)),
             Some(Tok::Kw(Kw::Text)) => Ok(ItemType::Plain(PlainType::Text)),
             Some(Tok::Kw(Kw::Truth)) => Ok(ItemType::Plain(PlainType::Truth)),
-            Some(Tok::RecordName(name)) => Ok(ItemType::Record(name, None)),
+            Some(Tok::RecordName(name)) => Ok(ItemType::Record(name, self.eat_of_file())),
             Some(Tok::Kw(Kw::List)) => {
                 self.expect_word("list", Kw::Of)?;
                 Ok(ItemType::List(Box::new(

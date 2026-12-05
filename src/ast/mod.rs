@@ -241,7 +241,8 @@ pub fn item_type_text(t: &ItemType) -> String {
         ItemType::Plain(PlainType::Number) => "number".into(),
         ItemType::Plain(PlainType::Text) => "text".into(),
         ItemType::Plain(PlainType::Truth) => "truth".into(),
-        ItemType::Record(name, _) => name.clone(),
+        ItemType::Record(name, None) => name.clone(),
+        ItemType::Record(name, Some(file)) => format!("{name} of {file}"),
         ItemType::List(inner) => format!("list of {}", item_type_text(inner)),
     }
 }

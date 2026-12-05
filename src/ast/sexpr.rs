@@ -20,9 +20,16 @@ pub fn sexpr(e: &Expr) -> String {
         K::Convert { value, to } => form(&conversion_name(*to), &[value]),
         K::Binary { op, left, right } => form(op.symbol(), &[left, right]),
         K::Call {
-            feature, inputs, ..
-        } => list(&format!("call {feature}"), inputs),
-        K::BuildRecord { record, fields, .. } => {
+            feature,
+            file,
+            inputs,
+        } => list(&format!("call {feature}{}", of_file(file)), inputs),
+        K::BuildRecord {
+            record,
+            file,
+            fields,
+        } => {
+            let record = format!("{record}{}", of_file(file));
             let fs: String = fields
                 .iter()
                 .map(|(n, v)| format!(" ({n} {})", sexpr(v)))
@@ -76,6 +83,13 @@ fn conversion_name(c: Conversion) -> String {
 fn form(head: &str, args: &[&Expr]) -> String {
     let parts: String = args.iter().map(|a| format!(" {}", sexpr(a))).collect();
     format!("({head}{parts})")
+}
+
+/// ` of FILE` for a reference that names a file, else nothing.
+pub fn of_file(file: &Option<String>) -> String {
+    file.as_ref()
+        .map(|f| format!(" of {f}"))
+        .unwrap_or_default()
 }
 
 fn list(head: &str, xs: &[Expr]) -> String {
