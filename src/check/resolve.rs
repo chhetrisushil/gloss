@@ -1,6 +1,7 @@
 //! Which file a name written as `NAME of FILE` comes from (P11).
 
 use super::{Ctx, similar};
+use crate::ast::program::FeatureDecl;
 use crate::diag::Diagnostic;
 use crate::program::key;
 
@@ -86,13 +87,24 @@ impl<'a> Ctx<'a> {
         file: Option<&str>,
         line: u32,
     ) -> Option<String> {
+        self.resolve_unit(what, name, file, line).map(|(_, k)| k)
+    }
+
+    /// Like `resolve`, with the index of the file the item is in.
+    fn resolve_unit(
+        &mut self,
+        what: What,
+        name: &str,
+        file: Option<&str>,
+        line: u32,
+    ) -> Option<(usize, String)> {
         let (unit, shown_file) = match file {
             None => (self.current, None),
             Some(p) => (self.reach(p, line)?, Some(p)),
         };
         let names = self.names_in(unit, what);
         if names.contains(&name) {
-            return Some(key(self.units[unit].path.as_deref(), name));
+            return Some((unit, key(self.units[unit].path.as_deref(), name)));
         }
         let p = shown_file?;
         let msg = format!("There is no {} named {name} in {p}", what.noun());
@@ -102,6 +114,49 @@ impl<'a> Ctx<'a> {
         }
         self.refuse(d);
         None
+    }
+
+    /// The feature `name` as written in the current file, with its key: `what` is `Feature`, or
+    /// `FeatureOrTable` for a bare `NAME of FILE`, which gives `None` for a table. A refusal
+    /// is reported once; a feature missing from the current file gives `None` with no message.
+    pub fn feature_of(
+        &mut self,
+        what: What,
+        name: &str,
+        file: Option<&str>,
+        line: u32,
+    ) -> Option<(String, &'a FeatureDecl)> {
+        let (unit, key) = self.resolve_unit(what, name, file, line)?;
+        let units = self.units;
+        let decl = units[unit].program.features().find(|f| f.name == name)?;
+        Some((key, decl))
+    }
+
+    /// The file `of P` names when written in file `from`, with no message: `None` when `P` is
+    /// that file itself or `from` has no `use` of it.
+    pub fn unit_used(&self, from: usize, p: &str) -> Option<usize> {
+        let units = self.units;
+        let own = units[from].path.as_deref().unwrap_or(self.main_name);
+        if p == own || !units[from].program.uses.iter().any(|u| u.path == p) {
+            return None;
+        }
+        let main = self.main_name;
+        units
+            .iter()
+            .position(|u| u.path.as_deref().unwrap_or(main) == p)
+    }
+
+    /// The first feature declared under `key`, with the index of its file.
+    pub fn feature_by_key(&self, wanted: &str) -> Option<(usize, &'a FeatureDecl)> {
+        let units = self.units;
+        units.iter().enumerate().find_map(|(u, unit)| {
+            let path = unit.path.as_deref();
+            let found = unit
+                .program
+                .features()
+                .find(|f| key(path, &f.name) == wanted);
+            found.map(|f| (u, f))
+        })
     }
 
     pub fn resolve_feature(&mut self, name: &str, file: Option<&str>, line: u32) -> Option<String> {
@@ -148,5 +203,29 @@ mod tests {
         );
         assert_eq!(ctx.resolve_feature("f", None, 1), Some("a.gloss/f".into()));
         assert_eq!(ctx.resolve_record("E", Some("main.gloss"), 1), None);
+    }
+
+    #[test]
+    fn features_are_found_by_file_and_by_key() {
+        use super::What;
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let a = "feature f\n  show 1\n";
+        let folder = crate::program::folder::MemFolder::new(&[("a.gloss", a)]);
+        let loaded = crate::program::load::load("main.gloss", main, &folder)
+            .1
+            .unwrap();
+        let mut ctx = Ctx::new(&loaded);
+        assert_eq!(ctx.unit_used(0, "a.gloss"), Some(1));
+        assert_eq!(ctx.unit_used(0, "main.gloss"), None);
+        assert_eq!(ctx.unit_used(1, "main.gloss"), None);
+        assert_eq!(ctx.unit_used(0, "b.gloss"), None);
+        let (key, f) = ctx
+            .feature_of(What::Feature, "f", Some("a.gloss"), 1)
+            .unwrap();
+        assert_eq!((key.as_str(), f.name.as_str()), ("a.gloss/f", "f"));
+        assert!(ctx.feature_of(What::Feature, "f", None, 1).is_none());
+        assert_eq!(ctx.feature_by_key("a.gloss/f").map(|(u, _)| u), Some(1));
+        assert_eq!(ctx.feature_by_key("start").map(|(u, _)| u), Some(0));
+        assert!(ctx.feature_by_key("f").is_none());
     }
 }

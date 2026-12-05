@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::expr::{report, ty_of};
 use super::uses::{self, Exits};
-use super::walking::called;
 use super::{Ctx, FeatureInfo, Ty, order, stmt};
 use crate::ast::program::FeatureDecl;
 use crate::ast::stmt::{Stmt, StmtKind};
@@ -40,11 +39,9 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
     let edges: Vec<Vec<usize>> = features
         .iter()
         .map(|(u, f)| {
-            let mut names = Vec::new();
-            dependencies(&f.body, &mut names);
-            let path = units[*u].path.as_deref();
-            let mut to: Vec<usize> = (names.iter())
-                .filter_map(|n| at.get(key(path, n).as_str()).copied())
+            let refs = feature_refs(ctx, *u, &f.body);
+            let mut to: Vec<usize> = (refs.iter())
+                .filter_map(|(k, _)| at.get(k.as_str()).copied())
                 .collect();
             to.sort_unstable();
             to.dedup();
@@ -94,19 +91,39 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
     results
 }
 
-/// Every name in a body that can make it depend on a feature's result: features it runs or
-/// calls, and any name that may be a feature used as a value.
-fn dependencies<'a>(body: &'a [Stmt], out: &mut Vec<&'a str>) {
-    let mut names = Vec::new();
+/// The key of a feature named in file `from`, written with `file` or not, when it names a used
+/// file or this one. No message: the checks of P11 word a refusal.
+fn feature_key(ctx: &Ctx, from: usize, name: &str, file: Option<&str>) -> Option<String> {
+    let unit = match file {
+        None => from,
+        Some(p) => ctx.unit_used(from, p)?,
+    };
+    Some(key(ctx.units[unit].path.as_deref(), name))
+}
+
+/// Every key in a body that can make it depend on a feature's result: features it runs or
+/// calls, and any name that may be a feature used as a value, nested blocks included. The
+/// flag is true for a name used as a value, which may not be a feature at all.
+fn feature_refs(ctx: &Ctx, from: usize, body: &[Stmt]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
     for_each_stmt(body, &mut |stmt| {
-        called(&stmt.kind, &mut names);
-        for_each_expr_of(&stmt.kind, &mut |e| {
-            if let ExprKind::Name(name) = &e.kind {
-                names.push(name.as_str());
+        if let StmtKind::Run { feature, file, .. } = &stmt.kind {
+            out.extend(feature_key(ctx, from, feature, file.as_deref()).map(|k| (k, false)));
+        }
+        for_each_expr_of(&stmt.kind, &mut |e| match &e.kind {
+            ExprKind::Call { feature, file, .. } => {
+                out.extend(feature_key(ctx, from, feature, file.as_deref()).map(|k| (k, false)));
             }
+            ExprKind::Name(name) => {
+                out.extend(feature_key(ctx, from, name, None).map(|k| (k, true)))
+            }
+            ExprKind::InFile { name, file } => {
+                out.extend(feature_key(ctx, from, name, Some(file)).map(|k| (k, true)));
+            }
+            _ => {}
         });
     });
-    out.extend(names);
+    out
 }
 
 /// How many give statements a body holds, nested ones included.
@@ -125,7 +142,7 @@ pub fn check_result(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo, kept:
     let only_nothing = checked.gives.iter().all(|(_, t)| *t == Ty::NothingLit);
     let unknown = !only_nothing
         && (checked.cycle || (checked.result == Ty::Error && ctx.diags.len() == kept));
-    if unknown && reaches_itself(ctx, &f.name) {
+    if unknown && reaches_itself(ctx, &ctx.own_key(&f.name)) {
         let name = &f.name;
         let msg =
             format!("cannot work out what {name} gives; add a give that does not call {name}");
@@ -134,37 +151,27 @@ pub fn check_result(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo, kept:
     }
 }
 
-/// Every feature called anywhere in a body, nested blocks included. A name that is a feature
-/// taking no input calls it too.
-fn calls_in<'a>(ctx: &Ctx, body: &'a [Stmt], out: &mut Vec<&'a str>) {
-    for_each_stmt(body, &mut |stmt| {
-        called(&stmt.kind, out);
-        for_each_expr_of(&stmt.kind, &mut |e| {
-            if let ExprKind::Name(name) = &e.kind {
-                if ctx.feature(name).is_some_and(|f| f.needs.is_empty()) {
-                    out.push(name.as_str());
-                }
-            }
-        });
-    });
-}
-
-/// True when `name` can call itself, directly or through other features. Any call counts,
-/// not only those in gives, because a give can use a value set from a call.
+/// True when the feature under `name` can call itself, directly or through other features, in
+/// any file. Any call counts, not only those in gives, because a give can use a value set
+/// from a call. A name used as a value calls a feature that takes no input.
 fn reaches_itself(ctx: &Ctx, name: &str) -> bool {
-    let mut todo = vec![name];
+    let mut todo = vec![name.to_string()];
     let mut seen = HashSet::new();
     while let Some(current) = todo.pop() {
-        let Some(feature) = ctx.feature(current) else {
+        let Some((unit, feature)) = ctx.feature_by_key(&current) else {
             continue;
         };
-        let mut calls = Vec::new();
-        calls_in(ctx, &feature.body, &mut calls);
-        for next in calls {
+        for (next, by_name) in feature_refs(ctx, unit, &feature.body) {
+            let Some((_, callee)) = ctx.feature_by_key(&next) else {
+                continue;
+            };
+            if by_name && !callee.needs.is_empty() {
+                continue;
+            }
             if next == name {
                 return true;
             }
-            if seen.insert(next) {
+            if seen.insert(next.clone()) {
                 todo.push(next);
             }
         }
