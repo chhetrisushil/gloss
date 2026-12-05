@@ -13,7 +13,8 @@ mod run_support;
 
 use std::path::{Path, PathBuf};
 
-use run_support::TempDir;
+use gloss::program::folder::StdFolder;
+use run_support::{DEADLINE, TempDir, copy_tree, run_case};
 
 include!("run_sweep.inc");
 include!("multi_sweep.inc");
@@ -59,4 +60,91 @@ fn the_sweep_reports_what_is_not_part_of_a_case() {
             .unwrap_err()
             .contains("c.gloss is not a case")
     );
+}
+
+/// The executable of a case, or the compile messages the way `gloss build` prints them.
+fn build(case: &Path) -> Result<Vec<u8>, String> {
+    let text = std::fs::read_to_string(case).unwrap();
+    let folder = StdFolder::new(case.parent().unwrap());
+    let (diagnostics, checked) = gloss::check_files("main.gloss", &text, &folder);
+    let Some(checked) = checked else {
+        return Err(diagnostics
+            .iter()
+            .map(|d| format!("{}\n", d.render()))
+            .collect());
+    };
+    let allow = gloss::permissions::allow_file("main.gloss", &checked.permissions());
+    let allowed = std::fs::read_to_string(case.with_extension("allow")).unwrap_or_default();
+    let needed = if checked.permissions().is_empty() {
+        String::new()
+    } else {
+        allow
+    };
+    assert_eq!(
+        allowed, needed,
+        "{case:?}: main.allow lists the files the program touches"
+    );
+    checked.executable().map_err(|d| d.render())
+}
+
+fn status_of(case: &Path) -> i32 {
+    let text = std::fs::read_to_string(case.with_extension("status")).unwrap_or_default();
+    text.trim().parse().unwrap_or(0)
+}
+
+#[test]
+fn every_multi_case_builds_and_runs() {
+    for case in cases() {
+        let name = case
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
+        let built = build(&case);
+        if status_of(&case) == 3 {
+            let messages = built.err().unwrap_or_else(|| panic!("{name} builds"));
+            assert_eq!(
+                messages.into_bytes(),
+                beside("err").unwrap_or_default(),
+                "{name}"
+            );
+            continue;
+        }
+        let executable = built.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let dir = TempDir::new(&format!("multi-{name}"));
+        let program = dir.0.join("main");
+        std::fs::write(&program, executable).unwrap();
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let work = dir.0.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        if case.with_extension("files").is_dir() {
+            copy_tree(&case.with_extension("files"), &work);
+        }
+        for link in case_lines(&case, "links") {
+            let (from, to) = link.split_once(" -> ").expect("a `link -> target` line");
+            std::os::unix::fs::symlink(to, work.join(from)).unwrap();
+        }
+        let args = case_lines(&case, "args");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let input = beside("in").unwrap_or_default();
+        let Some(ran) = run_case(&program, &input, DEADLINE, &work, &args, None) else {
+            continue;
+        };
+        let want = (
+            status_of(&case),
+            beside("out").unwrap(),
+            beside("err").unwrap_or_default(),
+        );
+        assert_eq!(ran.unwrap(), want, "{name}");
+        if let Err(problem) = compare_trees(&read_tree(&work), &expected_tree(&case)) {
+            panic!("{name}: the folder differs: {problem}");
+        }
+    }
 }

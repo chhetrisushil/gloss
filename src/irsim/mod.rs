@@ -8,6 +8,7 @@ mod files;
 mod heap;
 #[cfg(test)]
 mod heap_tests;
+mod multi_cases;
 mod test_cases;
 mod trace_cases;
 pub use files::Files;

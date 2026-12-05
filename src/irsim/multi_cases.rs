@@ -1,0 +1,101 @@
+//! The `tests/multi_cases` folders (programs in several files), run through `lower_units` and
+//! `irsim`: the real executable must agree (tests/multi_cases.rs).
+// The shared sweep files hold helpers for other kinds of case that this file does not use.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+
+use super::cases::{left_behind, link_name, seed_files};
+use crate::irsim::{Faults, Files, run_with};
+use crate::lower::lower_units;
+use crate::program::folder::StdFolder;
+
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run_sweep.inc"));
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/multi_sweep.inc"
+));
+
+/// Runs one case (its `main.gloss`) under irsim and compares what it left behind, its output
+/// and the leak check, or its compile messages when it does not build, with what it expects.
+fn run_multi_case(case: &Path) -> Result<(), String> {
+    let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
+    let status: i32 =
+        beside("status").map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
+    let text = std::fs::read_to_string(case).unwrap();
+    let folder = StdFolder::new(case.parent().unwrap());
+    let (diagnostics, checked) = crate::check_files("main.gloss", &text, &folder);
+    let Some(checked) = checked else {
+        let messages: String = diagnostics
+            .iter()
+            .map(|d| format!("{}\n", d.render()))
+            .collect();
+        let want = beside("err").unwrap_or_default();
+        return match (status, messages.as_bytes() == want) {
+            (3, true) => Ok(()),
+            _ => Err(format!("{case:?}: does not build: {messages:?}")),
+        };
+    };
+    if status == 3 {
+        return Err(format!("{case:?}: builds, but main.status is 3"));
+    }
+    let module = lower_units(&checked.loaded, &checked.types).expect("lowers");
+    let mut files = Files::default();
+    let seeded = case.with_extension("files");
+    if seeded.is_dir() {
+        seed_files(&mut files, &seeded);
+    }
+    let targets = case_lines(case, "links");
+    files.links = targets.iter().map(|l| link_name(l).to_string()).collect();
+    let args = case_lines(case, "args");
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let input = beside("in").unwrap_or_default();
+    let o = run_with(
+        &module,
+        "_start",
+        &input,
+        &args,
+        Faults::default(),
+        &mut files,
+    );
+    if let Err(problem) = compare_trees(&left_behind(&o.files, &targets), &expected_tree(case)) {
+        return Err(format!("{case:?}: the files differ: {problem}"));
+    }
+    let want = (status, beside("out").expect("every case has a main.out"));
+    let want = (want.0, want.1, beside("err").unwrap_or_default());
+    let got = (o.status, o.stdout, o.stderr);
+    if got != want {
+        return Err(format!("{case:?}: got {got:?}, want {want:?}"));
+    }
+    o.heap.map_or(Ok(()), |h| Err(format!("{case:?}: {h}")))
+}
+
+#[test]
+fn every_multi_case_gives_the_expected_output_in_irsim() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");
+    let cases = multi_sweep(&dir).unwrap();
+    assert!(cases.len() >= MIN_MULTI_CASES, "too few multi cases");
+    for case in cases {
+        if let Err(problem) = run_multi_case(&case) {
+            panic!("{problem}");
+        }
+    }
+}
+
+#[test]
+fn a_wrong_expected_output_is_reported() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");
+    let case = multi_sweep(&dir).unwrap().remove(0);
+    let copy = std::env::temp_dir().join(format!("gloss-multi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).unwrap();
+    for (path, bytes) in read_tree(case.parent().unwrap()) {
+        let to = copy.join(&path);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, bytes).unwrap();
+    }
+    std::fs::write(copy.join("main.out"), "wrong\n").unwrap();
+    let err = run_multi_case(&copy.join("main.gloss")).unwrap_err();
+    let _ = std::fs::remove_dir_all(&copy);
+    assert!(err.contains("want"), "{err}");
+}

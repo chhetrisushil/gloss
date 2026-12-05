@@ -11,7 +11,7 @@ use crate::source::Source;
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run_sweep.inc"));
 
 /// The name of the link a `.links` line `link -> target` makes.
-fn link_name(line: &str) -> &str {
+pub(super) fn link_name(line: &str) -> &str {
     line.split_once(" -> ").expect("a `link -> target` line").0
 }
 
@@ -30,7 +30,7 @@ pub(super) fn seed_files(files: &mut Files, seeded: &Path) {
 /// each link as its `.links` line; a link the `.links` file does not give is `name -> ?`.
 /// `Files` keeps link names, not targets, so a link renamed over another listed link would
 /// show the old target; nothing in the runtime makes or moves links, so no case can do that.
-fn left_behind(files: &Files, links: &[String]) -> Tree {
+pub(super) fn left_behind(files: &Files, links: &[String]) -> Tree {
     let mut tree: Tree = files.files.clone();
     for name in &files.links {
         let line = links.iter().find(|l| link_name(l) == name);
