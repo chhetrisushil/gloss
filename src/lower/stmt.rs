@@ -124,7 +124,9 @@ impl Lowerer<'_> {
                 self.emit(Inst::Return);
                 Ok(())
             }
-            StmtKind::Run { feature, inputs } => {
+            StmtKind::Run {
+                feature, inputs, ..
+            } => {
                 self.mark_line(s.line);
                 self.feature_call(feature, inputs)
             }

@@ -146,6 +146,7 @@ impl Parser<'_> {
             line,
             name,
             record,
+            record_file: None,
             path,
         })
     }
@@ -421,7 +422,7 @@ mod tests {
         let text = "record S\n  note the name\n  name as text\nfeature f\n  note why\n  needs xs as list of S, n as number\n  give n\n";
         let p = parse(text).unwrap();
         let f = p.features().next().unwrap();
-        let list = ItemType::List(Box::new(ItemType::Record("S".into())));
+        let list = ItemType::List(Box::new(ItemType::Record("S".into(), None)));
         assert_eq!(f.needs[0].ty, ty(list, false));
         assert_eq!(f.body.len(), 2);
     }
@@ -437,14 +438,14 @@ mod tests {
     #[test]
     fn nested_types_parse() {
         let number = || ItemType::Plain(PlainType::Number);
-        let cell = || ItemType::Record("Cell".into());
+        let cell = || ItemType::Record("Cell".into(), None);
         let text = "record Cell\n  next as Cell or nothing\n  lines as list of Line\nfeature f\n  needs grid as list of list of number\n  set e to empty list of list of number\n";
         let p = parse(text).unwrap();
         let fields: Vec<_> = p.records().next().unwrap().fields().collect();
         assert_eq!(fields[0].ty, ty(cell(), true));
         assert_eq!(
             fields[1].ty,
-            ty(list_of(ItemType::Record("Line".into())), false)
+            ty(list_of(ItemType::Record("Line".into(), None)), false)
         );
         let f = p.features().next().unwrap();
         assert_eq!(f.needs[0].ty, ty(list_of(list_of(number())), false));
@@ -461,7 +462,10 @@ mod tests {
     fn or_nothing_covers_the_whole_type() {
         let p = parse("record Cell\n  next as list of Cell or nothing\n").unwrap();
         let f = p.records().next().unwrap().fields().next().unwrap();
-        assert_eq!(f.ty, ty(list_of(ItemType::Record("Cell".into())), true));
+        assert_eq!(
+            f.ty,
+            ty(list_of(ItemType::Record("Cell".into(), None)), true)
+        );
     }
 
     #[test]

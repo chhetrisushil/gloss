@@ -30,10 +30,14 @@ pub fn expr_with(e: &Expr, sub: &dyn Fn(&Expr) -> Option<String>) -> String {
         K::Binary { op, left, right } => {
             format!("{} {} {}", expr(left), op.symbol(), expr(right))
         }
-        K::Call { feature, inputs } if inputs.is_empty() => feature.clone(),
-        K::Call { feature, inputs } => format!("{feature} with {}", join(inputs, ", ", sub)),
-        K::BuildRecord { record, fields } if fields.is_empty() => record.clone(),
-        K::BuildRecord { record, fields } => {
+        K::Call {
+            feature, inputs, ..
+        } if inputs.is_empty() => feature.clone(),
+        K::Call {
+            feature, inputs, ..
+        } => format!("{feature} with {}", join(inputs, ", ", sub)),
+        K::BuildRecord { record, fields, .. } if fields.is_empty() => record.clone(),
+        K::BuildRecord { record, fields, .. } => {
             format!("{record} with {}", pairs(fields, sub))
         }
         K::BuildList(xs) => format!("list of {}", join(xs, ", ", sub)),
@@ -135,7 +139,7 @@ mod tests {
 
     #[test]
     fn prints_leaves_and_wrappers() {
-        let student = ItemType::Record("Student".into());
+        let student = ItemType::Record("Student".into(), None);
         check(num(1_205_000), "120.5");
         check(e(K::Text("say \"hi\"".into())), "\"say \"\"hi\"\"\"");
         for (b, want) in [(true, "yes"), (false, "no")] {
@@ -198,6 +202,7 @@ mod tests {
         check(
             e(K::Call {
                 feature: "f".into(),
+                file: None,
                 inputs: vec![name("a"), name("b")],
             }),
             "f with a, b",
@@ -205,6 +210,7 @@ mod tests {
         check(
             e(K::BuildRecord {
                 record: "Expense".into(),
+                file: None,
                 fields: vec![
                     ("name".into(), e(K::Text("L".into()))),
                     ("amount".into(), num(1_200_000)),
@@ -218,11 +224,13 @@ mod tests {
         );
         let call = K::Call {
             feature: "f".into(),
+            file: None,
             inputs: vec![],
         };
         check(e(call), "f");
         let record = K::BuildRecord {
             record: "E".into(),
+            file: None,
             fields: vec![],
         };
         check(e(record), "E");
@@ -278,6 +286,7 @@ mod tests {
             bin(ArithOp::Add, name("a"), name("b")),
             e(K::Call {
                 feature: "f".into(),
+                file: None,
                 inputs: vec![name("a"), name("c")],
             }),
         );
@@ -310,6 +319,7 @@ mod tests {
             (
                 e(K::BuildRecord {
                     record: "R".into(),
+                    file: None,
                     fields: vec![("x".into(), a())],
                 }),
                 "R with x 1",

@@ -272,7 +272,7 @@ fn held<'a>(ctx: &Ctx<'a>, name: &str) -> Vec<&'a str> {
 
 fn plain_record(ty: &Type) -> Option<&str> {
     match &ty.item {
-        ItemType::Record(s) if !ty.or_nothing => Some(s),
+        ItemType::Record(s, _) if !ty.or_nothing => Some(s),
         _ => None,
     }
 }
@@ -336,7 +336,7 @@ fn flat_tables(ctx: &mut Ctx) {
             } else {
                 match f.ty.item {
                     ItemType::Plain(_) => return None,
-                    ItemType::Record(_) => "a record",
+                    ItemType::Record(_, _) => "a record",
                     ItemType::List(_) => "a list",
                 }
             };

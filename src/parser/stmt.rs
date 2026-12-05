@@ -135,7 +135,11 @@ impl Parser<'_> {
             }
             inputs = self.comma_list()?;
         }
-        Ok(S::Run { feature, inputs })
+        Ok(S::Run {
+            feature,
+            file: None,
+            inputs,
+        })
     }
 
     fn parse_target(&mut self, verb: &str) -> Result<Target, Diagnostic> {

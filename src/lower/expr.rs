@@ -130,9 +130,11 @@ impl Lowerer<'_> {
                 self.emit(Inst::Const(Reg::A, 0));
                 Ok(())
             }
-            ExprKind::BuildRecord { record, fields } => self.build_record(record, fields),
+            ExprKind::BuildRecord { record, fields, .. } => self.build_record(record, fields),
             ExprKind::FieldOf { field, of } => self.field_of(field, of),
-            ExprKind::Call { feature, inputs } => self.feature_call(feature, inputs),
+            ExprKind::Call {
+                feature, inputs, ..
+            } => self.feature_call(feature, inputs),
             ExprKind::Name(name) => self.name(e, name),
             ExprKind::Negate(inner) => {
                 self.expr(inner)?;

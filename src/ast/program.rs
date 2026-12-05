@@ -58,6 +58,7 @@ pub struct TableDecl {
     pub line: Line,
     pub name: String,
     pub record: String,
+    pub record_file: Option<String>,
     pub path: String,
 }
 
@@ -164,6 +165,7 @@ mod tests {
             line: 5,
             name: "s".into(),
             record: "S".into(),
+            record_file: None,
             path: "s.csv".into(),
         };
         let items = vec![

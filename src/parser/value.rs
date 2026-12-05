@@ -12,12 +12,26 @@ impl Parser<'_> {
             (Some(Tok::Name(feature)), Some(Tok::Kw(Kw::With))) => {
                 self.pos += 2;
                 let inputs = self.comma_list()?;
-                Ok(self.mk(line, K::Call { feature, inputs }))
+                Ok(self.mk(
+                    line,
+                    K::Call {
+                        feature,
+                        file: None,
+                        inputs,
+                    },
+                ))
             }
             (Some(Tok::RecordName(record)), Some(Tok::Kw(Kw::With))) => {
                 self.pos += 2;
                 let fields = self.record_fields(&record)?;
-                Ok(self.mk(line, K::BuildRecord { record, fields }))
+                Ok(self.mk(
+                    line,
+                    K::BuildRecord {
+                        record,
+                        file: None,
+                        fields,
+                    },
+                ))
             }
             (Some(Tok::Kw(Kw::List)), Some(Tok::Kw(Kw::Of))) => {
                 self.pos += 2;

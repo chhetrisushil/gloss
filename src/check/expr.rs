@@ -36,7 +36,7 @@ fn item_ty(t: &ItemType) -> Ty {
         ItemType::Plain(PlainType::Number) => Ty::Number,
         ItemType::Plain(PlainType::Text) => Ty::Text,
         ItemType::Plain(PlainType::Truth) => Ty::Truth,
-        ItemType::Record(name) => Ty::Record(name.clone()),
+        ItemType::Record(name, _) => Ty::Record(name.clone()),
         ItemType::List(inner) => Ty::List(Box::new(item_ty(inner))),
     }
 }
@@ -211,13 +211,15 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             let pairs: Vec<(&Expr, Ty)> = parts.iter().zip(tys).collect();
             combine::condition_type(ctx, e, word, &pairs)
         }
-        ExprKind::Call { feature, inputs } => {
+        ExprKind::Call {
+            feature, inputs, ..
+        } => {
             let tys = combine::type_args(ctx, env, inputs, types);
             let args: Vec<(&Expr, Ty)> = inputs.iter().zip(tys).collect();
             let ty = combine::call_type(ctx, env.results, e.line, feature, &args, env.vars);
             features::as_value(ctx, e, feature, ty)
         }
-        ExprKind::BuildRecord { record, fields } => {
+        ExprKind::BuildRecord { record, fields, .. } => {
             let given: Vec<(&str, &Expr, Ty)> = fields
                 .iter()
                 .map(|(n, x)| (n.as_str(), x, type_of_loose(ctx, env, x, types)))
