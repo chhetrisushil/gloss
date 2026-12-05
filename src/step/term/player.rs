@@ -43,6 +43,8 @@ impl Player {
     }
 
     /// Moves to `p` (clamped to `0..=len`); a failing change stops at the position reached.
+    /// The step that failed may be part-applied: the model is then not the one
+    /// at any position, so the viewer treats the error as fatal.
     pub fn goto(&mut self, p: usize) -> Result<(), String> {
         let p = p.min(self.len());
         while self.pos < p {
@@ -70,6 +72,8 @@ impl Player {
         Ok(())
     }
 
+    // `next` and `back` are the viewer's names for the moves and they can fail,
+    // so `Iterator::next` (which returns an Option and cannot fail) is not meant.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<(), String> {
         self.goto(self.pos + 1)
@@ -239,5 +243,20 @@ mod tests {
         let e = p.goto(5).unwrap_err();
         assert!(e.starts_with("step 3: "), "{e}");
         assert_eq!(p.pos(), 2);
+    }
+
+    #[test]
+    fn a_failing_undo_names_the_step_and_stops_there() {
+        let mut p = Player::new(timeline());
+        p.goto(3).unwrap();
+        // A failure that was never raised cannot be taken back.
+        let fail = crate::step::model::Failure {
+            failure: 1,
+            message: "x".into(),
+        };
+        p.timeline.steps[2].changes.push(Change::Fail(fail));
+        let e = p.goto(0).unwrap_err();
+        assert!(e.starts_with("step 3: "), "{e}");
+        assert_eq!(p.pos(), 3);
     }
 }

@@ -720,6 +720,17 @@ mod tests {
     }
 
     #[test]
+    fn the_checkers_list_and_the_invisible_ranges_agree_on_every_character() {
+        // `printable` is written out apart from `INVISIBLE` on purpose, so the
+        // two lists cannot share code; this keeps them from drifting.
+        for u in 0..=0x10ffffu32 {
+            let Some(c) = char::from_u32(u) else { continue };
+            let hidden = c.is_control() || INVISIBLE.iter().any(|&(lo, hi)| lo <= c && c <= hi);
+            assert_eq!(!printable(c), hidden, "U+{u:04X}");
+        }
+    }
+
+    #[test]
     fn the_checker_rejects_text_without_asking_clean() {
         // Its own list of code points, written out again on purpose: the
         // checker must not trust `clean` or `INVISIBLE`.
