@@ -6,6 +6,7 @@ mod mutation;
 pub mod names;
 mod narrow;
 mod order;
+pub mod resolve;
 pub mod rules;
 mod saving;
 pub mod similar;
@@ -109,6 +110,10 @@ pub struct Ctx<'a> {
     pub program: &'a Program,
     pub src: &'a Source,
     pub diags: Vec<Diagnostic>,
+    /// The messages of references that `of FILE` resolution refuses, kept apart so each
+    /// replaces any other message on its line.
+    refused: Vec<Diagnostic>,
+    rejected: BTreeSet<(usize, u32)>,
     /// How many times a feature result that is still unknown was looked up.
     pub pending: usize,
     pub names: BTreeMap<ExprId, NameKind>,
@@ -127,6 +132,8 @@ impl<'a> Ctx<'a> {
             program: &loaded.units[0].program,
             src: &loaded.units[0].src,
             diags: Vec::new(),
+            refused: Vec::new(),
+            rejected: BTreeSet::new(),
             pending: 0,
             names: BTreeMap::new(),
             boxed: BTreeSet::new(),
@@ -221,6 +228,14 @@ pub fn check_units(loaded: &Loaded) -> CheckResult {
     // Task 9 turns on bodies for every unit
     ctx.set_current(0);
     let info = check_bodies(&mut ctx);
+    // A refused reference has its own message and no other on its line.
+    let rejected = std::mem::take(&mut ctx.rejected);
+    ctx.diags.retain(|d| {
+        let unit = d.file.as_ref().map_or(0, |(i, _)| *i as usize);
+        !d.line.is_some_and(|l| rejected.contains(&(unit, l)))
+    });
+    let refused = std::mem::take(&mut ctx.refused);
+    ctx.diags.extend(refused);
     diag::sort(&mut ctx.diags);
     let types = (!ctx.diags.iter().any(Diagnostic::is_error)).then_some(info);
     CheckResult {
