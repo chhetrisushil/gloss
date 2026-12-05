@@ -71,6 +71,13 @@ fn inside(b: &ChartBox, p: Pt) -> bool {
 fn check_box(c: &TextChart, i: usize, b: &ChartBox) -> Result<(), String> {
     let at = |k: usize, r: usize| c.cell(b.col + k, b.row + r);
     let (last_k, last_r) = (b.w - 1, b.h - 1);
+    // `cell` reads a blank outside the chart, so a box off the grid must be refused first.
+    if b.col + b.w > c.width || b.row + b.h > c.height {
+        return Err(format!(
+            "box: box {i} lies outside the {}x{} chart",
+            c.width, c.height
+        ));
+    }
     let decision = at(1, 0) == '╱' && at(b.w - 2, 0) == '╲' && at(0, 0) == ' ';
     for (r, line) in b.label.iter().enumerate() {
         for (k, ch) in line.chars().enumerate() {
@@ -78,6 +85,23 @@ fn check_box(c: &TextChart, i: usize, b: &ChartBox) -> Result<(), String> {
             if got != ch {
                 return Err(format!(
                     "label: box {i} line {r} char {k} is {got:?}, want {ch:?}"
+                ));
+            }
+        }
+    }
+    // The other way round: inside the sides, a cell is a label character or blank (a
+    // decision's call bars sit one cell in from its tips).
+    for r in 1..last_r {
+        for k in 1..last_k {
+            let want = b
+                .label
+                .get(r - 1)
+                .and_then(|l| l.chars().nth(k.wrapping_sub(2)));
+            let got = at(k, r);
+            let bar = decision && got == '║' && (k == 1 || k == last_k - 1);
+            if got != want.unwrap_or(' ') && !bar {
+                return Err(format!(
+                    "label: box {i} cell ({k},{r}) is {got:?} but no label character is there"
                 ));
             }
         }
@@ -133,20 +157,26 @@ fn check_box(c: &TextChart, i: usize, b: &ChartBox) -> Result<(), String> {
     Ok(())
 }
 
-/// The cell beside `p` that lies in `b`, if any.
-fn beside(p: Pt, b: &ChartBox) -> Option<Pt> {
+/// A cell drawn as part of `b`: inside it and not blank, which leaves out the blank outer
+/// corners of a decision (a head or line there would not touch the box).
+fn drawn_in(c: &TextChart, b: &ChartBox, p: Pt) -> bool {
+    inside(b, p) && c.cell(p.0, p.1) != ' '
+}
+
+/// The cell beside `p` that is drawn as part of `b`, if any.
+fn beside(c: &TextChart, p: Pt, b: &ChartBox) -> Option<Pt> {
     let near = NEIGHBOURS.iter().filter_map(|d| step(p, *d));
-    near.into_iter().find(|q| inside(b, *q))
+    near.into_iter().find(|q| drawn_in(c, b, *q))
 }
 
 /// Invariant 3 for one arrow: its path joins its neighbours, touches the source border and ends
 /// in the right head at the target border.
-fn check_arrow(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
+pub fn check_arrow(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
     let n = a.cells.len();
     if n == 0 || a.cells[n - 1] != a.head {
         return Err(format!("head: arrow {i} has no head as its last cell"));
     }
-    let Some(mut prev) = beside(a.cells[0], &c.boxes[a.from]) else {
+    let Some(mut prev) = beside(c, a.cells[0], &c.boxes[a.from]) else {
         return Err(format!("source: arrow {i} does not touch its source box"));
     };
     for (k, &p) in a.cells[..n - 1].iter().enumerate() {
@@ -171,7 +201,7 @@ fn check_arrow(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
             "head: arrow {i} ends in {glyph:?}, not an arrowhead"
         ));
     };
-    let ahead = step(h, d).filter(|q| inside(&c.boxes[a.to], *q));
+    let ahead = step(h, d).filter(|q| drawn_in(c, &c.boxes[a.to], *q));
     if ahead.is_none() || step(h, (-d.0, -d.1)) != Some(prev) {
         return Err(format!(
             "head: arrow {i} head {glyph:?} does not point from its line into its target"
@@ -181,7 +211,8 @@ fn check_arrow(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
 }
 
 /// Invariant 4: the arrowheads in the cells outside boxes are exactly the arrows' head cells.
-fn check_heads(chart: &TextChart) -> Result<(), String> {
+/// (Public so a test can call it alone: `check_arrow` finds a missing head first in a chart.)
+pub fn check_heads(chart: &TextChart) -> Result<(), String> {
     let mut heads: Vec<Pt> = chart.arrows.iter().map(|a| a.head).collect();
     let mut drawn = Vec::new();
     for r in 0..chart.height {
@@ -208,7 +239,7 @@ fn check_word(c: &TextChart, i: usize, a: &ChartArrow) -> Result<(), String> {
     let Some((word, col, row)) = &a.label else {
         return Ok(());
     };
-    let from = beside(a.cells[0], &c.boxes[a.from]).ok_or("word: arrow has no source")?;
+    let from = beside(c, a.cells[0], &c.boxes[a.from]).ok_or("word: arrow has no source")?;
     let want = (a.cells[0].0 + 1, from.1 + 1);
     if (*col, *row) != want {
         return Err(format!(
@@ -236,6 +267,12 @@ pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     for (i, a) in chart.arrows.iter().enumerate() {
         check_arrow(chart, i, a)?;
         check_word(chart, i, a)?;
+        if let Some(j) = chart.arrows[..i]
+            .iter()
+            .position(|b| (b.from, b.to, &b.cells) == (a.from, a.to, &a.cells))
+        {
+            return Err(format!("duplicate: arrow {i} repeats arrow {j}"));
+        }
     }
     check_heads(chart)?;
     if chart.conflicts != 0 {
@@ -247,9 +284,11 @@ pub fn check_chart(chart: &TextChart) -> Result<(), String> {
     Ok(())
 }
 
-/// The boxes `(is a decision, calls)`, the arrow count and the arrow words of an SVG flowchart.
-fn svg_facts(svg: &str) -> (Vec<(bool, bool)>, usize, Vec<String>) {
-    let (mut boxes, mut arrows, mut words) = (Vec::new(), 0, Vec::new());
+/// The boxes `(is a decision, calls)` and each arrow's word, in order, of an SVG flowchart (a
+/// word follows its arrow's polyline).
+fn svg_facts(svg: &str) -> (Vec<(bool, bool)>, Vec<Option<String>>) {
+    let (mut boxes, mut arrows): (Vec<(bool, bool)>, Vec<Option<String>>) =
+        (Vec::new(), Vec::new());
     for line in svg.lines() {
         if line.starts_with("<polygon") {
             boxes.push((true, false));
@@ -258,12 +297,12 @@ fn svg_facts(svg: &str) -> (Vec<(bool, bool)>, usize, Vec<String>) {
         } else if line.starts_with("<line ") {
             boxes.last_mut().unwrap().1 = true;
         } else if line.starts_with("<polyline") {
-            arrows += 1;
+            arrows.push(None);
         } else if let Some((_, rest)) = line.split_once("font-size=\"12\">") {
-            words.push(rest.trim_end_matches("</text>").to_string());
+            *arrows.last_mut().unwrap() = Some(rest.trim_end_matches("</text>").to_string());
         }
     }
-    (boxes, arrows, words)
+    (boxes, arrows)
 }
 
 /// A box's shape as the graph has it: a decision has its tip and inset corners, a call has its
@@ -316,20 +355,19 @@ fn check_shape(c: &TextChart, i: usize, decision: bool, calls: bool) -> Result<(
 /// same layout (R12): the same boxes, arrows and words, and each box's shape and calls as the
 /// graph has them; then the chart's own invariants.
 pub fn check_against_svg(chart: &TextChart, svg: &str) -> Result<(), String> {
-    let (boxes, arrows, mut words) = svg_facts(svg);
+    let (boxes, words) = svg_facts(svg);
     let cross = |what: &str, got: usize, want: usize| {
         let msg = format!("cross-check: {what}: the chart has {got}, the SVG {want}");
         if got == want { Ok(()) } else { Err(msg) }
     };
     cross("boxes", chart.boxes.len(), boxes.len())?;
-    cross("arrows", chart.arrows.len(), arrows)?;
-    let mut drawn: Vec<String> = chart
+    cross("arrows", chart.arrows.len(), words.len())?;
+    // Arrow by arrow, so a swapped `yes` and `no` is not the same list of words.
+    let drawn: Vec<Option<String>> = chart
         .arrows
         .iter()
-        .filter_map(|a| a.label.as_ref().map(|l| l.0.clone()))
+        .map(|a| a.label.as_ref().map(|l| l.0.clone()))
         .collect();
-    drawn.sort();
-    words.sort();
     if drawn != words {
         return Err(format!(
             "cross-check: words: {drawn:?} but the SVG has {words:?}"
