@@ -216,8 +216,10 @@ fn locale_refusal(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let (var, value) = ["LC_ALL", "LC_CTYPE", "LANG"]
         .into_iter()
         .find_map(|var| env(var).filter(|v| !v.is_empty()).map(|v| (var, v)))?;
+    // `lang_COUNTRY.codeset@modifier`, or the bare codeset (`UTF-8`, as macOS has it).
     let lower = value.to_lowercase();
-    if lower.contains("utf-8") || lower.contains("utf8") {
+    let codeset = lower.split_once('.').map_or(&lower[..], |(_, rest)| rest);
+    if matches!(codeset.split('@').next(), Some("utf-8" | "utf8")) {
         return None;
     }
     Some(format!(
