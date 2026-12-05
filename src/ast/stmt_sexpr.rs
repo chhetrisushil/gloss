@@ -1,5 +1,5 @@
 use super::Expr;
-use super::sexpr::sexpr;
+use super::sexpr::{of_file, sexpr};
 use super::stmt::{Note, Stmt, StmtKind as S, Target};
 
 pub fn stmt(s: &Stmt) -> String {
@@ -36,8 +36,10 @@ pub fn stmt(s: &Stmt) -> String {
         S::Stop => "stop".into(),
         S::Give(value) => format!("(give {})", sexpr(value)),
         S::Run {
-            feature, inputs, ..
-        } => exprs(&format!("run {feature}"), inputs),
+            feature,
+            file,
+            inputs,
+        } => exprs(&format!("run {feature}{}", of_file(file)), inputs),
         S::Load(table) => format!("(load {table})"),
         S::Save(table) => format!("(save {table})"),
         S::Clear(table) => format!("(clear {table})"),

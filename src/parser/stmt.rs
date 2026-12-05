@@ -128,6 +128,7 @@ impl Parser<'_> {
 
     fn run_stmt(&mut self) -> Result<S, Diagnostic> {
         let feature = self.parse_name("run")?;
+        let file = self.eat_of_file();
         let mut inputs = Vec::new();
         if self.eat_kw(Kw::With) {
             if matches!(self.peek(), Some(Tok::Newline) | None) {
@@ -137,7 +138,7 @@ impl Parser<'_> {
         }
         Ok(S::Run {
             feature,
-            file: None,
+            file,
             inputs,
         })
     }
@@ -295,6 +296,76 @@ mod tests {
 
     fn perr(t: &str) -> String {
         parse_stmts_str(t).unwrap_err().render()
+    }
+
+    #[test]
+    fn run_of_file_parses() {
+        let stmts = parse_stmts_str("run print_report of reports.gloss with 3").unwrap();
+        match &stmts[0].kind {
+            crate::ast::stmt::StmtKind::Run {
+                feature,
+                file,
+                inputs,
+            } => {
+                assert_eq!(feature, "print_report");
+                assert_eq!(file.as_deref(), Some("reports.gloss"));
+                assert_eq!(inputs.len(), 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            ss("run print_report of reports.gloss"),
+            ["(run print_report of reports.gloss)"]
+        );
+        assert_eq!(ss("run go with 1"), ["(run go 1)"]);
+    }
+
+    #[test]
+    fn call_of_file_parses() {
+        let stmts =
+            parse_stmts_str("set t to monthly_total of reports.gloss with \"food\"").unwrap();
+        let crate::ast::stmt::StmtKind::Set { value, .. } = &stmts[0].kind else {
+            panic!("{:?}", stmts[0].kind)
+        };
+        match &value.kind {
+            crate::ast::ExprKind::Call { file, .. } => {
+                assert_eq!(file.as_deref(), Some("reports.gloss"))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            ss("set t to monthly_total of reports.gloss with \"food\""),
+            ["(set t (call monthly_total of reports.gloss \"food\"))"]
+        );
+    }
+
+    #[test]
+    fn record_of_file_parses_in_a_build_and_in_types() {
+        assert_eq!(
+            ss("set e to Expense of models.gloss with name \"Lunch\", amount 120"),
+            ["(set e (record Expense of models.gloss (name \"Lunch\") (amount 120)))"]
+        );
+        assert_eq!(
+            ss("set es to empty list of Expense of models.gloss"),
+            ["(set es (empty-list Expense of models.gloss))"]
+        );
+        let p = crate::parse_source(&crate::source::Source::new(
+            "feature f\n  needs e as Expense of models.gloss, es as list of Expense of models.gloss or nothing\n  show 1\n",
+        ))
+        .unwrap();
+        let f = p.features().next().unwrap();
+        let rec = |f: &str| crate::ast::ItemType::Record("Expense".into(), Some(f.into()));
+        assert_eq!(f.needs[0].ty.item, rec("models.gloss"));
+        assert_eq!(
+            f.needs[1].ty.item,
+            crate::ast::ItemType::List(Box::new(rec("models.gloss")))
+        );
+        assert!(f.needs[1].ty.or_nothing);
+    }
+
+    #[test]
+    fn a_field_read_of_a_name_stays_a_field_read() {
+        assert_eq!(ss("show amount of e"), ["(show (of amount e))"]);
     }
 
     #[test]

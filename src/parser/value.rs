@@ -8,27 +8,32 @@ impl Parser<'_> {
     /// An open form (call, record building, list building), else arithmetic.
     pub fn parse_value(&mut self) -> Result<Expr, Diagnostic> {
         let line = self.line();
+        let file = self.file_before_with();
         match (self.peek().cloned(), self.peek_at(1)) {
-            (Some(Tok::Name(feature)), Some(Tok::Kw(Kw::With))) => {
-                self.pos += 2;
+            (Some(Tok::Name(feature)), Some(Tok::Kw(Kw::With | Kw::Of)))
+                if self.opens_form(&file) =>
+            {
+                self.pos += if file.is_some() { 4 } else { 2 };
                 let inputs = self.comma_list()?;
                 Ok(self.mk(
                     line,
                     K::Call {
                         feature,
-                        file: None,
+                        file,
                         inputs,
                     },
                 ))
             }
-            (Some(Tok::RecordName(record)), Some(Tok::Kw(Kw::With))) => {
-                self.pos += 2;
+            (Some(Tok::RecordName(record)), Some(Tok::Kw(Kw::With | Kw::Of)))
+                if self.opens_form(&file) =>
+            {
+                self.pos += if file.is_some() { 4 } else { 2 };
                 let fields = self.record_fields(&record)?;
                 Ok(self.mk(
                     line,
                     K::BuildRecord {
                         record,
-                        file: None,
+                        file,
                         fields,
                     },
                 ))
@@ -39,6 +44,31 @@ impl Parser<'_> {
                 Ok(self.mk(line, K::BuildList(items)))
             }
             _ => self.parse_arith(),
+        }
+    }
+
+    /// The file in `NAME of FILE with`, without consuming anything.
+    fn file_before_with(&self) -> Option<String> {
+        match (self.peek_at(1), self.peek_at(2), self.peek_at(3)) {
+            (Some(Tok::Kw(Kw::Of)), Some(Tok::File(f)), Some(Tok::Kw(Kw::With))) => Some(f.clone()),
+            _ => None,
+        }
+    }
+
+    /// True for `NAME with` and for `NAME of FILE with`.
+    fn opens_form(&self, file: &Option<String>) -> bool {
+        file.is_some() || self.peek_at(1) == Some(&Tok::Kw(Kw::With))
+    }
+
+    /// Takes `of FILE` when it comes next.
+    pub(super) fn eat_of_file(&mut self) -> Option<String> {
+        match (self.peek(), self.peek_at(1)) {
+            (Some(Tok::Kw(Kw::Of)), Some(Tok::File(f))) => {
+                let f = f.clone();
+                self.pos += 2;
+                Some(f)
+            }
+            _ => None,
         }
     }
 
