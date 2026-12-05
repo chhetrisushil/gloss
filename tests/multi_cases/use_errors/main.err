@@ -1,0 +1,11 @@
+line 1: use "/etc/hosts.gloss". "/etc/hosts.gloss" leaves the program's folder; a use names a file in the program's folder or below it.
+line 2: use "../up.gloss". "../up.gloss" leaves the program's folder; a use names a file in the program's folder or below it.
+line 3: use "a/../b.gloss". "a/../b.gloss" leaves the program's folder; a use names a file in the program's folder or below it.
+line 4: use "a/./b.gloss". "a/./b.gloss" is not a program file; a use names parts of letters, digits, _ and - joined by /, ending in .gloss.
+line 5: use "a b.gloss". "a b.gloss" is not a program file; a use names parts of letters, digits, _ and - joined by /, ending in .gloss.
+line 6: use "notes.txt". "notes.txt" is not a program file; a use names parts of letters, digits, _ and - joined by /, ending in .gloss.
+line 7: use ".gloss". ".gloss" is not a program file; a use names parts of letters, digits, _ and - joined by /, ending in .gloss.
+line 8: use "main.gloss". a file cannot use itself.
+line 9: use "gone.gloss". "gone.gloss" not found in the program's folder.
+line 11: use "dup.gloss". "dup.gloss" is already used on line 10.
+ok/self.gloss line 1: use "ok/self.gloss". a file cannot use itself.

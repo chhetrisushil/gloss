@@ -1,0 +1,15 @@
+use "/etc/hosts.gloss"
+use "../up.gloss"
+use "a/../b.gloss"
+use "a/./b.gloss"
+use "a b.gloss"
+use "notes.txt"
+use ".gloss"
+use "main.gloss"
+use "gone.gloss"
+use "dup.gloss"
+use "dup.gloss"
+use "ok/self.gloss"
+
+feature start
+  show "never built"

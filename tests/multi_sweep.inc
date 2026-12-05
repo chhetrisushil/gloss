@@ -3,7 +3,7 @@
 // tests/run_sweep.inc for the case-reading helpers (`case_lines`, `read_tree`, ...).
 
 /// Raised by every task that adds cases.
-const MIN_MULTI_CASES: usize = 5;
+const MIN_MULTI_CASES: usize = 6;
 
 /// The files a case folder may hold at its top level besides the program's own files.
 const CASE_FILES: [&str; 9] = [
