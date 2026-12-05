@@ -162,6 +162,41 @@ mod tests {
     }
 
     #[test]
+    fn programs_differing_only_in_a_file_have_different_shapes() {
+        let shape_of =
+            |s: &str| shape(&crate::parse_source(&crate::source::Source::new(s)).unwrap());
+        for line in [
+            "run go of {}.gloss",
+            "set t to f of {}.gloss with 1",
+            "set e to E of {}.gloss with x 1",
+            "set es to empty list of E of {}.gloss",
+        ] {
+            let prog = |f: &str| format!("feature start\n  {}\n", line.replace("{}", f));
+            assert_ne!(shape_of(&prog("a")), shape_of(&prog("b")), "{line}");
+        }
+        let needs = |f: &str| format!("feature start\n  needs e as E of {f}.gloss\n  show 1\n");
+        assert_ne!(shape_of(&needs("a")), shape_of(&needs("b")));
+    }
+
+    #[test]
+    fn every_new_form_formats_back_to_itself() {
+        for line in [
+            "run print_report of reports.gloss with 3",
+            "run print_report of reports.gloss",
+            "set t to monthly_total of reports.gloss with \"food\"",
+            "set e to Expense of models.gloss with name \"Lunch\", amount 120",
+            "set es to empty list of Expense of models.gloss",
+        ] {
+            let src = format!("feature start\n  {line}\n");
+            assert_eq!(fmt(&src), src, "{line}");
+            let tree = crate::parse_source(&crate::source::Source::new(&src)).unwrap();
+            assert!(shape(&tree).contains(".gloss"), "{line}");
+        }
+        let src = "feature start\n  needs e as Expense of models.gloss, es as list of Expense of models.gloss or nothing\n  show 1\n";
+        assert_eq!(fmt(src), src);
+    }
+
+    #[test]
     fn format_keeps_use_lines_first_with_one_blank_line_after() {
         let out = fmt("use  \"a.gloss\"\nuse \"b/c.gloss\"\n\n\nfeature start\n  show 1\n");
         assert_eq!(
