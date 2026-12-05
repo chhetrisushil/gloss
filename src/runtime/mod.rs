@@ -155,11 +155,14 @@ const NOTHING: u32 = 83;
 /// The start of a trace value that is `nothing`, before the name of its type.
 const JSON_NOTHING: u32 = 84;
 
+/// ` but `, before the file and line of a question in a program of several files.
+const BUT: u32 = 85;
+
 /// The index of the table of invisible characters, which `shown::unshowable_table` builds.
 const UNSHOWABLE: u32 = TEXTS.len() as u32;
 
 /// The texts the routines refer to.
-const TEXTS: [&[u8]; 85] = [
+const TEXTS: [&[u8]; 86] = [
     b"line ",
     b": failure ",
     b": ",
@@ -245,6 +248,7 @@ const TEXTS: [&[u8]; 85] = [
     b",\"event\":\"show\",\"text\":\"",
     b"nothing",
     b"{\"nothing\":",
+    b" but ",
 ];
 
 /// The bytes of the runtime text `i`.
