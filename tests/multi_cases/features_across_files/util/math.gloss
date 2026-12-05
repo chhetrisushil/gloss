@@ -1,0 +1,6 @@
+feature twice
+  needs n as number
+  give n * 2
+
+feature answer
+  give twice with 21
