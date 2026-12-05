@@ -311,7 +311,7 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("release");
     }
@@ -324,7 +324,7 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call(routine);
     }

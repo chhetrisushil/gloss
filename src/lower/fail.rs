@@ -156,13 +156,13 @@ impl Lowerer<'_> {
         for f in std::mem::take(&mut self.fails) {
             self.emit(Inst::Mark(f.label));
             if f.expect {
-                self.emit(Inst::Const(Reg::A, f.line as i64));
+                self.emit(Inst::Const(Reg::A, self.pack(f.line)));
                 self.emit(Inst::Push(Reg::A));
                 self.push_text(f.parts[1].as_bytes());
                 self.call("test_expect");
                 continue;
             }
-            self.emit(Inst::Const(Reg::A, f.line as i64));
+            self.emit(Inst::Const(Reg::A, self.pack(f.line)));
             self.emit(Inst::Push(Reg::A));
             self.emit(Inst::Const(Reg::A, f.code));
             self.emit(Inst::Push(Reg::A));

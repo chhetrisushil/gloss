@@ -43,7 +43,7 @@ impl Lowerer<'_> {
     /// Replaces the number or truth in `a` by the address of a box that holds it.
     pub fn box_a(&mut self) {
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("box_value");
     }
@@ -84,7 +84,7 @@ impl Lowerer<'_> {
                     self.truth_text();
                 } else {
                     self.emit(Inst::Push(Reg::A));
-                    self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+                    self.emit(Inst::Const(Reg::A, self.line_const()));
                     self.emit(Inst::Push(Reg::A));
                     self.call("number_text");
                 }
@@ -98,7 +98,7 @@ impl Lowerer<'_> {
                 self.emit(Inst::Push(Reg::A));
                 self.emit(Inst::Const(Reg::A, i64::from(*places)));
                 self.emit(Inst::Push(Reg::A));
-                self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+                self.emit(Inst::Const(Reg::A, self.line_const()));
                 self.emit(Inst::Push(Reg::A));
                 self.call("number_places");
                 Ok(())
@@ -189,7 +189,7 @@ impl Lowerer<'_> {
                 Ok(())
             }
             ExprKind::Shown if self.mode == Mode::Test => {
-                self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+                self.emit(Inst::Const(Reg::A, self.line_const()));
                 self.emit(Inst::Push(Reg::A));
                 self.call("shown_list");
                 Ok(())

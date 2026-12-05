@@ -164,7 +164,7 @@ impl<'a> Lowerer<'a> {
         let fresh = self.new_temp();
         self.emit(Inst::Const(Reg::A, ROOM));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("list_new");
         self.emit(Inst::StoreSlot(fresh, Reg::A));
@@ -190,7 +190,7 @@ impl<'a> Lowerer<'a> {
         let desc = self.record_desc(&record);
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call(if pretend {
             "pretend_read"
@@ -219,7 +219,7 @@ impl<'a> Lowerer<'a> {
             let desc = self.record_desc(&record);
             self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
             self.emit(Inst::Push(Reg::A));
-            self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+            self.emit(Inst::Const(Reg::A, self.line_const()));
             self.emit(Inst::Push(Reg::A));
             self.call("pretend_save");
             return Ok(());
@@ -259,7 +259,7 @@ impl<'a> Lowerer<'a> {
         ] {
             self.push_text(&text);
         }
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("table_save");
         Ok(())

@@ -82,7 +82,7 @@ impl Lowerer<'_> {
                     return self.ask_event(s.line, into);
                 }
                 self.emit(Inst::Push(Reg::A));
-                self.emit(Inst::Const(Reg::A, i64::from(s.line)));
+                self.emit(Inst::Const(Reg::A, self.pack(s.line)));
                 self.emit(Inst::Push(Reg::A));
                 self.call("ask");
                 self.replace_slot(self.slots[into], &Target::Var(into.clone()));
@@ -153,7 +153,7 @@ impl Lowerer<'_> {
                     // The answers list keeps what it is given, so it holds a reference.
                     self.own(item)?;
                     self.emit(Inst::Push(Reg::A));
-                    self.emit(Inst::Const(Reg::A, i64::from(s.line)));
+                    self.emit(Inst::Const(Reg::A, self.pack(s.line)));
                     self.emit(Inst::Push(Reg::A));
                     self.call("test_input");
                 }
@@ -418,7 +418,7 @@ impl Lowerer<'_> {
         let question = self.new_temp();
         self.emit(Inst::StoreSlot(question, Reg::A));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(line)));
+        self.emit(Inst::Const(Reg::A, self.pack(line)));
         self.emit(Inst::Push(Reg::A));
         self.call("ask");
         let answer = self.slots[into];

@@ -132,7 +132,7 @@ impl Lowerer<'_> {
             let desc = self.type_desc(ty);
             self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
             self.emit(Inst::Push(Reg::A));
-            self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+            self.emit(Inst::Const(Reg::A, self.line_const()));
             self.emit(Inst::Push(Reg::A));
             self.call("json_value");
         }
