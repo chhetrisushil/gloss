@@ -1,16 +1,54 @@
 //! Lowering records: building, reading a field and showing. A record is a block of one 8-byte
 //! slot per field, in declaration order.
-use super::Lowerer;
-use crate::ast::Expr;
+use super::{Context, Lowerer};
 use crate::ast::program::RecordDecl;
+use crate::ast::{Expr, ItemType, PlainType, Type};
 use crate::check::Ty;
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Desc, Inst, Reg};
+use crate::program::key;
+
+impl Context<'_> {
+    /// The key of the record `name` written in file `unit` with `file` after it or not.
+    pub fn record_key(&self, unit: usize, name: &str, file: Option<&str>) -> String {
+        key(self.units[self.unit_from(unit, file)].path.as_deref(), name)
+    }
+
+    /// The type of a declared type written in file `unit`, its records by key.
+    pub fn ty(&self, unit: usize, t: &Type) -> Ty {
+        let item = self.item_ty(unit, &t.item);
+        if t.or_nothing {
+            Ty::Maybe(Box::new(item))
+        } else {
+            item
+        }
+    }
+
+    fn item_ty(&self, unit: usize, t: &ItemType) -> Ty {
+        match t {
+            ItemType::Plain(PlainType::Number) => Ty::Number,
+            ItemType::Plain(PlainType::Text) => Ty::Text,
+            ItemType::Plain(PlainType::Truth) => Ty::Truth,
+            ItemType::Record(name, file) => {
+                Ty::Record(self.record_key(unit, name, file.as_deref()))
+            }
+            ItemType::List(inner) => Ty::List(Box::new(self.item_ty(unit, inner))),
+        }
+    }
+}
 
 impl<'a> Lowerer<'a> {
-    fn record_decl(&self, name: &str) -> &'a RecordDecl {
-        let program = self.program;
-        let found = program.records().find(|r| r.name == name);
+    /// The record with key `wanted`, and the file it is declared in.
+    fn record_decl(&self, wanted: &str) -> (usize, &'a RecordDecl) {
+        let units = self.cx.units;
+        let found = units.iter().enumerate().find_map(|(u, unit)| {
+            let path = unit.path.as_deref();
+            let record = unit
+                .program
+                .records()
+                .find(|r| key(path, &r.name) == wanted);
+            record.map(|r| (u, r))
+        });
         found.expect("the checker knows every record")
     }
 
@@ -18,23 +56,27 @@ impl<'a> Lowerer<'a> {
     pub fn field_offset(&self, record: &str, field: &str) -> i32 {
         let index = self
             .record_decl(record)
+            .1
             .fields()
             .position(|f| f.name == field);
         8 * index.expect("the checker knows every field") as i32
     }
 
-    /// The name of the record type of `e`, when it has one.
+    /// The key of the record type of `e`, when it has one.
     pub fn record_type(&self, e: &Expr) -> Option<&'a str> {
-        match self.types.expr_types.get(e.id.0 as usize) {
-            Some(Some(Ty::Record(name))) => Some(self.record_decl(name).name.as_str()),
+        let types: &'a crate::check::TypeInfo = self.types;
+        match types.expr_types.get(e.id.0 as usize) {
+            Some(Some(Ty::Record(name))) => Some(name.as_str()),
             _ => None,
         }
     }
 
     /// The type of `field` of record `record`.
     pub fn field_ty(&self, record: &str, field: &str) -> Ty {
-        let found = self.record_decl(record).fields().find(|f| f.name == field);
-        crate::check::expr::ty_of(&found.expect("the checker knows every field").ty)
+        let (unit, decl) = self.record_decl(record);
+        let found = decl.fields().find(|f| f.name == field);
+        self.cx
+            .ty(unit, &found.expect("the checker knows every field").ty)
     }
 
     /// The descriptor of the record `name`, interned with its fields' descriptors. A record
@@ -51,8 +93,9 @@ impl<'a> Lowerer<'a> {
         }
         self.describing.push((name.to_string(), None));
         let mut fields = Vec::new();
-        for f in self.record_decl(name).fields() {
-            let ty = crate::check::expr::ty_of(&f.ty);
+        let (unit, decl) = self.record_decl(name);
+        for f in decl.fields() {
+            let ty = self.cx.ty(unit, &f.ty);
             fields.push((f.name.clone(), self.type_desc(&ty)));
         }
         let desc = Desc::Record {
@@ -72,11 +115,12 @@ impl<'a> Lowerer<'a> {
     /// `Record with f v, …`: allocates the block, then stores each value, in the order written.
     pub fn build_record(
         &mut self,
-        record: &str,
+        (record, file): (&str, Option<&str>),
         fields: &[(String, Expr)],
     ) -> Result<(), Diagnostic> {
+        let record = &self.cx.record_key(self.cx.unit, record, file);
         let block = self.new_temp();
-        let size = 8 * self.record_decl(record).fields().count();
+        let size = 8 * self.record_decl(record).1.fields().count();
         self.emit(Inst::Const(Reg::A, size as i64));
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::Const(Reg::A, i64::from(self.line)));
