@@ -1,9 +1,8 @@
 //! The `_start` of a trace executable: the real one without `args_check`, which a traced
 //! program (it takes no flags) has no use for.
 use super::path::is_v0_shape;
-use super::{Lowerer, Mode};
+use super::{Context, Lowerer, Mode};
 use crate::ast::print;
-use crate::ast::program::Program;
 use crate::ast::stmt::Target;
 use crate::ast::{Expr, ExprKind};
 use crate::check::rules::target_text;
@@ -13,13 +12,12 @@ use crate::ir::{Data, Function, Global, Inst, IntOp, Module, Prim, Reg};
 use crate::number::SCALE;
 use crate::runtime::json_escape_host;
 use crate::runtime::trace_state::{ESCAPING, OPEN};
-use crate::source::Source;
 
 /// `_start`: set up the heap, the stack and the tables, run `f_start`, flush and exit 0. The
 /// events of later tasks are written around the call to `f_start`.
 pub(super) fn lower_start(
     (module, mode): (&mut Module, Mode),
-    context: (&Source, &Program, &crate::check::TypeInfo),
+    context: Context,
     called: &mut Vec<String>,
 ) -> Function {
     let mut start = Lowerer::new((module, mode), context, (&[], &[]), Vec::new());
