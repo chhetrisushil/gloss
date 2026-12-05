@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::narrow::{self, Checked};
-use super::{Ctx, NameKind, Ty, combine, features, similar};
+use super::{Ctx, NameKind, Ty, combine, features, names, similar};
 use crate::ast::print;
 use crate::ast::{
     ArithOp, CompareOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type,
@@ -117,8 +117,18 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Text(_) => Ty::Text,
         ExprKind::Truth(_) => Ty::Truth,
         ExprKind::Name(name) => name_type(ctx, env, e, name),
-        // Interim: `of FILE` is reported by `names` until files are resolved.
-        ExprKind::InFile { .. } => Ty::Error,
+        // Interim: a table, or a record of another file, is reported by `names` until built.
+        ExprKind::InFile { name, file } => {
+            ctx.resolve_name(name, Some(file), e.line);
+            Ty::Error
+        }
+        ExprKind::Nothing(Some(item)) | ExprKind::EmptyList(item)
+            if names::type_ref(item).is_some() =>
+        {
+            let (name, file) = names::type_ref(item).expect("a reference");
+            ctx.resolve_record(name, Some(file), e.line);
+            Ty::Error
+        }
         ExprKind::Nothing(Some(item)) => match item.innermost_record() {
             Some(r) if !ctx.program.records().any(|d| &d.name == r) => {
                 combine::no_record(ctx, e, r)
@@ -213,18 +223,29 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             combine::condition_type(ctx, e, word, &pairs)
         }
         ExprKind::Call {
-            feature, inputs, ..
+            feature,
+            file,
+            inputs,
         } => {
             let tys = combine::type_args(ctx, env, inputs, types);
             let args: Vec<(&Expr, Ty)> = inputs.iter().zip(tys).collect();
-            let ty = combine::call_type(ctx, env.results, e.line, feature, &args, env.vars);
+            let at = (e.line, feature.as_str(), file.as_deref());
+            let ty = combine::call_type(ctx, env.results, at, &args, env.vars);
             features::as_value(ctx, e, feature, ty)
         }
-        ExprKind::BuildRecord { record, fields, .. } => {
+        ExprKind::BuildRecord {
+            record,
+            file,
+            fields,
+        } => {
             let given: Vec<(&str, &Expr, Ty)> = fields
                 .iter()
                 .map(|(n, x)| (n.as_str(), x, type_of_loose(ctx, env, x, types)))
                 .collect();
+            if let Some(file) = file {
+                ctx.resolve_record(record, Some(file), e.line);
+                return Ty::Error;
+            }
             combine::record_type(ctx, e, record, &given, env.vars)
         }
         ExprKind::BuildList(items) => {

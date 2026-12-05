@@ -111,10 +111,9 @@ pub struct Ctx<'a> {
     pub program: &'a Program,
     pub src: &'a Source,
     pub diags: Vec<Diagnostic>,
-    /// The messages of references that `of FILE` resolution refuses, kept apart so each
-    /// replaces any other message on its line.
+    /// The messages of references that `of FILE` resolution refuses, kept apart so each is
+    /// said once however often the checks look the reference up.
     refused: Vec<Diagnostic>,
-    rejected: BTreeSet<(usize, u32)>,
     /// How many times a feature result that is still unknown was looked up.
     pub pending: usize,
     pub names: BTreeMap<ExprId, NameKind>,
@@ -134,7 +133,6 @@ impl<'a> Ctx<'a> {
             src: &loaded.units[0].src,
             diags: Vec::new(),
             refused: Vec::new(),
-            rejected: BTreeSet::new(),
             pending: 0,
             names: BTreeMap::new(),
             boxed: BTreeSet::new(),
@@ -239,19 +237,7 @@ pub fn check_units(loaded: &Loaded) -> CheckResult {
         ctx.set_current(i);
         names::check_program(&mut ctx);
     }
-    // Task 9 turns on bodies for every unit
-    ctx.set_current(0);
-    let before = ctx.diags.len();
     let info = check_bodies(&mut ctx);
-    // Interim until Task 9: body checks resolve references themselves. A refused reference has
-    // its own message, so the body checks' messages on its line (unit 0) are dropped.
-    let rejected = std::mem::take(&mut ctx.rejected);
-    let mut at = 0;
-    ctx.diags.retain(|d| {
-        at += 1;
-        let body = at > before && d.file.is_none();
-        !(body && d.line.is_some_and(|l| rejected.contains(&(0, l))))
-    });
     let refused = std::mem::take(&mut ctx.refused);
     ctx.diags.extend(refused);
     diag::sort(&mut ctx.diags);
@@ -262,17 +248,28 @@ pub fn check_units(loaded: &Loaded) -> CheckResult {
     }
 }
 
-/// Checks every feature, then every test, with every feature's result known.
+/// Checks the bodies of every file in load order, with every feature's result known.
 fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
-    let program = ctx.program;
     let mut info = TypeInfo::default();
     let results = features::infer_results(ctx);
+    for unit in 0..ctx.units.len() {
+        ctx.set_current(unit);
+        check_unit_bodies(ctx, &results, &mut info);
+    }
+    info.names = std::mem::take(&mut ctx.names);
+    info.boxed = std::mem::take(&mut ctx.boxed);
+    info.narrowed = std::mem::take(&mut ctx.narrowed);
+    info
+}
+
+/// Checks every feature of the current file, then every test, then the passes over the file.
+fn check_unit_bodies(ctx: &mut Ctx, results: &BTreeMap<String, Ty>, info: &mut TypeInfo) {
+    let program = ctx.program;
     let known = flow::Known::of_program(program);
     for f in program.features() {
         let kept = ctx.diags.len();
         let inputs = features::inputs_of(f);
-        let checked =
-            stmt::check_body(ctx, &results, &inputs, &f.body, false, &mut info.expr_types);
+        let checked = stmt::check_body(ctx, results, &inputs, &f.body, false, &mut info.expr_types);
         features::check_result(ctx, f, &checked, kept);
         features::check_gives(ctx, f, &checked);
         flow::check_flow(ctx, &known, &inputs, &f.body);
@@ -281,7 +278,7 @@ fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
         info.features.insert(ctx.own_key(&f.name), checked);
     }
     for t in program.tests() {
-        let checked = stmt::check_body(ctx, &results, &[], &t.body, true, &mut info.expr_types);
+        let checked = stmt::check_body(ctx, results, &[], &t.body, true, &mut info.expr_types);
         info.tests.push(TestInfo {
             title: t.title.clone(),
             vars: checked.vars,
@@ -293,10 +290,6 @@ fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
     }
     walking::check_walking(ctx);
     saving::check_saving(ctx);
-    info.names = std::mem::take(&mut ctx.names);
-    info.boxed = std::mem::take(&mut ctx.boxed);
-    info.narrowed = std::mem::take(&mut ctx.narrowed);
-    info
 }
 
 #[cfg(test)]
@@ -337,6 +330,41 @@ mod tests {
         assert_eq!(w.render(), "d/a.gloss line 1: warning: feature f. odd.");
         ctx.set_current(0);
         assert!(ctx.error(1, "x").file.is_none());
+    }
+
+    fn checked(main: &str, files: &[(&str, &str)]) -> CheckResult {
+        let folder = crate::program::folder::MemFolder::new(files);
+        let (ds, loaded) = crate::program::load::load("main.gloss", main, &folder);
+        assert_eq!(ds, []);
+        check_units(&loaded.unwrap())
+    }
+
+    #[test]
+    fn the_bodies_of_a_used_file_are_checked_and_name_the_file() {
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let a = "feature f\n  show nope\ntest \"t\"\n  set n to 1\n  set n to n + \"x\"\n";
+        let got: Vec<String> = checked(main, &[("a.gloss", a)])
+            .diagnostics
+            .iter()
+            .map(Diagnostic::render)
+            .collect();
+        assert!(got.contains(&"a.gloss line 2: show nope. nope has no value.".to_string()));
+        assert!(
+            got.iter().any(|d| d.starts_with("a.gloss line 5:")),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn the_tests_of_every_file_follow_in_load_order() {
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\ntest \"m\"\n  show 1\n";
+        let a = "feature f\n  show 1\ntest \"x\"\n  set n to 1\n  show n\ntest \"y\"\n  show 2\n";
+        let info = checked(main, &[("a.gloss", a)]).types.expect("checks");
+        let titles: Vec<&str> = info.tests.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["m", "x", "y"]);
+        assert_eq!(info.tests[1].vars, [("n".to_string(), Ty::Number, 4)]);
+        assert!(info.features.contains_key("start"));
+        assert!(info.features.contains_key("a.gloss/f"));
     }
 
     #[test]

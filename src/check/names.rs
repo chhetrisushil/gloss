@@ -43,7 +43,7 @@ fn target_ref(t: &Target) -> Option<(&str, &str)> {
 }
 
 /// The record a type names in another file, looking through `list of`.
-fn type_ref(t: &ItemType) -> Option<(&str, &str)> {
+pub(super) fn type_ref(t: &ItemType) -> Option<(&str, &str)> {
     match t {
         ItemType::Record(name, Some(file)) => Some((name, file)),
         ItemType::List(inner) => type_ref(inner),
@@ -638,7 +638,7 @@ mod tests {
     fn a_missing_item_in_a_used_file_is_an_error() {
         let a =
             "record Entry\n  x as number\ntable rows of Entry in \"t.csv\"\nfeature go\n  show 1\n";
-        let main = "use \"a.gloss\"\nfeature start\n  run got of a.gloss\n  set e to Entr of a.gloss with x 1\n  load rowz of a.gloss\n";
+        let main = "use \"a.gloss\"\nfeature start\n  run got of a.gloss\n  set e to Entr of a.gloss with x 1\n  load rowz of a.gloss\n  show e\n";
         assert_eq!(
             files(main, &[("a.gloss", a)]),
             [
@@ -683,11 +683,12 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_reference_replaces_the_body_errors_of_its_line() {
-        let main = "feature start\n  set x to nope + total of zz.gloss\n";
+    fn a_refused_reference_is_said_once_and_the_rest_of_its_line_is_still_checked() {
+        let main = "feature start\n  set x to nope + total of zz.gloss\n  show x\n";
         assert_eq!(
             files(main, &[]),
             [
+                "line 2: set x to nope + total of zz.gloss. nope has no value.",
                 "line 2: set x to nope + total of zz.gloss. zz.gloss is not used by this file; add use \"zz.gloss\" at the top."
             ]
         );
