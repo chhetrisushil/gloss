@@ -796,3 +796,88 @@ fn the_spec_names_the_positions_keys() {
     assert!(text.contains("`positions` in a `set` event"));
     assert!(text.contains("`positions` in a `loop` event"));
 }
+
+fn commands_section() -> &'static str {
+    SPEC.split_once("### All commands\n")
+        .expect("the commands")
+        .1
+        .split_once("\n## 12.")
+        .expect("section 12")
+        .0
+}
+
+/// Every message and status the terminal view can end with is named in section 11.
+#[test]
+fn the_spec_names_the_terminal_view_refusals() {
+    let text = commands_section();
+    for message in [
+        "gloss step --view terminal needs a terminal",
+        "gloss step --view terminal needs a UTF-8 terminal (VAR is VALUE)",
+        "gloss step: cannot use the terminal (WHY)",
+        "the terminal settings could not be restored (WHY); run stty sane",
+        "gloss: internal error: MSG",
+        "gloss: internal error: WHY",
+    ] {
+        assert!(
+            text.contains(&format!("`{message}`")),
+            "section 11 lacks `{message}`"
+        );
+    }
+    for status in ["101", "129", "130", "143"] {
+        assert!(
+            text.contains(&format!("\n| {status} |")),
+            "the status table lacks {status}"
+        );
+    }
+}
+
+/// Section 11 lists each key of the terminal view; `App::key` is tested against the same
+/// bullet (`step::term::app`), so the list cannot drift from the code.
+#[test]
+fn the_spec_lists_the_terminal_keys() {
+    let bullet = commands_section()
+        .lines()
+        .find(|l| l.starts_with("- The terminal view's keys:"))
+        .expect("the keys bullet");
+    for key in [
+        "n",
+        "→",
+        "b",
+        "←",
+        "o",
+        "u",
+        "g",
+        "G",
+        ":",
+        "Enter",
+        "Backspace",
+        "Esc",
+        "space",
+        "+",
+        "-",
+        "H",
+        "J",
+        "K",
+        "L",
+        "f",
+        "Tab",
+        "?",
+        "q",
+        "Ctrl-C",
+        "Ctrl-D",
+    ] {
+        assert!(
+            bullet.contains(&format!("`{key}`")),
+            "no `{key}` in {bullet}"
+        );
+    }
+}
+
+#[test]
+fn the_spec_no_longer_says_terminal_is_to_come() {
+    assert!(!SPEC.contains("not built yet"));
+    for line in SPEC.lines().filter(|l| l.contains("terminal")) {
+        assert!(!line.contains("to come"), "{line}");
+        assert!(!line.contains("unbuilt"), "{line}");
+    }
+}
