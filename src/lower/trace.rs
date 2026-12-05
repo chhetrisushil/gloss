@@ -299,15 +299,12 @@ impl Lowerer<'_> {
         if self.mode != Mode::Trace {
             return;
         }
-        let table = self
-            .program
-            .tables()
-            .nth(index)
-            .expect("a table of that index");
+        let (unit, table) = self.cx.tables()[index];
         let (name, path, record) = (
             table.name.clone(),
             crate::permissions::display_name(&table.path),
-            table.record.clone(),
+            self.cx
+                .record_key(unit, &table.record, table.record_file.as_deref()),
         );
         let rows = self.new_temp();
         self.load_table(index);

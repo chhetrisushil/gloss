@@ -142,7 +142,7 @@ impl Lowerer<'_> {
                 inputs,
             } => self.feature_call(feature, file.as_deref(), inputs),
             ExprKind::Name(name) => self.name(e, name),
-            ExprKind::InFile { name, file } => self.in_file(e, name, file),
+            ExprKind::InFile { name, file } => self.in_file(name, file),
             ExprKind::Negate(inner) => {
                 self.expr(inner)?;
                 let range = self.out_of_range(&print::expr(e));
@@ -224,16 +224,14 @@ impl Lowerer<'_> {
     }
 
     /// A bare `NAME of FILE`: a feature with no inputs, which runs, or a table.
-    fn in_file(&mut self, e: &Expr, name: &str, file: &str) -> Result<(), Diagnostic> {
+    fn in_file(&mut self, name: &str, file: &str) -> Result<(), Diagnostic> {
         let there = &self.cx.units[self.cx.unit_in(Some(file))].program;
         if there.features().any(|f| f.name == name) {
             return self.feature_call(name, Some(file), &[]);
         }
-        Err(Diagnostic::error(
-            self.src,
-            e.line,
-            "this compiler cannot build this expression yet",
-        ))
+        let index = self.cx.table_slot_of(name, Some(file));
+        self.load_table(index.expect("the checker found the table"));
+        Ok(())
     }
 
     fn name(&mut self, e: &Expr, name: &str) -> Result<(), Diagnostic> {

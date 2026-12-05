@@ -42,12 +42,20 @@ impl Lowerer<'_> {
             | ExprKind::BuildList(_)
             | ExprKind::EmptyList(_)
             | ExprKind::Call { .. }
-            | ExprKind::InFile { .. }
             | ExprKind::Shown
             | ExprKind::Convert {
                 to: Conversion::ToText | Conversion::ToTextPlaces(_),
                 ..
             } => Ownership::Owned,
+            // A zero-input feature of another file runs; a table of another file is held.
+            ExprKind::InFile { name, file } => {
+                let there = &self.cx.units[self.cx.unit_in(Some(file))].program;
+                if there.features().any(|f| f.name == *name) {
+                    Ownership::Owned
+                } else {
+                    Ownership::Borrowed
+                }
+            }
             // A zero-input feature call is also a `Name`.
             ExprKind::Name(_) => match self.types.names.get(&e.id) {
                 Some(NameKind::FeatureCall) => Ownership::Owned,
@@ -175,6 +183,7 @@ impl Lowerer<'_> {
                 fact: Fact::First | Fact::Last,
                 of,
             } => self.table_rooted(of),
+            ExprKind::InFile { name, file } => self.cx.table_slot_of(name, Some(file)).is_some(),
             ExprKind::Name(name) => match self.types.names.get(&e.id) {
                 Some(NameKind::Table) => true,
                 Some(NameKind::LoopVariable) => self
@@ -298,7 +307,7 @@ impl Lowerer<'_> {
     }
 
     /// Releases the value in `a` by the descriptor of `ty`.
-    fn release_old_ty(&mut self, ty: &Ty) {
+    pub(super) fn release_old_ty(&mut self, ty: &Ty) {
         let desc = self.type_desc(ty);
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
