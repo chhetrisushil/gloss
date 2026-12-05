@@ -88,8 +88,10 @@ pub fn load(
     let mut index: HashMap<String, usize> = HashMap::new();
     // Each file is loaded once by its path as written (a file has one spelling). A link inside the
     // folder that reaches a loaded file under another path loads it again as a second unit; that
-    // never reads outside the folder.
+    // never reads outside the folder. The main file is the exception: a path that reaches it
+    // under another name is refused (Folder::identity).
     index.insert(main_name.to_string(), 0);
+    let main_id = folder.identity(main_name);
     let mut next_id = 0;
     match build(main_text, next_id) {
         Ok((program, src, next)) => {
@@ -136,6 +138,16 @@ pub fn load(
             }
             seen.insert(&decl.path, decl.line);
             if index.contains_key(&decl.path) {
+                continue;
+            }
+            // The main file reached by a link or another case is not a second file.
+            let id = folder.identity(&decl.path);
+            if id.is_some() && id == main_id {
+                let message = format!(
+                    "\"{}\" is the main file, which this program names \"{main_name}\"; write it that way",
+                    decl.path
+                );
+                diags.push(error(message));
                 continue;
             }
             if units.len() >= MAX_FILES {
@@ -238,6 +250,32 @@ mod tests {
         let (diags, loaded) = load("main.gloss", &with(&["a.gloss"]), &folder);
         assert!(diags.is_empty(), "{diags:?}");
         assert_eq!(paths(&loaded.unwrap()), [None, Some("a.gloss")]);
+    }
+
+    /// A folder in which `real.gloss` and `link.gloss` are the same file.
+    struct Aliased(MemFolder);
+
+    impl Folder for Aliased {
+        fn read(&self, path: &str) -> Result<String, FolderError> {
+            self.0.read(path)
+        }
+        fn identity(&self, path: &str) -> Option<std::path::PathBuf> {
+            let same = ["real.gloss", "link.gloss"].contains(&path);
+            Some(if same { "real.gloss" } else { path }.into())
+        }
+    }
+
+    #[test]
+    fn a_used_file_that_is_the_main_file_under_another_name_is_refused() {
+        let folder = Aliased(MemFolder::new(&[
+            ("a.gloss", &with(&["real.gloss"])),
+            ("real.gloss", FEATURE),
+        ]));
+        let (diags, loaded) = load("link.gloss", &with(&["a.gloss"]), &folder);
+        let shown: Vec<String> = diags.iter().map(Diagnostic::render).collect();
+        let want = "a.gloss line 1: use \"real.gloss\". \"real.gloss\" is the main file, which this program names \"link.gloss\"; write it that way.";
+        assert_eq!(shown, [want]);
+        assert!(loaded.is_none());
     }
 
     #[test]

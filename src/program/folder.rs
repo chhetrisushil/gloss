@@ -1,6 +1,7 @@
 //! Where the files of a program come from: a folder on disk, or one in memory for tests.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Why a file of the program could not be read.
@@ -19,7 +20,16 @@ pub enum FolderError {
 /// A folder of program files; a path is parts joined by `/`, already checked by `path::check`.
 pub trait Folder {
     fn read(&self, path: &str) -> Result<String, FolderError>;
+
+    /// A name for the file `path` reaches that is the same for every path reaching it (a link,
+    /// another spelling of the case), or `None` when the folder cannot tell.
+    fn identity(&self, _path: &str) -> Option<PathBuf> {
+        None
+    }
 }
+
+/// The most a program file may hold, in bytes.
+const MAX_BYTES: u64 = 64 << 20;
 
 /// The folder on disk that holds the main file.
 pub struct StdFolder {
@@ -42,8 +52,10 @@ fn unreadable(e: impl std::fmt::Display) -> FolderError {
     FolderError::Unreadable(e.to_string())
 }
 
-impl Folder for StdFolder {
-    fn read(&self, path: &str) -> Result<String, FolderError> {
+impl StdFolder {
+    /// The canonical path `path` reaches inside the folder, and its spelling on disk when that
+    /// differs from `path`; every part is checked as `read` requires.
+    fn locate(&self, path: &str) -> Result<(PathBuf, Option<String>), FolderError> {
         let root = std::fs::canonicalize(&self.root).map_err(unreadable)?;
         let mut here = root.clone();
         let mut actual: Vec<String> = Vec::new();
@@ -91,18 +103,52 @@ impl Folder for StdFolder {
                 }
             }
         }
-        if spelled {
-            return Err(FolderError::Spelling(actual.join("/")));
+        Ok((here, spelled.then(|| actual.join("/"))))
+    }
+}
+
+impl Folder for StdFolder {
+    fn read(&self, path: &str) -> Result<String, FolderError> {
+        let (here, spelling) = self.locate(path)?;
+        if let Some(spelling) = spelling {
+            return Err(FolderError::Spelling(spelling));
         }
-        // Read through the canonical path just checked. This closes the window for a part that
-        // was a link when checked. A part swapped for a link between the check and the read is a
-        // residual race; it needs write access to the program folder during the build.
-        let meta = std::fs::metadata(&here).map_err(unreadable)?;
+        // Read through the canonical path just checked, and only a regular file that is not a
+        // link. The handle is then checked against that path's own entry, so a file swapped
+        // for a link or another file after the check is refused; a swap after that needs write
+        // access to the program folder during the build and is a residual race.
+        let not_regular = || FolderError::Unreadable("not a regular file".to_string());
+        let entry = std::fs::symlink_metadata(&here).map_err(unreadable)?;
+        if !entry.file_type().is_file() {
+            return Err(not_regular());
+        }
+        let file = std::fs::File::open(&here).map_err(unreadable)?;
+        let meta = file.metadata().map_err(unreadable)?;
         if !meta.is_file() {
-            return Err(FolderError::Unreadable("not a regular file".to_string()));
+            return Err(not_regular());
         }
-        let bytes = std::fs::read(&here).map_err(unreadable)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (meta.dev(), meta.ino()) != (entry.dev(), entry.ino()) {
+                let changed = "it changed while it was being read";
+                return Err(FolderError::Unreadable(changed.to_string()));
+            }
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(FolderError::Unreadable(
+                "it is larger than 64 MiB".to_string(),
+            ));
+        }
         String::from_utf8(bytes).map_err(|_| FolderError::Unreadable("it is not text".to_string()))
+    }
+
+    fn identity(&self, path: &str) -> Option<PathBuf> {
+        self.locate(path).ok().map(|(here, _)| here)
     }
 }
 
@@ -266,6 +312,36 @@ mod tests {
         std::os::unix::fs::symlink(&*dir, &root_link).unwrap();
         let folder = StdFolder::new(&root_link);
         assert_eq!(folder.read("real/x.gloss"), Ok("x\n".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn std_folder_gives_one_identity_to_a_file_reached_by_a_link_or_another_case() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("real.gloss"), "r\n").unwrap();
+        std::fs::write(dir.join("other.gloss"), "o\n").unwrap();
+        std::os::unix::fs::symlink("real.gloss", dir.join("link.gloss")).unwrap();
+        let folder = StdFolder::new(&dir);
+        let real = folder.identity("real.gloss");
+        assert!(real.is_some());
+        assert_eq!(folder.identity("link.gloss"), real);
+        assert_eq!(folder.identity("REAL.gloss"), real);
+        assert_ne!(folder.identity("other.gloss"), real);
+        assert_eq!(folder.identity("none.gloss"), None);
+    }
+
+    #[test]
+    fn std_folder_refuses_a_file_over_the_size_limit() {
+        let dir = temp_dir();
+        let file = std::fs::File::create(dir.join("big.gloss")).unwrap();
+        file.set_len(MAX_BYTES + 1).unwrap();
+        let folder = StdFolder::new(&dir);
+        assert_eq!(
+            folder.read("big.gloss"),
+            Err(FolderError::Unreadable(
+                "it is larger than 64 MiB".to_string()
+            ))
+        );
     }
 
     #[test]
