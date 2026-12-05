@@ -1,11 +1,15 @@
 //! The listing `gloss explain` prints: each feature's inferred names and its code.
 
 mod comment;
+#[cfg(test)]
+mod files_tests;
 
 use comment::comment;
 
 use crate::check::{FeatureInfo, TypeInfo, View};
 use crate::lower::{FunctionNotes, Notes, spell_invisible};
+use crate::program::key;
+use crate::program::load::Loaded;
 use crate::source::Source;
 use crate::target::listing::{Item, Routine};
 
@@ -17,7 +21,7 @@ const COLUMN: usize = 36;
 /// that show them.
 pub(crate) fn listing(
     name: &str,
-    src: &Source,
+    loaded: &Loaded,
     types: &TypeInfo,
     notes: &Notes,
     routines: &[Routine],
@@ -28,12 +32,21 @@ pub(crate) fn listing(
         let Some(fnotes) = notes.functions.get(&routine.name) else {
             continue;
         };
+        let file = fnotes.file.as_deref();
+        let unit = loaded.units.iter().find(|u| u.path.as_deref() == file);
+        let src = &unit.unwrap_or(&loaded.units[0]).src;
+        let of = file.map_or(String::new(), |p| format!(" of {p}"));
         out.push_str(&format!(
-            "feature {} (line {})\n",
+            "feature {}{of} (line {})\n",
             fnotes.feature, fnotes.line
         ));
-        if let Some(info) = types.features.get(&fnotes.feature) {
-            names(&mut out, info, fnotes);
+        let key = key(file, &fnotes.feature);
+        if let Some(info) = types.features.get(&key) {
+            let view = View {
+                here: file,
+                main: &loaded.main_name,
+            };
+            names(&mut out, info, fnotes, view);
         }
         out.push('\n');
         items(&mut out, src, routine, Some(fnotes), texts);
@@ -49,7 +62,7 @@ pub(crate) fn listing(
             out.push('\n');
         }
         out.push_str(&format!("routine {}\n", routine.name));
-        items(&mut out, src, routine, None, texts);
+        items(&mut out, &loaded.units[0].src, routine, None, texts);
     }
     out
 }
@@ -65,14 +78,14 @@ fn slot_of(notes: &FunctionNotes, name: &str) -> String {
     format!("[rbp-{}]", 8 * slot)
 }
 
-fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes) {
+fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes, view: View) {
     let count = info.inputs.len();
     let mut seen: Vec<&str> = Vec::new();
     for (k, (name, ty)) in info.inputs.iter().enumerate() {
         seen.push(name);
         out.push_str(&format!(
             "  {name}: {}, input {}, at [rbp+{}]\n",
-            ty.describe(View::MAIN),
+            ty.describe(view),
             k + 1,
             16 + 8 * (count - k - 1)
         ));
@@ -82,7 +95,7 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes) {
             seen.push(name);
             out.push_str(&format!(
                 "  {name}: {}, created on line {line}, at {}\n",
-                ty.describe(View::MAIN),
+                ty.describe(view),
                 slot_of(notes, name)
             ));
         }
@@ -91,7 +104,7 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes) {
     // but differ in type, and then each type is named.
     let mut loops: Vec<(&str, String)> = Vec::new();
     for var in &info.loops {
-        let pair = (var.name.as_str(), var.ty.describe(View::MAIN));
+        let pair = (var.name.as_str(), var.ty.describe(view));
         if !seen.contains(&pair.0) && !loops.contains(&pair) {
             loops.push(pair);
             out.push_str(&format!(
@@ -148,13 +161,17 @@ fn items(
 ) {
     let mut current: Option<u32> = None;
     let mut printed: Vec<u32> = Vec::new();
+    // A line of a used file is headed with the file's path.
+    let at = notes
+        .and_then(|n| n.file.as_deref())
+        .map_or(String::new(), |p| format!("{p} "));
     // A feature's entry code, before its first line, belongs to the feature's own line.
     let first = routine
         .items
         .iter()
         .find(|i| !matches!(i, Item::Label { .. }));
     if let (Some(n), Some(Item::Inst { .. })) = (notes.map(|n| n.line), first) {
-        out.push_str(&format!("line {n}: {}\n", header(src, n)));
+        out.push_str(&format!("{at}line {n}: {}\n", header(src, n)));
         printed.push(n);
         current = Some(n);
     }
@@ -168,7 +185,7 @@ fn items(
                     } else {
                         ""
                     };
-                    out.push_str(&format!("line {n}: {}{again}\n", header(src, *n)));
+                    out.push_str(&format!("{at}line {n}: {}{again}\n", header(src, *n)));
                     printed.push(*n);
                     current = Some(*n);
                 }
@@ -176,7 +193,7 @@ fn items(
             Item::Label { text, local } => {
                 let fail = local.and_then(|n| notes?.fails.get(&n));
                 if let Some(f) = fail {
-                    out.push_str(&format!("failure {}, line {}\n", f.code, f.line));
+                    out.push_str(&format!("failure {}, {at}line {}\n", f.code, f.line));
                 }
                 out.push_str(&format!("  {text}:\n"));
             }
@@ -211,7 +228,15 @@ mod tests {
         let routines = crate::target::x86_64_linux()
             .listing(&module)
             .expect("lists");
-        super::listing("x.gloss", &src, &types, &notes, &routines, &module.texts)
+        let loaded = crate::program::load::Loaded {
+            main_name: "main.gloss".into(),
+            units: vec![crate::program::load::Unit {
+                path: None,
+                src,
+                program,
+            }],
+        };
+        super::listing("x.gloss", &loaded, &types, &notes, &routines, &module.texts)
     }
 
     #[test]
@@ -489,6 +514,7 @@ mod tests {
         use crate::lower::{FailNote, FunctionNotes};
         let mut notes = FunctionNotes {
             feature: "a".into(),
+            file: None,
             line: 1,
             slots: Default::default(),
             inputs: vec![],
