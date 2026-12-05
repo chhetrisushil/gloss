@@ -1,0 +1,7 @@
+use "forms/age.gloss"
+
+feature start
+  set a to read_age of forms/age.gloss
+  show "first age ", a
+  set b to read_age of forms/age.gloss
+  show "second age ", b
