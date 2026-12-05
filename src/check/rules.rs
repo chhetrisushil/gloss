@@ -4,7 +4,6 @@ use crate::ast::sexpr::sexpr;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{children, parts};
 use crate::ast::{ArithOp, CompareOp, Expr, ExprKind};
-use crate::diag::Diagnostic;
 
 /// The verb form of a `set` whose value is its own target combined with one other value.
 pub fn set_rewrite(stmt: &StmtKind) -> Option<StmtKind> {
@@ -119,8 +118,8 @@ pub fn check_rules(ctx: &mut Ctx, types: &[Option<Ty>], body: &[Stmt]) {
     for stmt in body {
         if let Some((form, verb, sign)) = set_rewrite(&stmt.kind).as_ref().and_then(form_text) {
             let msg = format!("set with {sign} on its own target is written with {verb}");
-            ctx.diags
-                .push(Diagnostic::error(ctx.src, stmt.line, msg).suggest(form));
+            let d = ctx.error(stmt.line, msg).suggest(form);
+            ctx.diags.push(d);
         }
         let mut exprs = Vec::new();
         let mut nested: Vec<&[Stmt]> = Vec::new();
@@ -141,7 +140,8 @@ fn check_truth(ctx: &mut Ctx, types: &[Option<Ty>], e: &Expr) {
             "A truth is used directly: write {better} instead of {}",
             print::expr(e)
         );
-        ctx.diags.push(Diagnostic::error(ctx.src, e.line, msg));
+        let d = ctx.error(e.line, msg);
+        ctx.diags.push(d);
     }
     children(e)
         .into_iter()
