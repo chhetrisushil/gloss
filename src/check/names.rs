@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
+use super::resolve::What;
 use super::{Ctx, similar};
-use crate::ast::program::Item;
+use crate::ast::program::{Item, Program};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{ExprKind, ItemType, Type};
@@ -24,86 +25,131 @@ impl Kind {
     }
 }
 
-/// Whether a target is, or goes through, a table named in another file.
-fn in_file(t: &Target) -> bool {
+/// One reference written with `of FILE`.
+struct FileRef {
+    line: u32,
+    what: What,
+    name: String,
+    file: String,
+}
+
+/// The table a target names in another file, looking through fields and items.
+fn target_ref(t: &Target) -> Option<(&str, &str)> {
     match t {
-        Target::Var(_) => false,
-        Target::InFile { .. } => true,
-        Target::Field { of, .. } | Target::Item { of, .. } => in_file(of),
+        Target::Var(_) => None,
+        Target::InFile { name, file } => Some((name, file)),
+        Target::Field { of, .. } | Target::Item { of, .. } => target_ref(of),
     }
 }
 
-/// Interim: a reference with `of FILE` is parsed but not resolved yet.
-fn of_file_references(ctx: &mut Ctx) {
-    let mut lines: Vec<u32> = Vec::new();
-    let some = |t: &ItemType| {
-        let mut t = t;
-        while let ItemType::List(inner) = t {
-            t = inner;
-        }
-        matches!(t, ItemType::Record(_, Some(_)))
+/// The record a type names in another file, looking through `list of`.
+fn type_ref(t: &ItemType) -> Option<(&str, &str)> {
+    match t {
+        ItemType::Record(name, Some(file)) => Some((name, file)),
+        ItemType::List(inner) => type_ref(inner),
+        _ => None,
+    }
+}
+
+/// Every reference with `of FILE` in the current file, with the line it is on.
+fn file_refs(program: &Program) -> Vec<FileRef> {
+    let mut refs: Vec<FileRef> = Vec::new();
+    let mut add = |line: u32, what: What, name: &str, file: &str| {
+        let (name, file) = (name.to_string(), file.to_string());
+        refs.push(FileRef {
+            line,
+            what,
+            name,
+            file,
+        });
     };
-    let body = |stmts: &[Stmt], lines: &mut Vec<u32>| {
+    let body = |stmts: &[Stmt], add: &mut dyn FnMut(u32, What, &str, &str)| {
         for_each_stmt(stmts, &mut |s| {
-            let target = match &s.kind {
+            match &s.kind {
                 StmtKind::Set { target, .. }
                 | StmtKind::Add { target, .. }
                 | StmtKind::Subtract { target, .. }
                 | StmtKind::Multiply { target, .. }
                 | StmtKind::Divide { target, .. }
-                | StmtKind::Append { target, .. } => in_file(target),
-                _ => false,
-            };
-            if target
-                || matches!(
-                    &s.kind,
-                    StmtKind::Run { file: Some(_), .. }
-                        | StmtKind::Load(_, Some(_))
-                        | StmtKind::Save(_, Some(_))
-                        | StmtKind::Clear(_, Some(_))
-                )
-            {
-                lines.push(s.line);
+                | StmtKind::Append { target, .. } => {
+                    if let Some((n, f)) = target_ref(target) {
+                        add(s.line, What::Table, n, f);
+                    }
+                }
+                StmtKind::Run {
+                    feature,
+                    file: Some(f),
+                    ..
+                } => add(s.line, What::Feature, feature, f),
+                StmtKind::Load(n, Some(f))
+                | StmtKind::Save(n, Some(f))
+                | StmtKind::Clear(n, Some(f)) => add(s.line, What::Table, n, f),
+                _ => {}
             }
             for_each_expr_of(&s.kind, &mut |e| match &e.kind {
-                ExprKind::InFile { .. }
-                | ExprKind::Call { file: Some(_), .. }
-                | ExprKind::BuildRecord { file: Some(_), .. } => lines.push(e.line),
-                ExprKind::EmptyList(t) | ExprKind::Nothing(Some(t)) if some(t) => {
-                    lines.push(e.line)
+                ExprKind::InFile { name, file } => add(e.line, What::FeatureOrTable, name, file),
+                ExprKind::Call {
+                    feature,
+                    file: Some(f),
+                    ..
+                } => add(e.line, What::Feature, feature, f),
+                ExprKind::BuildRecord {
+                    record,
+                    file: Some(f),
+                    ..
+                } => add(e.line, What::Record, record, f),
+                ExprKind::EmptyList(t) | ExprKind::Nothing(Some(t)) => {
+                    if let Some((n, f)) = type_ref(t) {
+                        add(e.line, What::Record, n, f);
+                    }
                 }
                 _ => {}
             });
         });
     };
-    for item in &ctx.program.items {
+    for item in &program.items {
         match item {
             Item::Record(r) => {
-                for f in r.fields().filter(|f| some(&f.ty.item)) {
-                    lines.push(f.line);
+                for f in r.fields() {
+                    if let Some((n, file)) = type_ref(&f.ty.item) {
+                        add(f.line, What::Record, n, file);
+                    }
                 }
             }
-            Item::Table(t) if t.record_file.is_some() => lines.push(t.line),
+            Item::Table(t) => {
+                if let Some(file) = &t.record_file {
+                    add(t.line, What::Record, &t.record, file);
+                }
+            }
             Item::Feature(f) => {
-                for i in f.needs.iter().filter(|i| some(&i.ty.item)) {
-                    lines.push(i.line);
+                for i in &f.needs {
+                    if let Some((n, file)) = type_ref(&i.ty.item) {
+                        add(i.line, What::Record, n, file);
+                    }
                 }
-                body(&f.body, &mut lines);
+                body(&f.body, &mut add);
             }
-            Item::Test(t) => body(&t.body, &mut lines),
+            Item::Test(t) => body(&t.body, &mut add),
             _ => {}
         }
     }
-    lines.sort_unstable();
+    refs
+}
+
+/// Interim: a reference with `of FILE` is read but not built yet, once for each line.
+fn file_references(ctx: &mut Ctx) {
+    let mut refs = file_refs(ctx.program);
+    refs.sort_by(|a, b| (a.line, &a.file, &a.name).cmp(&(b.line, &b.file, &b.name)));
+    refs.dedup_by(|a, b| (a.line, &a.file, &a.name, a.what) == (b.line, &b.file, &b.name, b.what));
+    let mut lines: Vec<u32> = refs.iter().map(|r| r.line).collect();
     lines.dedup();
     for line in lines {
-        let msg = "of FILE is not built yet";
-        ctx.diags.push(ctx.error(line, msg));
+        ctx.diags.push(ctx.error(line, "of FILE is not built yet"));
     }
 }
 
 pub fn check_program(ctx: &mut Ctx) {
-    of_file_references(ctx);
+    file_references(ctx);
     if ctx.current == 0 {
         start_rules(ctx);
     }
