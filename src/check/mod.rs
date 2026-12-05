@@ -462,21 +462,63 @@ mod tests {
         assert!(got[0].contains("needs numbers on both sides"), "{got:?}");
     }
 
+    const EXPENSE: &str = "record Expense\n  amount as number\n";
+
     #[test]
-    fn a_record_of_another_file_reads_fields() {
-        let b = "record Expense\n  amount as number\n  tag as text\nfeature make\n  give Expense with amount 2, tag \"t\"\n";
-        let main = "use \"b.gloss\"\nfeature start\n  set e to make of b.gloss\n  show amount of e + 1, tag of e\n  set amount of e to 5\n";
-        assert_eq!(lines(main, &[("b.gloss", b)]), [] as [&str; 0]);
-        let main = "use \"b.gloss\"\nfeature start\n  set e to make of b.gloss\n  show price of e\n  set price of e to 1\n  show amount of e + tag of e\n";
-        let got = lines(main, &[("b.gloss", b)]);
+    fn a_record_of_another_file_builds() {
+        let main = "use \"b.gloss\"\nfeature start\n  set e to Expense of b.gloss with amount 3\n  set l to empty list of Expense of b.gloss\n  set m to nothing as Expense of b.gloss\n  show e, l, (m is nothing)\n";
+        assert_eq!(lines(main, &[("b.gloss", EXPENSE)]), [] as [&str; 0]);
+        let main = "use \"b.gloss\"\nfeature start\n  set e to Expense of b.gloss with amount \"x\"\n  show e\n";
         assert_eq!(
-            got[..2],
+            lines(main, &[("b.gloss", EXPENSE)]),
+            [
+                "line 3: set e to Expense of b.gloss with amount \"x\". The field amount of Expense of b.gloss is a number; \"x\" is text."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_record_of_another_file_builds_and_reads_fields() {
+        let b = "record Expense\n  amount as number\n  tag as text\nfeature make\n  give Expense with amount 2, tag \"t\"\n";
+        let main = "use \"b.gloss\"\nfeature start\n  set e to make of b.gloss\n  set e2 to Expense of b.gloss with amount 1, tag \"u\"\n  show amount of e + amount of e2, tag of e\n  set amount of e2 to 5\n";
+        assert_eq!(lines(main, &[("b.gloss", b)]), [] as [&str; 0]);
+        let main = "use \"b.gloss\"\nfeature start\n  set e to make of b.gloss\n  show price of e\n  set price of e to 1\n";
+        assert_eq!(
+            lines(main, &[("b.gloss", b)]),
             [
                 "line 4: show price of e. Expense of b.gloss has no field price.",
                 "line 5: set price of e to 1. Expense of b.gloss has no field price."
             ]
         );
-        assert_eq!(got.len(), 3, "{got:?}");
+    }
+
+    #[test]
+    fn two_records_with_one_name_are_different_types() {
+        let main = "use \"b.gloss\"\nrecord Expense\n  amount as number\nfeature take\n  needs e as Expense of b.gloss\n  show 1\nfeature start\n  set e to Expense with amount 1\n  run take with e\n";
+        assert_eq!(
+            lines(main, &[("b.gloss", EXPENSE)]),
+            ["line 9: run take with e. The input e of take is Expense of b.gloss; e is Expense."]
+        );
+        let b = "use \"main.gloss\"\nfeature take\n  needs e as Expense of main.gloss\n  show 1\n";
+        let main = "use \"b.gloss\"\nrecord Expense\n  amount as number\nfeature start\n  set e to Expense with amount 1\n  run take of b.gloss with e\n";
+        assert_eq!(lines(main, &[("b.gloss", b)]), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_needs_line_takes_a_record_of_another_file() {
+        let b = "use \"c.gloss\"\nfeature make\n  give Expense of c.gloss with amount 2\n";
+        let main = "use \"b.gloss\"\nuse \"c.gloss\"\nfeature show_it\n  needs e as Expense of c.gloss\n  show 1\nfeature start\n  run show_it with make of b.gloss\n";
+        assert_eq!(
+            lines(main, &[("b.gloss", b), ("c.gloss", EXPENSE)]),
+            [] as [&str; 0]
+        );
+        let main = "use \"c.gloss\"\nfeature show_it\n  needs e as Expense of c.gloss\n  show 1\nfeature start\n  run show_it with 3\n";
+        assert_eq!(
+            lines(main, &[("c.gloss", EXPENSE)]),
+            [
+                "line 6: run show_it with 3. The input e of show_it is Expense of c.gloss; 3 is a number."
+            ]
+        );
     }
 
     #[test]
