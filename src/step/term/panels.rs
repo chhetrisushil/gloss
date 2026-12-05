@@ -1,4 +1,5 @@
-//! The source and calls panels (P10, P11). The caller draws the border.
+//! Every panel of the screen: source, calls, condition, values, output and the chart
+//! (P10, P11). The caller draws the border.
 
 use super::grid::{Grid, Rect, Style};
 use super::values::{Span, fit, spans};

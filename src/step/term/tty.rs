@@ -8,7 +8,8 @@ pub enum Read {
     Bytes(usize),
     /// Nothing arrived within the read timeout.
     Timeout,
-    /// The input has ended (only the fake returns this; P3).
+    /// The input has ended: the fake returns this when its script runs out, and `StdTerminal`
+    /// after 50 quick zero-byte reads in a row (R4).
     Eof,
 }
 

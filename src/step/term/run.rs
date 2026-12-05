@@ -3,25 +3,22 @@
 
 use super::app::Effect;
 use super::keys::{Key, decode};
+use super::session::{cannot, internal};
 use super::tty::{Read, Terminal};
 use super::viewer::Viewer;
 
-fn cannot(why: &str) -> String {
-    format!("gloss step: cannot use the terminal ({why})")
-}
+/// The largest grid drawn (M3): a larger window or a misreported size is cut to this.
+const MAX_SIZE: (usize, usize) = (1000, 500);
 
-fn internal(why: &str) -> String {
-    format!("gloss: internal error: {why}")
-}
-
-/// Ask the size (`None` or a zero is 80 by 24, P5), build the screen, write it.
+/// Ask the size (`None` or a zero is 80 by 24, P5; at most `MAX_SIZE`), build the screen,
+/// write it.
 fn draw<T: Terminal + ?Sized>(
     term: &mut T,
     viewer: &mut Viewer,
     colour: bool,
 ) -> Result<(), String> {
     let (w, h) = match term.size() {
-        Some((w, h)) if w > 0 && h > 0 => (w, h),
+        Some((w, h)) if w > 0 && h > 0 => (w.min(MAX_SIZE.0), h.min(MAX_SIZE.1)),
         _ => (80, 24),
     };
     let grid = viewer.screen(w, h);
@@ -120,6 +117,16 @@ mod tests {
         let mut t = FakeTerminal::new().with_input(input);
         assert_eq!(go(&mut t), Ok(0));
         assert_eq!(t.log, ["size", "size", "size"]);
+    }
+
+    #[test]
+    fn a_huge_size_is_clamped_before_the_grid_is_built() {
+        let mut t = FakeTerminal::new()
+            .with_input(vec![bytes("q")])
+            .with_size(30000, 30000);
+        go(&mut t).unwrap();
+        let out = written(&t);
+        assert!(out.contains("\x1b[500;1H") && !out.contains("\x1b[501;1H"));
     }
 
     #[test]
