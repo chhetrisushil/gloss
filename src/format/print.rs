@@ -1,6 +1,7 @@
 use super::wrap::wrap;
 use crate::ast::Expr;
 use crate::ast::print::expr;
+use crate::ast::sexpr::of_file;
 use crate::ast::stmt::{Note, Stmt, StmtKind as S, Target};
 
 fn indent(level: usize) -> String {
@@ -116,11 +117,15 @@ fn simple(kind: &S) -> String {
         S::Give(value) => format!("give {}", expr(value)),
         S::Expect(value) => format!("expect {}", expr(value)),
         S::Run {
-            feature, inputs, ..
-        } if inputs.is_empty() => format!("run {feature}"),
+            feature,
+            file,
+            inputs,
+        } if inputs.is_empty() => format!("run {feature}{}", of_file(file)),
         S::Run {
-            feature, inputs, ..
-        } => format!("run {feature} with {}", list(inputs)),
+            feature,
+            file,
+            inputs,
+        } => format!("run {feature}{} with {}", of_file(file), list(inputs)),
         S::Load(name) => format!("load {name}"),
         S::Save(name) => format!("save {name}"),
         S::Clear(name) => format!("clear {name}"),

@@ -1,3 +1,4 @@
+use crate::ast::sexpr::of_file;
 use crate::ast::{Conversion, Expr, ExprKind as K, Fact, item_type_text};
 
 pub fn expr(e: &Expr) -> String {
@@ -31,14 +32,30 @@ pub fn expr_with(e: &Expr, sub: &dyn Fn(&Expr) -> Option<String>) -> String {
             format!("{} {} {}", expr(left), op.symbol(), expr(right))
         }
         K::Call {
-            feature, inputs, ..
-        } if inputs.is_empty() => feature.clone(),
+            feature,
+            file,
+            inputs,
+        } if inputs.is_empty() => format!("{feature}{}", of_file(file)),
         K::Call {
-            feature, inputs, ..
-        } => format!("{feature} with {}", join(inputs, ", ", sub)),
-        K::BuildRecord { record, fields, .. } if fields.is_empty() => record.clone(),
-        K::BuildRecord { record, fields, .. } => {
-            format!("{record} with {}", pairs(fields, sub))
+            feature,
+            file,
+            inputs,
+        } => format!(
+            "{feature}{} with {}",
+            of_file(file),
+            join(inputs, ", ", sub)
+        ),
+        K::BuildRecord {
+            record,
+            file,
+            fields,
+        } if fields.is_empty() => format!("{record}{}", of_file(file)),
+        K::BuildRecord {
+            record,
+            file,
+            fields,
+        } => {
+            format!("{record}{} with {}", of_file(file), pairs(fields, sub))
         }
         K::BuildList(xs) => format!("list of {}", join(xs, ", ", sub)),
         K::Compare { op, left, right } => {
