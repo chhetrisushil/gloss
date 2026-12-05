@@ -73,6 +73,9 @@ pub fn load(
     let mut diags = Vec::new();
     let mut units: Vec<Unit> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    // Each file is loaded once by its path as written (a file has one spelling). A link inside the
+    // folder that reaches a loaded file under another path loads it again as a second unit; that
+    // never reads outside the folder.
     index.insert(main_name.to_string(), 0);
     let mut next_id = 0;
     match build(main_text, next_id) {
@@ -298,16 +301,57 @@ mod tests {
     }
 
     #[test]
-    fn a_long_file_is_refused_unless_it_is_a_single_file_program() {
-        let long = format!("{}\n{FEATURE}", "\n".repeat(MAX_LINES));
-        let (diags, loaded) = load("main.gloss", &long, &MemFolder::new(&[]));
-        assert!(diags.is_empty() && loaded.is_some());
+    fn the_line_limit_is_exact() {
+        let at = "\n".repeat(MAX_LINES);
+        let over = "\n".repeat(MAX_LINES + 1);
+        // A single-file program's main file is not limited.
+        assert!(load("main.gloss", &over, &MemFolder::new(&[])).0.is_empty());
+        let uses = with(&["a.gloss"]);
+        assert!(messages(&uses, &[("a.gloss", &at)]).is_empty());
         let want = "a.gloss: this file has more than 1048575 lines, too many for a program in several files.";
-        assert_eq!(messages(&with(&["a.gloss"]), &[("a.gloss", &long)]), [want]);
-        let main = format!("use \"a.gloss\"\n{long}");
+        assert_eq!(messages(&uses, &[("a.gloss", &over)]), [want]);
+        let main = |blank: usize| format!("use \"a.gloss\"\n{}", "\n".repeat(blank));
+        assert!(messages(&main(MAX_LINES - 1), &[("a.gloss", FEATURE)]).is_empty());
         let want =
             "this file has more than 1048575 lines, too many for a program in several files.";
-        assert_eq!(messages(&main, &[("a.gloss", FEATURE)]), [want]);
+        assert_eq!(messages(&main(MAX_LINES), &[("a.gloss", FEATURE)]), [want]);
+    }
+
+    struct Stub;
+
+    impl Folder for Stub {
+        fn read(&self, path: &str) -> Result<String, FolderError> {
+            match path {
+                "link.gloss" => Err(FolderError::Leaves),
+                "bad.gloss" => Err(FolderError::Unreadable("it is not text".to_string())),
+                _ => Ok(with(&["link.gloss", "bad.gloss"])),
+            }
+        }
+    }
+
+    #[test]
+    fn leaves_and_unreadable_messages_render() {
+        let leaves =
+            "use \"link.gloss\". \"link.gloss\" is a link to a file outside the program's folder.";
+        let bad = "use \"bad.gloss\". \"bad.gloss\" cannot be read: it is not text.";
+        let render = |text: &str| -> Vec<String> {
+            load("main.gloss", text, &Stub)
+                .0
+                .iter()
+                .map(Diagnostic::render)
+                .collect()
+        };
+        assert_eq!(
+            render(&with(&["link.gloss", "bad.gloss"])),
+            [format!("line 1: {leaves}"), format!("line 2: {bad}")]
+        );
+        assert_eq!(
+            render(&with(&["a.gloss"])),
+            [
+                format!("a.gloss line 1: {leaves}"),
+                format!("a.gloss line 2: {bad}")
+            ]
+        );
     }
 
     #[test]

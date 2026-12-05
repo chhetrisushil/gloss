@@ -66,9 +66,7 @@ impl Folder for StdFolder {
                     exact = true;
                     break;
                 }
-                if name.to_lowercase() == part.to_lowercase()
-                    && folded.as_ref().is_none_or(|f| name < *f)
-                {
+                if name.eq_ignore_ascii_case(part) && folded.as_ref().is_none_or(|f| name < *f) {
                     folded = Some(name);
                 }
             }
@@ -96,7 +94,13 @@ impl Folder for StdFolder {
         if spelled {
             return Err(FolderError::Spelling(actual.join("/")));
         }
-        // Read through the path just checked, so a link swapped since cannot redirect the read.
+        // Read through the canonical path just checked. This closes the window for a part that
+        // was a link when checked. A part swapped for a link between the check and the read is a
+        // residual race; it needs write access to the program folder during the build.
+        let meta = std::fs::metadata(&here).map_err(unreadable)?;
+        if !meta.is_file() {
+            return Err(FolderError::Unreadable("not a regular file".to_string()));
+        }
         let bytes = std::fs::read(&here).map_err(unreadable)?;
         String::from_utf8(bytes)
             .map_err(|_| FolderError::Unreadable("it is not text (not valid UTF-8)".to_string()))
@@ -125,8 +129,7 @@ impl Folder for MemFolder {
         if let Some(text) = self.files.get(path) {
             return Ok(text.clone());
         }
-        let lower = path.to_lowercase();
-        match self.files.keys().find(|k| k.to_lowercase() == lower) {
+        match self.files.keys().find(|k| k.eq_ignore_ascii_case(path)) {
             Some(actual) => Err(FolderError::Spelling(actual.clone())),
             None => Err(FolderError::Missing),
         }
@@ -140,11 +143,30 @@ mod tests {
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
 
-    fn temp_dir() -> PathBuf {
+    /// A fresh folder under the system temp folder, removed when dropped (also on a failed test).
+    struct Temp(PathBuf);
+
+    impl std::ops::Deref for Temp {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir() -> Temp {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("gloss-folder-{}-{n}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        Temp(dir)
     }
 
     #[test]
@@ -154,7 +176,6 @@ mod tests {
         std::fs::write(dir.join("a/b/c.gloss"), "hello\n").unwrap();
         let folder = StdFolder::new(&dir);
         assert_eq!(folder.read("a/b/c.gloss"), Ok("hello\n".to_string()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -165,7 +186,6 @@ mod tests {
         assert_eq!(folder.read("none.gloss"), Err(FolderError::Missing));
         assert_eq!(folder.read("a/none.gloss"), Err(FolderError::Missing));
         assert_eq!(folder.read("zz/none.gloss"), Err(FolderError::Missing));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -184,7 +204,6 @@ mod tests {
             Err(FolderError::Spelling("Sub/Deep.gloss".to_string()))
         );
         assert_eq!(folder.read("Reports.gloss"), Ok("x\n".to_string()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
@@ -194,12 +213,10 @@ mod tests {
         let other = temp_dir();
         std::fs::write(other.join("secret.gloss"), "s\n").unwrap();
         std::os::unix::fs::symlink(other.join("secret.gloss"), dir.join("link.gloss")).unwrap();
-        std::os::unix::fs::symlink(&other, dir.join("sub")).unwrap();
+        std::os::unix::fs::symlink(&*other, dir.join("sub")).unwrap();
         let folder = StdFolder::new(&dir);
         assert_eq!(folder.read("link.gloss"), Err(FolderError::Leaves));
         assert_eq!(folder.read("sub/secret.gloss"), Err(FolderError::Leaves));
-        std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&other).unwrap();
     }
 
     #[cfg(unix)]
@@ -210,30 +227,54 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("real.gloss"), dir.join("link.gloss")).unwrap();
         let folder = StdFolder::new(&dir);
         assert_eq!(folder.read("link.gloss"), Ok("r\n".to_string()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn std_folder_reports_bytes_that_are_not_text() {
         let dir = temp_dir();
         std::fs::write(dir.join("bad.gloss"), [0xff, 0xfe, 0x00]).unwrap();
-        std::fs::create_dir_all(dir.join("d.gloss")).unwrap();
+        std::fs::create_dir_all(dir.join("x.gloss")).unwrap();
         let folder = StdFolder::new(&dir);
         assert!(matches!(
             folder.read("bad.gloss"),
             Err(FolderError::Unreadable(_))
         ));
         assert!(matches!(
-            folder.read("d.gloss"),
-            Err(FolderError::Unreadable(_))
+            folder.read("x.gloss"),
+            Err(FolderError::Unreadable(r)) if r == "not a regular file"
         ));
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn std_folder_handles_links_in_the_root_and_relative_links() {
+        let dir = temp_dir();
+        let other = temp_dir();
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::fs::write(dir.join("real/x.gloss"), "x\n").unwrap();
+        // A directory link that stays inside.
+        std::os::unix::fs::symlink("real", dir.join("sub")).unwrap();
+        // A relative link whose `..` leaves the folder.
+        std::fs::write(other.join("secret.gloss"), "s\n").unwrap();
+        let name = other.file_name().unwrap().to_str().unwrap().to_string();
+        std::os::unix::fs::symlink(format!("../{name}/secret.gloss"), dir.join("out.gloss"))
+            .unwrap();
+        let folder = StdFolder::new(&dir);
+        assert_eq!(folder.read("sub/x.gloss"), Ok("x\n".to_string()));
+        assert_eq!(folder.read("out.gloss"), Err(FolderError::Leaves));
+        // A root that is itself a link.
+        let root_link = other.join("root-link");
+        std::os::unix::fs::symlink(&*dir, &root_link).unwrap();
+        let folder = StdFolder::new(&root_link);
+        assert_eq!(folder.read("real/x.gloss"), Ok("x\n".to_string()));
     }
 
     #[test]
     fn std_folder_with_an_empty_root_means_the_current_folder() {
         let folder = StdFolder::new(Path::new(""));
         assert_eq!(folder.read("nothing-here.gloss"), Err(FolderError::Missing));
+        // Tests run in the package folder, so `.` is found only if it really was used.
+        assert!(folder.read("Cargo.toml").unwrap().contains("[package]"));
     }
 
     #[test]
