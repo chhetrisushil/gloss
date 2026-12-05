@@ -11,19 +11,29 @@ use super::viewer::Viewer;
 const MAX_SIZE: (usize, usize) = (1000, 500);
 
 /// Ask the size (`None` or a zero is 80 by 24, P5; at most `MAX_SIZE`), build the screen,
-/// write it.
+/// write it. Returns the size it drew at.
 fn draw<T: Terminal + ?Sized>(
     term: &mut T,
     viewer: &mut Viewer,
     colour: bool,
-) -> Result<(), String> {
-    let (w, h) = match term.size() {
+    size: Option<(usize, usize)>,
+) -> Result<(usize, usize), String> {
+    let (w, h) = size.unwrap_or_else(|| window(term));
+    let grid = viewer.screen(w, h);
+    term.write(&grid.ansi(colour)).map_err(|why| cannot(&why))?;
+    Ok((w, h))
+}
+
+/// The window size as drawn: unknown or zero is 80 by 24, and it is at most `MAX_SIZE`.
+fn window<T: Terminal + ?Sized>(term: &mut T) -> (usize, usize) {
+    match term.size() {
         Some((w, h)) if w > 0 && h > 0 => (w.min(MAX_SIZE.0), h.min(MAX_SIZE.1)),
         _ => (80, 24),
-    };
-    let grid = viewer.screen(w, h);
-    term.write(&grid.ansi(colour)).map_err(|why| cannot(&why))
+    }
 }
+
+/// While nothing changes the window size is asked once a second: every tenth read timeout (M10).
+const IDLE_CHECK: usize = 10;
 
 /// Draw once, then loop on the 0.1 s read until quit, end of input or a signal.
 /// One redraw per read that changed something. `Ok(status)` is the exit status;
@@ -33,7 +43,8 @@ pub fn run_loop<T: Terminal + ?Sized>(
     viewer: &mut Viewer,
     colour: bool,
 ) -> Result<i32, String> {
-    draw(term, viewer, colour)?;
+    let mut shown = draw(term, viewer, colour, None)?;
+    let (mut idle, mut seen) = (0, None);
     let mut buf = [0u8; 64];
     loop {
         let read = term.read(&mut buf).map_err(|why| cannot(&why))?;
@@ -47,9 +58,18 @@ pub fn run_loop<T: Terminal + ?Sized>(
             Read::Timeout => match viewer.tick().map_err(|why| internal(&why))? {
                 Effect::Quit => return Ok(0),
                 Effect::Redraw => redraw = true,
-                Effect::None => {}
+                Effect::None => {
+                    idle += 1;
+                    if idle >= IDLE_CHECK {
+                        idle = 0;
+                        let now = window(term);
+                        redraw = now != shown;
+                        seen = Some(now);
+                    }
+                }
             },
             Read::Bytes(n) => {
+                idle = 0;
                 // Known limit (R15): a key sequence split across reads is decoded per read.
                 for key in decode(&buf[..n]) {
                     if key == Key::Interrupt {
@@ -64,7 +84,7 @@ pub fn run_loop<T: Terminal + ?Sized>(
             }
         }
         if redraw {
-            draw(term, viewer, colour)?;
+            shown = draw(term, viewer, colour, seen.take())?;
         }
     }
 }
@@ -197,6 +217,24 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_viewer_checks_the_size_every_tenth_timeout_and_redraws_on_a_change() {
+        let frames = |timeouts: usize| {
+            let mut input: Vec<Input> = (0..timeouts).map(|_| Input::Timeout).collect();
+            input.push(bytes("q"));
+            let mut t = Resizing(FakeTerminal::new().with_input(input), 0);
+            run_loop(&mut t, &mut viewer(), true).unwrap();
+            (written(&t.0).matches("\x1b[1;1H").count(), t.1)
+        };
+        // No size check, no redraw before the tenth timeout.
+        assert_eq!(frames(9), (1, 1));
+        // The tenth asks the size, sees the window grew, and redraws once.
+        assert_eq!(frames(10), (2, 2));
+        assert_eq!(frames(19), (2, 2));
+        // The twentieth asks again: the size is the same, so no redraw.
+        assert_eq!(frames(20), (2, 3));
+    }
+
+    #[test]
     fn play_advances_on_timeouts_and_stops_at_the_end() {
         let mut input = vec![bytes("+++++"), bytes(" ")];
         input.extend((0..30).map(|_| Input::Timeout));
@@ -217,7 +255,9 @@ mod tests {
         input.push(bytes("q"));
         let mut t = FakeTerminal::new().with_input(input);
         assert_eq!(go(&mut t), Ok(0));
-        assert_eq!(t.log, ["size"]);
+        // The first draw, then the size check at the 10th and 20th timeout (M10): no redraw.
+        assert_eq!(t.log, ["size", "size", "size"]);
+        assert_eq!(written(&t).matches("\x1b[1;1H").count(), 1);
     }
 
     #[test]

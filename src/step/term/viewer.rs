@@ -60,6 +60,8 @@ pub struct Viewer {
     player: Player,
     charts: Vec<TextChart>,
     app: App,
+    /// The width of the last screen built (0 before the first), for keys that depend on it.
+    width: usize,
 }
 
 impl Viewer {
@@ -68,10 +70,16 @@ impl Viewer {
             player: Player::new(timeline),
             charts,
             app: App::new(),
+            width: 0,
         }
     }
 
     pub fn key(&mut self, key: Key) -> Result<Effect, String> {
+        // From 120 columns both the chart and the values show, so Tab has nothing to swap
+        // and must not flip state that would surface when the window narrows (M11).
+        if key == Key::Tab && self.width >= 120 && !self.app.help() {
+            return Ok(Effect::None);
+        }
         self.app.key(key, &mut self.player)
     }
 
@@ -93,6 +101,7 @@ impl Viewer {
 
     /// The screen at `w` by `h`: exactly that size, or the P5 notice below 80 by 24.
     pub fn screen(&mut self, w: usize, h: usize) -> Grid {
+        self.width = w;
         let mut g = Grid::new(w, h);
         if w < 80 || h < 24 {
             let all = Rect {
@@ -283,6 +292,18 @@ mod tests {
         let r = rows(&v.screen(120, 40));
         assert!(r[1].contains(" flowchart gcd"), "{}", r[1]);
         assert!(r.iter().any(|l| l.contains(" values ")));
+    }
+
+    #[test]
+    fn tab_is_ignored_at_120_columns_and_leaves_no_hidden_state() {
+        let mut v = viewer("call_recursion", 5);
+        let wide = rows(&v.screen(120, 40));
+        assert_eq!(v.key(Key::Tab), Ok(Effect::None));
+        assert_eq!(rows(&v.screen(120, 40)), wide);
+        // Narrowed later, the chart is still where it was.
+        let r = rows(&v.screen(80, 24));
+        assert!(r[1].contains(" flowchart gcd"), "{}", r[1]);
+        assert_eq!(v.key(Key::Tab), Ok(Effect::Redraw));
     }
 
     /// The running box is reverse inside the chart panel's inside (cols 41 to 78, rows 2 to 21
