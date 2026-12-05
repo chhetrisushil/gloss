@@ -6,7 +6,7 @@ mod top;
 mod value;
 
 pub use stmt::parse_stmts_str;
-pub use top::parse;
+pub use top::{parse, parse_from};
 
 use crate::ast::{Expr, ExprId, ExprKind};
 use crate::diag::Diagnostic;
@@ -33,11 +33,16 @@ pub struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     pub fn new(toks: &'a [Token], src: &'a Source) -> Self {
+        Self::starting_at(toks, src, 0)
+    }
+
+    /// A parser whose first expression gets id `first_id`, so ids run on across files.
+    pub fn starting_at(toks: &'a [Token], src: &'a Source, first_id: u32) -> Self {
         Parser {
             toks,
             pos: 0,
             src,
-            next_id: 0,
+            next_id: first_id,
             depth: 0,
             block_depth: 0,
             scope: 0,

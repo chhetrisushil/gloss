@@ -7,7 +7,16 @@ use crate::source::Source;
 
 /// Parses a whole program from its tokens.
 pub fn parse(toks: &[Token], src: &Source) -> Result<Program, Diagnostic> {
-    let mut parser = Parser::new(toks, src);
+    parse_from(toks, src, 0).map(|(program, _)| program)
+}
+
+/// Parses a whole program whose expression ids start at `first_id`; also returns the next free id.
+pub fn parse_from(
+    toks: &[Token],
+    src: &Source,
+    first_id: u32,
+) -> Result<(Program, u32), Diagnostic> {
+    let mut parser = Parser::starting_at(toks, src, first_id);
     if parser.peek() == Some(&Tok::Indent) {
         return Err(parser.err("The first line of a program cannot be indented"));
     }
@@ -23,11 +32,12 @@ pub fn parse(toks: &[Token], src: &Source) -> Result<Program, Diagnostic> {
     while parser.peek().is_some() {
         items.push(parser.parse_item()?);
     }
-    Ok(Program {
+    let program = Program {
         uses,
         leading,
         items,
-    })
+    };
+    Ok((program, parser.next_id))
 }
 
 impl Parser<'_> {
@@ -291,6 +301,17 @@ mod tests {
 
     fn parse(t: &str) -> Result<Program, crate::diag::Diagnostic> {
         crate::parse_source(&Source::new(t))
+    }
+
+    #[test]
+    fn parse_from_starts_ids_where_told_and_returns_the_next() {
+        let src = Source::new("feature f\n  give 1\n");
+        let toks = crate::lexer::lex(&src).unwrap();
+        let (_, next) = super::parse_from(&toks, &src, 0).unwrap();
+        assert!(next > 0);
+        let (program, after) = super::parse_from(&toks, &src, 10).unwrap();
+        assert_eq!(after, 10 + next);
+        assert!(format!("{program:?}").contains("ExprId(10)"));
     }
 
     #[test]
