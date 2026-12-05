@@ -3,7 +3,7 @@
 mod run_support;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
@@ -829,6 +829,46 @@ fn the_spec_names_the_terminal_view_refusals() {
             "the status table lacks {status}"
         );
     }
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// One message for a terminal that cannot be used, as section 11 says: every place in the
+/// source and the tests that writes it uses the same form.
+#[test]
+fn the_terminal_failure_message_has_one_form() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files);
+    rust_files(&root.join("tests"), &mut files);
+    let mut seen = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text
+            .lines()
+            .filter(|l| l.contains("cannot use the terminal"))
+        {
+            if file.ends_with("spec_examples.rs") {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                line.contains("gloss step: cannot use the terminal ("),
+                "{}: {line}",
+                file.display()
+            );
+        }
+    }
+    assert!(seen >= 3, "the message is written in few places: {seen}");
 }
 
 /// Section 11 lists each key of the terminal view; `App::key` is tested against the same
