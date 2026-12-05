@@ -75,6 +75,7 @@ fn part(v: &Value, at: &Loc, marks: &[Mark]) -> Vec<Span> {
     out
 }
 
+#[cfg(test)]
 pub fn plain(spans: &[Span]) -> String {
     spans.iter().map(|s| s.text.as_str()).collect()
 }

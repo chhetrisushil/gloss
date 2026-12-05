@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 
 const SIGNALS: &str = "src/step/term/signals.rs";
 const MOD: &str = "src/step/term/mod.rs";
-const IN_SIGNALS: [&str; 7] = [
-    "unsafe {",
-    "unsafe fn",
-    "unsafe impl",
-    "unsafe trait",
-    "unsafe extern",
-    "unsafe(",
-    "extern \"C\"",
+/// `(name, first word, what follows it after any whitespace, newlines included)`.
+const IN_SIGNALS: [(&str, &str, &str); 7] = [
+    ("unsafe {", "unsafe", "{"),
+    ("unsafe fn", "unsafe", "fn"),
+    ("unsafe impl", "unsafe", "impl"),
+    ("unsafe trait", "unsafe", "trait"),
+    ("unsafe extern", "unsafe", "extern"),
+    ("unsafe(", "unsafe", "("),
+    ("extern \"C\"", "extern", "\"C\""),
 ];
 const DENY: &str = "#![deny(unsafe_code)]";
 const ALLOW: &str = "#[allow(unsafe_code)]";
@@ -31,13 +32,29 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The offences under `root`, as `FILE: WHAT`.
+/// Whether `first` is followed, after optional whitespace, by `then`.
+fn mentions(text: &str, first: &str, then: &str) -> bool {
+    let mut rest = text;
+    while let Some(i) = rest.find(first) {
+        rest = &rest[i + first.len()..];
+        if rest.trim_start().starts_with(then) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The offences under `root`, as `FILE: WHAT`. Everything Cargo may compile is walked: the
+/// library and binary, the tests, benches and examples, and the build script.
 fn offences(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
-    for dir in ["src", "tests"] {
+    for dir in ["src", "tests", "benches", "examples"] {
         if root.join(dir).is_dir() {
             rust_files(&root.join(dir), &mut files);
         }
+    }
+    if root.join("build.rs").is_file() {
+        files.push(root.join("build.rs"));
     }
     let mut found = Vec::new();
     for file in files {
@@ -50,9 +67,9 @@ fn offences(root: &Path) -> Vec<String> {
             continue;
         }
         let text = fs::read_to_string(&file).unwrap();
-        for token in IN_SIGNALS {
-            if rel != SIGNALS && text.contains(token) {
-                found.push(format!("{rel}: {token}"));
+        for (name, first, then) in IN_SIGNALS {
+            if rel != SIGNALS && mentions(&text, first, then) {
+                found.push(format!("{rel}: {name}"));
             }
         }
         let root_file = rel == "src/lib.rs" || rel == "src/main.rs";
@@ -124,7 +141,37 @@ fn the_walk_accepts_the_one_allowed_shape() {
 #[test]
 fn the_walk_rejects_each_way_round_the_guard() {
     // Each case names the offence it must be rejected for (FILE: WHAT, a prefix).
-    let cases: [(&str, (&str, &str), &str); 11] = [
+    let cases: [(&str, (&str, &str), &str); 17] = [
+        (
+            "nospace",
+            ("tests/n.rs", "fn f() { unsafe{ } }\n"),
+            "tests/n.rs: unsafe {",
+        ),
+        (
+            "newline",
+            ("tests/nl.rs", "fn f() { unsafe\n{ } }\n"),
+            "tests/nl.rs: unsafe {",
+        ),
+        (
+            "fn_newline",
+            ("src/nf.rs", "unsafe\nfn f() {}\n"),
+            "src/nf.rs: unsafe fn",
+        ),
+        (
+            "extern_newline",
+            ("tests/ne.rs", "extern\n\"C\" { }\n"),
+            "tests/ne.rs: extern \"C\"",
+        ),
+        (
+            "build",
+            ("build.rs", "fn main() { unsafe { } }\n"),
+            "build.rs: unsafe {",
+        ),
+        (
+            "bench",
+            ("benches/b.rs", "fn f() { unsafe { } }\n"),
+            "benches/b.rs: unsafe {",
+        ),
         (
             "block",
             ("src/bad.rs", "fn f() { unsafe { } }\n"),
