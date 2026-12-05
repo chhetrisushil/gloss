@@ -1,0 +1,9 @@
+use "even.gloss"
+use "main.gloss"
+
+feature check_odd
+  needs n as number
+  if n is 0
+    run shout of main.gloss with "the odd side reached zero"
+    give "odd"
+  give check_even of even.gloss with n - 1

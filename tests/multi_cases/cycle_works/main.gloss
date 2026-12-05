@@ -1,0 +1,13 @@
+use "even.gloss"
+use "odd.gloss"
+
+feature shout
+  needs line as text
+  show "main says: ", line
+
+feature start
+  set a to check_even of even.gloss with 10
+  set b to check_even of even.gloss with 7
+  show a, " ", b
+  set c to check_odd of odd.gloss with 3
+  show c
