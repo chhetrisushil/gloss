@@ -1,0 +1,3 @@
+feature read_age
+  ask "Age?" into answer
+  give answer as number
