@@ -120,6 +120,8 @@ pub fn draw_condition(g: &mut Grid, r: Rect, model: &Model) {
         &format!("line {}: {}", c.line, c.text),
         Style::Plain,
     );
+    // A condition's values are never marked (`spans` gets no marks), so this Loc
+    // is only a placeholder for the argument; its root names no real frame.
     let at = |name: &String| Loc {
         root: Root::Frame(0),
         name: name.clone(),
@@ -144,9 +146,12 @@ pub fn draw_condition(g: &mut Grid, r: Rect, model: &Model) {
     put_spans(g, r, r.row + 1, r.col, &row);
 }
 
-/// Put `spans` from `col` on `row`, never past the right edge of `r`. The text goes through
-/// `Grid::put`, which cleans it.
+/// Put `spans` from `col` on `row`, never past the right edge of `r` and never on a row
+/// outside it. The text goes through `Grid::put`, which cleans it.
 fn put_spans(g: &mut Grid, r: Rect, row: usize, col: usize, spans: &[Span]) {
+    if row < r.row || row >= r.row + r.h {
+        return;
+    }
     let mut col = col;
     for s in spans {
         let room = (r.col + r.w).saturating_sub(col);
@@ -630,9 +635,11 @@ mod tests {
 
     #[test]
     fn the_window_is_paged() {
+        // Six rows: lines 1-6 show from line 1; the last page ends at line 10, so from 5.
+        let first = [1, 1, 1, 1, 1, 1, 5, 5, 5, 5];
         for line in 1..=10u32 {
             let g = source_grid(10, line, &[]);
-            let want = ((line as usize - 1) / 6 * 6).min(4) + 1;
+            let want = first[line as usize - 1];
             assert!(
                 rows(&g)[1].ends_with(&format!("{want:>2} set a to {want}")),
                 "line {line}"
@@ -680,19 +687,7 @@ mod tests {
 
     #[test]
     fn the_real_recursion_at_step_five_has_four_frames() {
-        let case = format!(
-            "{}/tests/trace_cases/call_recursion",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let text = std::fs::read_to_string(format!("{case}.gloss")).unwrap();
-        let trace = std::fs::read_to_string(format!("{case}.trace")).unwrap();
-        let t = crate::check_program(&text)
-            .1
-            .unwrap()
-            .timeline(&trace)
-            .unwrap();
-        let mut p = Player::new(t);
-        p.goto(5).unwrap();
+        let p = case("call_recursion", 5);
         let mut g = Grid::new(24, 8);
         draw_calls(&mut g, R, &p.model().frames);
         assert_eq!(
@@ -734,6 +729,156 @@ mod tests {
             &rows(&g)[1..4],
             [" \u{2026} 4 more", "   f4  (line 4)", " > f5  (line 5)"]
         );
+    }
+
+    #[test]
+    fn frames_that_exactly_fit_show_no_count() {
+        // Inner height 4 and four frames: all shown, no `more` row.
+        let frames: Vec<Frame> = (0..4).map(|i| frame(&format!("f{i}"), Some(i))).collect();
+        let mut g = Grid::new(24, 8);
+        draw_calls(&mut g, Rect { h: 6, ..R }, &frames);
+        assert_eq!(
+            &rows(&g)[1..5],
+            [
+                "   f0  (line 0)",
+                "   f1  (line 1)",
+                "   f2  (line 2)",
+                " > f3  (line 3)"
+            ]
+        );
+    }
+
+    #[test]
+    fn panels_with_no_room_or_one_row_stay_inside() {
+        let frames: Vec<Frame> = (0..3).map(|i| frame(&format!("f{i}"), Some(i))).collect();
+        let mut m = Model::new(1, &[]);
+        m.frames[0].vars = vec![("a".into(), num("1")), ("b".into(), num("2"))];
+        m.output = vec![out("one", false), out("two", false)];
+        let one = [
+            " >  3 set a to 3",
+            " \u{2026} 3 more",
+            " \u{2026} 2 more",
+            " two",
+        ];
+        for (outer_h, inner) in [(2, 0), (3, 1)] {
+            let r = Rect { h: outer_h, ..R };
+            let mut grids = (0..4).map(|_| Grid::new(24, 8)).collect::<Vec<_>>();
+            draw_source(&mut grids[0], r, &src(10), 3, &[]);
+            draw_calls(&mut grids[1], r, &frames);
+            draw_values(&mut grids[2], r, &m);
+            draw_output(&mut grids[3], r, &m);
+            for (g, want) in grids.iter().zip(one) {
+                let r = rows(g);
+                let drawn = r.iter().filter(|l| !l.trim().is_empty()).count();
+                assert_eq!(drawn, inner, "{r:?}");
+                if inner == 1 {
+                    assert_eq!(r[1], want, "{r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_waiting_line_outside_the_window_draws_nothing() {
+        let mut g = Grid::new(24, 8);
+        draw_source(&mut g, R, &src(10), 1, &[9]);
+        assert!(rows(&g).iter().all(|r| !r.contains('~')));
+        assert!(styles(&g, 5).iter().all(|s| *s == Style::Plain));
+    }
+
+    #[test]
+    fn the_condition_values_stay_inside_a_one_row_panel() {
+        let mut m = Model::new(1, &[]);
+        m.condition = Some(crate::step::Cond {
+            line: 4,
+            text: "a is b".into(),
+            values: vec![("a".into(), num("1"))],
+            result: true,
+        });
+        let mut g = Grid::new(24, 4);
+        draw_condition(&mut g, Rect { h: 3, ..R }, &m);
+        assert_eq!(rows(&g)[1], " line 4: a is b");
+        assert!(
+            rows(&g)[2..].iter().all(|r| r.trim().is_empty()),
+            "{:?}",
+            rows(&g)
+        );
+    }
+
+    #[test]
+    fn a_mark_on_the_second_table_is_shown() {
+        let mut m = Model::new(1, &["xs".to_string(), "ys".to_string()]);
+        m.tables[1].1 = Value::List(vec![num("5"), num("6")]);
+        let at = Loc {
+            root: Root::Table(1),
+            name: "ys".into(),
+            path: vec![],
+        };
+        m.marks.push(Mark {
+            frame: 0,
+            at,
+            item: 2,
+        });
+        let g = values_grid(&m, VR);
+        assert_eq!(rows(&g)[2], " ys (table) = list of 5, 6");
+        assert_eq!(
+            (reversed(&g, 1), reversed(&g, 2)),
+            (String::new(), "6".into())
+        );
+    }
+
+    #[test]
+    fn a_mark_in_a_frame_above_the_first_is_shown() {
+        let mut m = Model::new(1, &[]);
+        m.frames.push(Frame {
+            feature: "f".into(),
+            call_line: Some(2),
+            vars: vec![("xs".into(), Value::List(vec![num("1"), num("2")]))],
+        });
+        let at = Loc {
+            root: Root::Frame(1),
+            name: "xs".into(),
+            path: vec![],
+        };
+        m.marks.push(Mark {
+            frame: 1,
+            at,
+            item: 2,
+        });
+        assert_eq!(reversed(&values_grid(&m, VR), 1), "2");
+    }
+
+    #[test]
+    fn one_row_too_many_becomes_a_count_of_two() {
+        // Inner height 4, five entries: three shown, then `… 2 more`.
+        let mut m = Model::new(1, &[]);
+        m.frames[0].vars = (1..=5).map(|i| (format!("v{i}"), num("1"))).collect();
+        let g = values_grid(&m, Rect { h: 6, ..VR });
+        assert_eq!(
+            &rows(&g)[1..5],
+            [" v1 = 1", " v2 = 1", " v3 = 1", " \u{2026} 2 more"]
+        );
+    }
+
+    #[test]
+    fn hostile_condition_text_values_and_names_are_cleaned() {
+        let mut m = Model::new(1, &[]);
+        m.condition = Some(crate::step::Cond {
+            line: 4,
+            text: "a\x1b[2Jb\u{202e}c".into(),
+            values: vec![(
+                "n\x1b[1m\u{202e}".into(),
+                Value::Text("x\x1b[2Jy\u{202e}z".into()),
+            )],
+            result: true,
+        });
+        let g = panel(draw_condition, &m, OR);
+        assert_eq!(rows(&g)[1], " line 4: a\u{b7}[2Jb\u{b7}c");
+        assert_eq!(
+            rows(&g)[2],
+            " n\u{b7}[1m\u{b7} = \"x\u{b7}[2Jy\u{b7}z\" -> yes"
+        );
+        crate::step::term::grid::only_known_escapes(&g.ansi(true)).unwrap();
     }
 
     #[test]
