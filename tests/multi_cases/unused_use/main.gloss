@@ -1,0 +1,6 @@
+use "used.gloss"
+use "spare.gloss"
+
+feature start
+  set n to twice of used.gloss with 21
+  show n
