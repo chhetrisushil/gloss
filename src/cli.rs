@@ -4,14 +4,14 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::diag::Diagnostic;
+use crate::format_source;
+use crate::program::folder::StdFolder;
 use crate::program::load::Unit;
-use crate::source::Source;
 use crate::step::term::Viewer;
 use crate::step::term::run::run_loop;
 use crate::step::term::session::session;
 use crate::step::term::std_tty::StdTerminal;
 use crate::step::term::tty::Terminal;
-use crate::{format_source, parse_source};
 
 const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step)\n";
 
@@ -148,8 +148,8 @@ pub fn run_in(
             };
             build(Path::new(file), &name, &text, &options, prompt, out, err)
         }
-        "test" => test(&name, &text, out, err),
-        "explain" => explain(&name, &text, out, err),
+        "test" => test(file, &name, &text, out, err),
+        "explain" => explain(file, &name, &text, out, err),
         "flowchart" => flowchart(file, &name, &text, out, err),
         "trace" => {
             let options = BuildOptions {
@@ -268,7 +268,8 @@ fn load_timeline(
     text: &str,
     err: &mut dyn Write,
 ) -> Result<(crate::Checked, crate::step::Timeline), i32> {
-    let checked = checked_or_status(text, err)?;
+    let checked = checked_or_status(Path::new(path), name, text, err)?;
+    refuse_several(&checked, "step", err)?;
     let trace_name = format!("{}.trace", name.strip_suffix(".gloss").unwrap_or(name));
     let trace_path = Path::new(path).with_extension("trace");
     let trace_meta = match std::fs::metadata(&trace_path) {
@@ -327,10 +328,42 @@ fn step_refusal(e: &crate::step::StepError, name: &str, trace_name: &str) -> Str
     }
 }
 
+/// Checks the program whose main file is `path`, reading the files it uses from the main
+/// file's folder; an empty folder part means the current folder.
+fn check_in_folder(
+    path: &Path,
+    name: &str,
+    text: &str,
+) -> (Vec<Diagnostic>, Option<crate::Checked>) {
+    crate::check_files(name, text, &StdFolder::new(parent_of(path)))
+}
+
+/// The folder of a program: its main file's parent, empty when the name has none.
+fn parent_of(path: &Path) -> &Path {
+    path.parent().unwrap_or(Path::new(""))
+}
+
+/// P18: `gloss COMMAND` does not handle a program in several files until M10b.
+fn refuse_several(checked: &crate::Checked, command: &str, err: &mut dyn Write) -> Result<(), i32> {
+    if checked.units().len() > 1 {
+        let _ = writeln!(
+            err,
+            "gloss {command} does not handle programs in several files yet"
+        );
+        return Err(3);
+    }
+    Ok(())
+}
+
 /// Checks the program and prints its diagnostics, sorted, on `err`. `Err(3)` if any is an
 /// error; the program is checked without errors otherwise.
-fn checked_or_status(text: &str, err: &mut dyn Write) -> Result<crate::Checked, i32> {
-    let (mut diagnostics, checked) = crate::check_program(text);
+fn checked_or_status(
+    path: &Path,
+    name: &str,
+    text: &str,
+    err: &mut dyn Write,
+) -> Result<crate::Checked, i32> {
+    let (mut diagnostics, checked) = check_in_folder(path, name, text);
     crate::diag::sort(&mut diagnostics);
     for d in &diagnostics {
         let _ = writeln!(err, "{}", d.render());
@@ -341,8 +374,8 @@ fn checked_or_status(text: &str, err: &mut dyn Write) -> Result<crate::Checked, 
 
 /// `gloss test`: check, then build and run the program's tests from a private folder.
 /// Nothing is written beside the source, and `.allow` is never read.
-fn test(name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let checked = match checked_or_status(text, err) {
+fn test(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let checked = match checked_or_status(Path::new(path), name, text, err) {
         Ok(checked) => checked,
         Err(status) => return status,
     };
@@ -366,8 +399,8 @@ fn test(name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32
 
 /// `gloss explain`: check, then write the listing of what the compiler made. Nothing is
 /// written beside the source and nothing is asked.
-fn explain(name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let checked = match checked_or_status(text, err) {
+fn explain(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let checked = match checked_or_status(Path::new(path), name, text, err) {
         Ok(checked) => checked,
         Err(status) => return status,
     };
@@ -392,10 +425,13 @@ fn explain(name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> 
 /// `gloss flowchart`: check, then write one SVG per feature beside the source. Nothing is
 /// asked. A file that cannot be written stops the command; the files before it stay.
 fn flowchart(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let checked = match checked_or_status(text, err) {
+    let checked = match checked_or_status(Path::new(path), name, text, err) {
         Ok(checked) => checked,
         Err(status) => return status,
     };
+    if let Err(status) = refuse_several(&checked, "flowchart", err) {
+        return status;
+    }
     for (svg_name, svg) in checked.flowcharts(name) {
         let target = Path::new(path).with_file_name(&svg_name);
         if let Err(e) = write_atomically(&target, svg.as_bytes(), Some(0o644)) {
@@ -418,17 +454,18 @@ fn prepare(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<crate::Checked, i32> {
-    let (mut diagnostics, checked) = crate::check_program(text);
-    let source = Source::new(text);
-    let units: Vec<Unit> = parse_source(&source)
-        .map(|program| Unit {
-            path: None,
-            src: source,
-            program,
-        })
-        .into_iter()
-        .collect();
-    let clashes = executable_clashes(name, &units, &diagnostics);
+    let (mut diagnostics, checked) = check_in_folder(path, name, text);
+    // A program with a check error gives no `Checked`, but its files are still read for the
+    // clash check, so the clashes are shown with the errors.
+    let loaded = match &checked {
+        Some(_) => None,
+        None => crate::program::load::load(name, text, &StdFolder::new(parent_of(path))).1,
+    };
+    let units = checked.as_ref().map_or_else(
+        || loaded.as_ref().map_or(&[][..], |l| &l.units[..]),
+        |c| c.units(),
+    );
+    let clashes = executable_clashes(name, units, &diagnostics);
     diagnostics.extend(clashes);
     crate::diag::sort(&mut diagnostics);
     for d in &diagnostics {
@@ -438,6 +475,10 @@ fn prepare(
         return Err(3);
     }
     let checked = checked.ok_or(3)?;
+    // After the checks and before anything is listed, asked or written.
+    if options.command == "Trace" {
+        refuse_several(&checked, "trace", err)?;
+    }
     let entries = checked.permissions();
     crate::approve::check_flags(&entries, &options.allow, err).map_err(|_| 3)?;
     if !entries.is_empty() {
@@ -1193,6 +1234,7 @@ mod tests {
     fn explain_write_failure_says_so() {
         let mut err = Vec::new();
         let code = explain(
+            "x.gloss",
             "x.gloss",
             "feature start\n  show 1\n",
             &mut Broken,

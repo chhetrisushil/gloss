@@ -84,8 +84,25 @@ impl Checked {
         permissions::list_units(&self.loaded)
     }
 
+    /// The files of the program: the main file first.
+    pub fn units(&self) -> &[program::load::Unit] {
+        &self.loaded.units
+    }
+
+    /// The error lowering gives while it cannot handle several files (removed as each command
+    /// learns them).
+    fn several_files(&self) -> Result<(), Diagnostic> {
+        if self.loaded.units.len() > 1 {
+            return Err(Diagnostic::program(
+                "programs in several files are not built yet",
+            ));
+        }
+        Ok(())
+    }
+
     /// Lowers and encodes the program as an x86-64 Linux executable.
     pub fn executable(&self) -> Result<Vec<u8>, Diagnostic> {
+        self.several_files()?;
         let module = lower::lower(self.program(), &self.types, self.src())?;
         target::x86_64_linux()
             .executable(&module)
@@ -103,6 +120,7 @@ impl Checked {
 
     /// The program `test_executable` encodes, before encoding.
     pub fn test_module(&self) -> Result<ir::Module, Diagnostic> {
+        self.several_files()?;
         lower::lower_tests(self.program(), &self.types, self.src())
     }
 
@@ -121,6 +139,7 @@ impl Checked {
 
     /// The listing `gloss explain` prints for the program, named `name`.
     pub fn explanation(&self, name: &str) -> Result<String, Diagnostic> {
+        self.several_files()?;
         let (module, notes) = lower::lower_explained(self.program(), &self.types, self.src())?;
         let routines = target::x86_64_linux()
             .listing(&module)
@@ -169,7 +188,7 @@ impl Checked {
 
     /// How many tests the program has.
     pub fn test_count(&self) -> usize {
-        self.program().tests().count()
+        self.units().iter().map(|u| u.program.tests().count()).sum()
     }
 }
 
