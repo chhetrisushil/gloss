@@ -7,6 +7,8 @@ mod count;
 mod expr;
 mod fail;
 #[cfg(test)]
+mod fail_file_tests;
+#[cfg(test)]
 mod fix_tests;
 mod list;
 #[cfg(test)]
