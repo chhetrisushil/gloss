@@ -206,6 +206,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn in_file_forms_are_visited_and_have_no_parts() {
+        let text = "feature start\n  append 1 to t of a.gloss\n  show f of a.gloss\n";
+        let program = crate::parse_source(&crate::source::Source::new(text)).unwrap();
+        let mut kinds = Vec::new();
+        for_each_stmt(&program.features().next().unwrap().body, &mut |s| {
+            for_each_expr_of(&s.kind, &mut |e| kinds.push(e));
+        });
+        assert_eq!(kinds.len(), 2);
+        assert!(matches!(kinds[1].kind, ExprKind::InFile { .. }));
+        assert!(children(kinds[1]).is_empty());
+    }
+
+    #[test]
     fn visits_statements_and_expressions_in_source_order() {
         let text = "feature start\n  set a to 1 + b\n  if a is 2\n    show a, (c with 1)\n";
         let program = crate::parse_source(&crate::source::Source::new(text)).unwrap();

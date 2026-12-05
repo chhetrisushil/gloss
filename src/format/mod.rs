@@ -195,11 +195,24 @@ mod tests {
             "set es to empty list of Expense of models.gloss",
             "set e to nothing as Expense of models.gloss",
             "show 1 + (monthly_total of reports.gloss with 2)",
+            "load expenses of data.gloss",
+            "save expenses of data.gloss",
+            "clear expenses of data.gloss",
+            "show total of reports.gloss",
+            "set t to f of a.gloss",
+            "show count of expenses of data.gloss",
+            "show amount of e",
+            "show x of y of a.gloss",
+            "append x to expenses of data.gloss",
         ] {
             let src = format!("feature start\n  {line}\n");
             assert_eq!(fmt(&src), src, "{line}");
             let tree = crate::parse_source(&crate::source::Source::new(&src)).unwrap();
-            assert!(shape(&tree).contains(".gloss"), "{line}");
+            assert_eq!(
+                shape(&tree).contains(".gloss"),
+                line.contains(".gloss"),
+                "{line}"
+            );
         }
         let src = "table expenses of Expense of models.gloss in \"expenses.csv\"\n\nfeature start\n  show 1\n";
         assert_eq!(fmt(src), src);

@@ -150,22 +150,35 @@ impl Parser<'_> {
     }
 
     fn parse_target(&mut self, verb: &str) -> Result<Target, Diagnostic> {
+        self.target_at(verb, true)
+    }
+
+    /// `top` is false inside `item N of ...` and `FIELD of ...`.
+    fn target_at(&mut self, verb: &str, top: bool) -> Result<Target, Diagnostic> {
         if self.eat_kw(Kw::Item) {
             let position = self.position()?;
             if !self.eat_kw(Kw::Of) {
                 return Err(self.err("item needs of after its position"));
             }
-            let of = Box::new(self.nested(|p| p.parse_target(verb))?);
+            let of = Box::new(self.nested(|p| p.target_at(verb, false))?);
             return Ok(Target::Item {
                 position: Box::new(position),
                 of,
             });
         }
         let name = self.parse_name(verb)?;
+        if let Some(file) = self.eat_of_file() {
+            if !top || verb != "append" {
+                return Err(self.err(format!(
+                    "{verb} cannot change {name} of {file}; only append adds to a table in another file"
+                )));
+            }
+            return Ok(Target::InFile { name, file });
+        }
         if !self.eat_kw(Kw::Of) {
             return Ok(Target::Var(name));
         }
-        let of = Box::new(self.nested(|p| p.parse_target(verb))?);
+        let of = Box::new(self.nested(|p| p.target_at(verb, false))?);
         Ok(Target::Field { field: name, of })
     }
 
@@ -344,6 +357,97 @@ mod tests {
             stmts[0].kind,
             crate::ast::stmt::StmtKind::Save("t".into(), Some("a.gloss".into()))
         );
+    }
+
+    #[test]
+    fn a_bare_name_of_a_file_is_in_file() {
+        assert_eq!(
+            ss("show total of reports.gloss"),
+            ["(show (in-file total reports.gloss))"]
+        );
+        assert_eq!(ss("set t to f of a.gloss"), ["(set t (in-file f a.gloss))"]);
+        let stmts = parse_stmts_str("show total of reports.gloss").unwrap();
+        let crate::ast::stmt::StmtKind::Show(xs) = &stmts[0].kind else {
+            panic!("{:?}", stmts[0].kind)
+        };
+        assert_eq!(
+            xs[0].kind,
+            crate::ast::ExprKind::InFile {
+                name: "total".into(),
+                file: "reports.gloss".into()
+            }
+        );
+        assert_eq!(
+            ss("set t to f of a.gloss with 1"),
+            ["(set t (call f of a.gloss 1))"]
+        );
+    }
+
+    #[test]
+    fn a_field_read_is_unchanged() {
+        assert_eq!(ss("show amount of e"), ["(show (of amount e))"]);
+        assert_eq!(ss("show x of y of z"), ["(show (of x (of y z)))"]);
+        assert_eq!(
+            ss("show x of y of a.gloss"),
+            ["(show (of x (in-file y a.gloss)))"]
+        );
+    }
+
+    #[test]
+    fn count_and_for_each_take_a_table_of_a_file() {
+        assert_eq!(
+            ss("show count of expenses of data.gloss"),
+            ["(show (count (in-file expenses data.gloss)))"]
+        );
+        assert_eq!(
+            ss("for each e in expenses of data.gloss\n  skip"),
+            ["(for-each e (in-file expenses data.gloss) [skip])"]
+        );
+    }
+
+    #[test]
+    fn append_to_a_table_of_a_file() {
+        assert_eq!(
+            ss("append x to expenses of data.gloss"),
+            ["(append x (in-file expenses data.gloss))"]
+        );
+        let stmts = parse_stmts_str("append x to expenses of data.gloss").unwrap();
+        let crate::ast::stmt::StmtKind::Append { target, .. } = &stmts[0].kind else {
+            panic!("{:?}", stmts[0].kind)
+        };
+        assert_eq!(
+            *target,
+            crate::ast::stmt::Target::InFile {
+                name: "expenses".into(),
+                file: "data.gloss".into()
+            }
+        );
+    }
+
+    #[test]
+    fn only_append_takes_a_table_of_a_file_as_its_target() {
+        for (src, verb) in [
+            ("set total of r.gloss to 1", "set"),
+            ("add 1 to t of r.gloss", "add"),
+            ("subtract 1 from t of r.gloss", "subtract"),
+            ("multiply t of r.gloss by 2", "multiply"),
+            ("divide t of r.gloss by 2", "divide"),
+        ] {
+            let name = src
+                .split(" of ")
+                .next()
+                .unwrap()
+                .rsplit(' ')
+                .next()
+                .unwrap();
+            assert_eq!(
+                perr(src),
+                format!(
+                    "line 1: {src}. {verb} cannot change {name} of r.gloss; only append adds to a table in another file."
+                )
+            );
+        }
+        assert!(perr("append x to a of t of r.gloss").contains("only append"));
     }
 
     #[test]
