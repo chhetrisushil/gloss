@@ -4,6 +4,8 @@
 
 mod cases;
 mod exec;
+#[cfg(test)]
+mod fail_file_tests;
 mod files;
 mod heap;
 #[cfg(test)]

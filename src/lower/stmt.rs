@@ -179,7 +179,7 @@ impl Lowerer<'_> {
                 self.mark_line(s.line);
                 let index = self.cx.table_slot_of(name, file.as_deref());
                 let index = index.expect("the checker found the table");
-                self.save_table(index)?;
+                self.save_table(index, file.as_deref())?;
                 self.file_event(index, "save");
                 Ok(())
             }
