@@ -203,6 +203,33 @@ mod tests {
     }
 
     #[test]
+    fn a_file_token_ends_at_a_space() {
+        assert_eq!(
+            scan("run x of r.gloss with 1"),
+            vec![
+                Tok::Kw(Kw::Run),
+                Tok::Name("x".into()),
+                Tok::Kw(Kw::Of),
+                file("r.gloss"),
+                Tok::Kw(Kw::With),
+                Tok::Number(Number(10_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_run_not_ending_in_gloss_is_not_a_file() {
+        for t in ["r.glossy", "r.gloss.x"] {
+            assert!(
+                !scan_line(&Source::new(t), 1, t)
+                    .map(|v| v.iter().any(|k| matches!(k.tok, Tok::File(_))))
+                    .unwrap_or(false)
+            );
+            assert_eq!(problem(t), ". is not part of Gloss", "{t}");
+        }
+    }
+
+    #[test]
     fn a_file_token_ends_at_a_closing_bracket() {
         assert_eq!(
             scan("show (total of reports.gloss) + 1"),
@@ -229,8 +256,15 @@ mod tests {
                 Tok::Name("y".into())
             ]
         );
-        assert_eq!(scan("a / b").len(), 3);
-        assert_eq!(scan("a-b").len(), 3);
+        let name = |n: &str| Tok::Name(n.into());
+        assert_eq!(
+            scan("a / b"),
+            vec![name("a"), Tok::Sym(Sym::Slash), name("b")]
+        );
+        assert_eq!(
+            scan("a-b"),
+            vec![name("a"), Tok::Sym(Sym::Minus), name("b")]
+        );
         assert_eq!(scan("1.5"), vec![Tok::Number(Number(15_000))]);
         assert_eq!(scan("12.25"), vec![Tok::Number(Number(122_500))]);
         assert_eq!(
