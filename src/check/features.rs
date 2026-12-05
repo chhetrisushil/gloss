@@ -9,6 +9,7 @@ use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{Expr, ExprKind, Line, print};
 use crate::diag::Diagnostic;
+use crate::program::key;
 
 /// The declared inputs of a feature with their types.
 pub fn inputs_of(f: &FeatureDecl) -> Vec<(String, Ty)> {
@@ -24,27 +25,34 @@ pub fn inputs_of(f: &FeatureDecl) -> Vec<(String, Ty)> {
 /// typing their bodies silently until nothing changes. A feature can be used before it is
 /// declared, or call itself.
 pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
-    let program = ctx.program;
-    let features: Vec<&FeatureDecl> = program.features().collect();
+    let (units, current) = (ctx.units, ctx.current);
+    // Every feature of every file, with its key, in load order.
+    let mut features: Vec<(usize, &FeatureDecl)> = Vec::new();
+    for (u, unit) in units.iter().enumerate() {
+        features.extend(unit.program.features().map(|f| (u, f)));
+    }
+    let keys: Vec<String> = (features.iter())
+        .map(|(u, f)| key(units[*u].path.as_deref(), &f.name))
+        .collect();
     let mut at: HashMap<&str, usize> = HashMap::new();
-    for (i, f) in features.iter().enumerate() {
-        at.entry(f.name.as_str()).or_insert(i);
+    for (i, k) in keys.iter().enumerate() {
+        at.entry(k.as_str()).or_insert(i);
     }
     let edges: Vec<Vec<usize>> = features
         .iter()
-        .map(|f| {
+        .map(|(u, f)| {
             let mut names = Vec::new();
             dependencies(&f.body, &mut names);
-            let mut to: Vec<usize> = names.iter().filter_map(|n| at.get(n).copied()).collect();
+            let path = units[*u].path.as_deref();
+            let mut to: Vec<usize> = (names.iter())
+                .filter_map(|n| at.get(key(path, n).as_str()).copied())
+                .collect();
             to.sort_unstable();
             to.dedup();
             to
         })
         .collect();
-    let mut results: BTreeMap<String, Ty> = features
-        .iter()
-        .map(|f| (f.name.clone(), Ty::Error))
-        .collect();
+    let mut results: BTreeMap<String, Ty> = keys.iter().map(|k| (k.clone(), Ty::Error)).collect();
     // The passes below are silent. They type a call as it is known so far, which can be a
     // narrower type than the final one, so their marks may not hold. Only the final pass in
     // `check_bodies` keeps its marks.
@@ -55,7 +63,7 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
         // by growing (`Error`, then `T`, then `T or nothing`) and otherwise only by moving to
         // an earlier give's type, at most once per give. So `2 * features + gives` passes can
         // change something; two more see no change and cover features with no give.
-        let gives: usize = group.iter().map(|&i| gives_in(&features[i].body)).sum();
+        let gives: usize = group.iter().map(|&i| gives_in(&features[i].1.body)).sum();
         let passes = if cyclic {
             2 * group.len() + gives + 2
         } else {
@@ -65,14 +73,15 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
         for _ in 0..passes {
             let mut changed = false;
             for &i in &group {
-                let f = features[i];
+                let (u, f) = features[i];
+                ctx.set_current(u);
                 let kept = ctx.diags.len();
                 let inputs = inputs_of(f);
                 let checked =
                     stmt::check_body(ctx, &results, &inputs, &f.body, false, &mut Vec::new());
                 ctx.diags.truncate(kept);
                 changed |=
-                    results.insert(f.name.clone(), checked.result.clone()) != Some(checked.result);
+                    results.insert(keys[i].clone(), checked.result.clone()) != Some(checked.result);
             }
             if !changed || !cyclic {
                 converged = true;
@@ -82,6 +91,7 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
         debug_assert!(converged, "feature results did not settle");
     }
     (ctx.boxed, ctx.narrowed) = (boxed, narrowed);
+    ctx.set_current(current);
     results
 }
 
@@ -472,6 +482,24 @@ mod tests {
         };
         assert!(!info.boxed.contains(&call("q with 3")));
         assert!(!info.boxed.contains(&call("q with k")));
+    }
+
+    #[test]
+    fn results_are_keyed_by_file_and_name() {
+        use super::infer_results;
+        use crate::check::{Ctx, Ty};
+        let main = "use \"a.gloss\"\nfeature total\n  give 1\nfeature start\n  show total\n";
+        let a = "feature total\n  give \"x\"\n";
+        let folder = crate::program::folder::MemFolder::new(&[("a.gloss", a)]);
+        let loaded = crate::program::load::load("main.gloss", main, &folder)
+            .1
+            .unwrap();
+        let mut ctx = Ctx::new(&loaded);
+        let results = infer_results(&mut ctx);
+        assert_eq!(results["total"], Ty::Number);
+        assert_eq!(results["a.gloss/total"], Ty::Text);
+        assert_eq!(results["start"], Ty::NoValue);
+        assert_eq!(ctx.current, 0);
     }
 
     #[test]

@@ -57,11 +57,21 @@ fn restructures(kind: &StmtKind) -> Option<&str> {
 
 /// Every feature a statement runs or an expression of it calls, not looking inside blocks.
 pub(super) fn called<'a>(kind: &'a StmtKind, out: &mut Vec<&'a str>) {
-    if let StmtKind::Run { feature, .. } = kind {
+    if let StmtKind::Run {
+        feature,
+        file: None,
+        ..
+    } = kind
+    {
         out.push(feature);
     }
     walk::for_each_expr_of(kind, &mut |e| {
-        if let ExprKind::Call { feature, .. } = &e.kind {
+        if let ExprKind::Call {
+            feature,
+            file: None,
+            ..
+        } = &e.kind
+        {
             out.push(feature);
         }
     });
