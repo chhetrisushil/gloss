@@ -422,20 +422,33 @@ pub(super) fn axes(g: &Graph, l: &Layout) -> (BTreeMap<i32, i32>, BTreeMap<i32, 
 
 /// Every box at the cells the axes give it, in node order. A decision is at least `label + 4`
 /// wide (X12).
+#[cfg(test)]
 pub(super) fn place(g: &Graph, l: &Layout) -> Vec<ChartBox> {
     let (cols, rows) = axes(g, l);
+    place_on(g, l, &cols, &rows)
+}
+
+/// `place` on axes already computed, so `draw` ranks the chart once.
+fn place_on(
+    g: &Graph,
+    l: &Layout,
+    cols: &BTreeMap<i32, i32>,
+    rows: &BTreeMap<i32, i32>,
+) -> Vec<ChartBox> {
     let span = |m: &BTreeMap<i32, i32>, a: i32, z: i32| (m[&z] - m[&a]) as usize + 1;
     let mut out = Vec::new();
     for (n, r) in g.nodes.iter().zip(&l.boxes) {
-        let w = span(&cols, r.x, r.x + r.w);
-        let h = span(&rows, r.y, r.y + r.h);
+        let w = span(cols, r.x, r.x + r.w);
+        let h = span(rows, r.y, r.y + r.h);
+        // `boxes` already needs these spans of every box, so no clamp is applied (X12).
+        debug_assert!(w >= label_width(&n.label) + 4 && h >= n.label.len() + 2);
         out.push(ChartBox {
             line: n.line,
             end: n.shape == Shape::End,
             col: cols[&r.x] as usize,
             row: rows[&r.y] as usize,
-            w: w.max(label_width(&n.label) + 4),
-            h: h.max(n.label.len() + 2),
+            w,
+            h,
             label: n.label.clone(),
         });
     }
@@ -467,7 +480,7 @@ fn head_glyph(last: u8) -> char {
 /// boxes).
 pub(super) fn draw(g: &Graph, l: &Layout) -> (Canvas, Vec<ChartBox>, Vec<ChartArrow>) {
     let (cols, rows) = axes(g, l);
-    let boxes = place(g, l);
+    let boxes = place_on(g, l, &cols, &rows);
     let routes: Vec<_> = l
         .routes
         .iter()

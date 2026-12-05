@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use super::grid::clean;
 use super::tty::Terminal;
 
 /// Alternate screen, hide the cursor, autowrap off (a row that overflows
@@ -35,8 +36,24 @@ fn guard<R>(f: impl FnOnce() -> R) -> Result<R, String> {
     }
 }
 
+/// The one message for a terminal that cannot be used (R17). Section 11 of the spec names it.
+pub(crate) fn cannot(why: &str) -> String {
+    format!("gloss step: cannot use the terminal ({why})")
+}
+
+/// The one message for an internal error (R3, R14).
+pub(crate) fn internal(why: &str) -> String {
+    format!("gloss: internal error: {why}")
+}
+
 fn panicked(msg: &str) -> (i32, Option<String>) {
-    (101, Some(format!("gloss: internal error: {msg}")))
+    (101, Some(internal(msg)))
+}
+
+/// A line for the real terminal after the restore: control characters are replaced like
+/// every other text the viewer shows (M12).
+fn clean_line(line: &str) -> String {
+    line.chars().map(clean).collect()
 }
 
 /// Save the settings, catch signals, go raw, enter the alternate screen, run `body`, then
@@ -60,35 +77,26 @@ pub fn session<T: Terminal + ?Sized>(
     let saved = match guard(|| term.save()) {
         Ok(Ok(saved)) => saved,
         Ok(Err(why)) => {
-            let _ = writeln!(err, "gloss step: cannot use the terminal ({why})");
+            let _ = writeln!(err, "{}", clean_line(&cannot(&why)));
             return 3;
         }
         Err(msg) => {
-            let _ = writeln!(err, "gloss: internal error: {msg}");
+            let _ = writeln!(err, "{}", clean_line(&internal(&msg)));
             return 101;
         }
     };
     let mut entered = false;
     let outcome = guard(|| {
         if let Err(why) = term.install_signals() {
-            return (
-                3,
-                Some(format!("gloss step: cannot use the terminal ({why})")),
-            );
+            return (3, Some(cannot(&why)));
         }
         if let Err(why) = term.raw() {
-            return (
-                3,
-                Some(format!("gloss step: cannot use the terminal ({why})")),
-            );
+            return (3, Some(cannot(&why)));
         }
         // Set before the write: a partial write of `ENTER` still needs `LEAVE`.
         entered = true;
         if let Err(why) = term.write(ENTER.as_bytes()) {
-            return (
-                3,
-                Some(format!("gloss step: cannot use the terminal ({why})")),
-            );
+            return (3, Some(cannot(&why)));
         }
         match body(term) {
             Ok(status) => (status, None),
@@ -101,16 +109,18 @@ pub fn session<T: Terminal + ?Sized>(
     // The body's own text (an error or a panic): a signal ends the run without it.
     let body_count = lines.len();
     // A panic in the LEAVE write or in `restore` is an internal error too (R3).
-    if entered && let Err(msg) = guard(|| term.write(LEAVE.as_bytes())) {
-        status = 101;
-        lines.push(format!("gloss: internal error: {msg}"));
+    if entered {
+        if let Err(msg) = guard(|| term.write(LEAVE.as_bytes())) {
+            status = 101;
+            lines.push(internal(&msg));
+        }
     }
     let restore = match guard(|| term.restore(&saved)) {
         Ok(Ok(())) => None,
         Ok(Err(why)) => Some(why),
         Err(msg) => {
             status = 101;
-            lines.push(format!("gloss: internal error: {msg}"));
+            lines.push(internal(&msg));
             Some(msg)
         }
     };
@@ -119,13 +129,13 @@ pub fn session<T: Terminal + ?Sized>(
     // internal error like the others (R3).
     if let Err(msg) = guard(|| term.uninstall_signals()) {
         status = 101;
-        lines.push(format!("gloss: internal error: {msg}"));
+        lines.push(internal(&msg));
     }
     let signal = match guard(|| term.pending_signal()) {
         Ok(signal) => signal,
         Err(msg) => {
             status = 101;
-            lines.push(format!("gloss: internal error: {msg}"));
+            lines.push(internal(&msg));
             None
         }
     };
@@ -135,13 +145,11 @@ pub fn session<T: Terminal + ?Sized>(
         status = 128 + n;
     }
     for line in lines {
-        let _ = writeln!(err, "{line}");
+        let _ = writeln!(err, "{}", clean_line(&line));
     }
     if let Some(why) = restore {
-        let _ = writeln!(
-            err,
-            "the terminal settings could not be restored ({why}); run stty sane"
-        );
+        let line = format!("the terminal settings could not be restored ({why}); run stty sane");
+        let _ = writeln!(err, "{}", clean_line(&line));
         if status == 0 {
             status = 3;
         }
@@ -267,6 +275,25 @@ mod tests {
         );
         assert_eq!(written(&t), format!("{ENTER}{LEAVE}"));
         assert_eq!(t.log, RESTORED);
+    }
+
+    #[test]
+    fn error_text_written_after_the_restore_has_control_characters_replaced() {
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| {
+            Err("gloss: internal error: no \x1b]0;pwned\x07 \u{9b}31m x\ty".into())
+        });
+        assert_eq!(status, 3);
+        assert_eq!(
+            err,
+            "gloss: internal error: no \u{b7}]0;pwned\u{b7} \u{b7}31m x y\n"
+        );
+        let mut t = FakeTerminal::new();
+        let (status, err) = run(&mut t, |_| panic!("bad \x1b[2J"));
+        assert_eq!(
+            (status, err.as_str()),
+            (101, "gloss: internal error: bad \u{b7}[2J\n")
+        );
     }
 
     #[test]
