@@ -121,20 +121,15 @@ impl Parser<'_> {
             let of = Box::new(self.nested(Self::signed)?);
             return Ok(self.mk(line, K::Fact { fact, of }));
         }
-        let kind = match self.peek() {
-            Some(Tok::Name(name))
-                if followed_by_of
-                    && matches!(self.peek_at(2), Some(Tok::File(_)))
-                    && self.peek_at(3) != Some(&Tok::Kw(Kw::With)) =>
+        let kind = match (self.peek(), self.peek_at(2)) {
+            (Some(Tok::Name(name)), Some(Tok::File(file)))
+                if followed_by_of && self.peek_at(3) != Some(&Tok::Kw(Kw::With)) =>
             {
-                let name = name.clone();
-                let Some(Tok::File(file)) = self.peek_at(2).cloned() else {
-                    unreachable!("checked above")
-                };
+                let (name, file) = (name.clone(), file.clone());
                 self.pos += 3;
                 K::InFile { name, file }
             }
-            Some(Tok::Name(name)) if followed_by_of => {
+            (Some(Tok::Name(name)), _) if followed_by_of => {
                 let field = name.clone();
                 self.pos += 2;
                 K::FieldOf {
@@ -142,12 +137,12 @@ impl Parser<'_> {
                     of: Box::new(self.nested(Self::fact)?),
                 }
             }
-            Some(Tok::Kw(k)) if built_in_fact(*k).is_some() => {
+            (Some(Tok::Kw(k)), _) if built_in_fact(*k).is_some() => {
                 let word = k.as_str();
                 return Err(self.err(format!("{word} needs of, as in {word} of prices")));
             }
-            Some(Tok::Kw(Kw::Item)) => self.item_of()?,
-            Some(Tok::Kw(Kw::Remainder)) => self.remainder()?,
+            (Some(Tok::Kw(Kw::Item)), _) => self.item_of()?,
+            (Some(Tok::Kw(Kw::Remainder)), _) => self.remainder()?,
             _ => return self.primary(),
         };
         Ok(self.mk(line, kind))

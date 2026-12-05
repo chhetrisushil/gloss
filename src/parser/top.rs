@@ -21,7 +21,7 @@ pub fn parse_from(
         return Err(parser.err("The first line of a program cannot be indented"));
     }
     let mut items = Vec::new();
-    while matches!(parser.peek(), Some(Tok::Note(_) | Tok::NoteBlock(_))) {
+    while is_note(parser.peek()) {
         items.push(parser.parse_item()?);
     }
     let mut uses = Vec::new();
@@ -38,6 +38,11 @@ pub fn parse_from(
         items,
     };
     Ok((program, parser.next_id))
+}
+
+/// Whether a token is a note, the kinds `eat_note` takes.
+fn is_note(tok: Option<&Tok>) -> bool {
+    matches!(tok, Some(Tok::Note(_) | Tok::NoteBlock(_)))
 }
 
 impl Parser<'_> {
@@ -88,7 +93,10 @@ impl Parser<'_> {
         let note = match self.peek() {
             Some(Tok::Note(text)) => Note::Line(text.clone()),
             Some(Tok::NoteBlock(lines)) => Note::Block(lines.clone()),
-            _ => return Ok(None),
+            other => {
+                debug_assert!(!is_note(other));
+                return Ok(None);
+            }
         };
         self.pos += 1;
         // The lexer always follows a note with a Newline, so this error is only defensive.

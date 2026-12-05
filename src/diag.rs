@@ -96,11 +96,9 @@ impl Diagnostic {
         };
         let mut out = match (self.line, &self.file) {
             (Some(n), file) => {
-                let at = file
-                    .as_ref()
-                    .map_or(String::new(), |(_, p)| format!("{p} "));
+                let (at, gap) = file.as_ref().map_or(("", ""), |(_, p)| (p.as_str(), " "));
                 format!(
-                    "{at}line {n}: {tag}{}. {}{stop}",
+                    "{at}{gap}line {n}: {tag}{}. {}{stop}",
                     self.echoed_line(),
                     self.problem
                 )
@@ -251,6 +249,20 @@ mod tests {
         assert_eq!(d.file, None);
         assert_eq!(d.render(), "line 1: a. x.");
         assert_eq!(Diagnostic::program("p").render(), "p.");
+    }
+
+    #[test]
+    fn a_same_line_tie_inside_a_used_file_puts_the_error_first() {
+        let src = Source::new("a\nb\n");
+        let mut v = vec![
+            Diagnostic::warning(&src, 2, "w2").in_file(1, "a.gloss"),
+            Diagnostic::error(&src, 2, "e2").in_file(1, "a.gloss"),
+            Diagnostic::error(&src, 1, "e1").in_file(1, "a.gloss"),
+            Diagnostic::error(&src, 1, "main").in_file(0, "m.gloss"),
+        ];
+        sort(&mut v);
+        let order: Vec<&str> = v.iter().map(|d| d.problem.as_str()).collect();
+        assert_eq!(order, ["main", "e1", "e2", "w2"]);
     }
 
     #[test]
