@@ -29,6 +29,8 @@ mod test;
 #[cfg(test)]
 mod test_files_tests;
 #[cfg(test)]
+mod test_sites_tests;
+#[cfg(test)]
 mod tests;
 mod trace;
 #[cfg(test)]
