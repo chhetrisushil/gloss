@@ -119,24 +119,28 @@ pub(super) fn feature_key(
 /// flag is true for a name used as a value, which may not be a feature at all.
 fn feature_refs(ctx: &Ctx, from: usize, body: &[Stmt]) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
-    for_each_stmt(body, &mut |stmt| {
-        if let StmtKind::Run { feature, file, .. } = &stmt.kind {
+    for_each_stmt(body, &mut |stmt| stmt_refs(ctx, from, &stmt.kind, &mut out));
+    out
+}
+
+/// The one walk of who calls whom: the keys of the features a statement runs or an expression
+/// of it calls, as written in unit `from`, not looking inside blocks. The flag is true for a
+/// name used as a value, which may not be a feature at all (a name that is no feature has no
+/// key, so it is harmless).
+pub(super) fn stmt_refs(ctx: &Ctx, from: usize, kind: &StmtKind, out: &mut Vec<(String, bool)>) {
+    if let StmtKind::Run { feature, file, .. } = kind {
+        out.extend(feature_key(ctx, from, feature, file.as_deref()).map(|k| (k, false)));
+    }
+    for_each_expr_of(kind, &mut |e| match &e.kind {
+        ExprKind::Call { feature, file, .. } => {
             out.extend(feature_key(ctx, from, feature, file.as_deref()).map(|k| (k, false)));
         }
-        for_each_expr_of(&stmt.kind, &mut |e| match &e.kind {
-            ExprKind::Call { feature, file, .. } => {
-                out.extend(feature_key(ctx, from, feature, file.as_deref()).map(|k| (k, false)));
-            }
-            ExprKind::Name(name) => {
-                out.extend(feature_key(ctx, from, name, None).map(|k| (k, true)))
-            }
-            ExprKind::InFile { name, file } => {
-                out.extend(feature_key(ctx, from, name, Some(file)).map(|k| (k, true)));
-            }
-            _ => {}
-        });
+        ExprKind::Name(name) => out.extend(feature_key(ctx, from, name, None).map(|k| (k, true))),
+        ExprKind::InFile { name, file } => {
+            out.extend(feature_key(ctx, from, name, Some(file)).map(|k| (k, true)));
+        }
+        _ => {}
     });
-    out
 }
 
 /// How many give statements a body holds, nested ones included.
@@ -202,8 +206,10 @@ pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
     };
     if f.name == "start" {
         // In a used file the one message is that start belongs in the main file.
-        let gives = if in_main { &checked.gives[..] } else { &[] };
-        for (line, _) in gives {
+        if !in_main {
+            return;
+        }
+        for (line, _) in &checked.gives {
             error(
                 *line,
                 "start cannot give a value; it is where the program begins".into(),

@@ -1,16 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Ctx;
-use super::features::feature_key;
+use super::features::stmt_refs;
 use super::narrow::{PathKey, Step, Walking, changed_path, list_path, may_equal, through_loops};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
-use crate::ast::walk::{self, blocks};
+use crate::ast::walk::blocks;
 use crate::ast::{Expr, ExprKind, Line, print};
 use crate::program::key;
 
 /// For each feature of the whole program, by key: the tables (by key) it changes itself, and the
 /// features (by key) it calls. Features have separate scopes, so only tables are shared.
-struct Graph {
+pub struct Graph {
     changes: BTreeMap<String, BTreeSet<String>>,
     calls: BTreeMap<String, Vec<String>>,
 }
@@ -65,34 +65,31 @@ fn restructures(ctx: &Ctx, unit: usize, kind: &StmtKind) -> Option<String> {
     }
 }
 
-/// The keys of the features a statement runs or an expression of it calls, as written in unit
-/// `unit`, not looking inside blocks. A bare name or `NAME of FILE` may be a feature taking no
-/// input, which runs it; a name that is no feature has no entry in the graph, so it is harmless.
-fn runs(ctx: &Ctx, unit: usize, kind: &StmtKind, out: &mut Vec<String>) {
-    if let StmtKind::Run { feature, file, .. } = kind {
-        out.extend(feature_key(ctx, unit, feature, file.as_deref()));
-    }
-    walk::for_each_expr_of(kind, &mut |e| match &e.kind {
-        ExprKind::Call { feature, file, .. } => {
-            out.extend(feature_key(ctx, unit, feature, file.as_deref()));
-        }
-        ExprKind::Name(name) => out.extend(feature_key(ctx, unit, name, None)),
-        ExprKind::InFile { name, file } => out.extend(feature_key(ctx, unit, name, Some(file))),
-        _ => {}
-    });
-}
-
 impl Graph {
+    /// The graph of every feature of every file of the program.
+    pub(super) fn of(ctx: &Ctx) -> Graph {
+        let mut graph = Graph {
+            changes: BTreeMap::new(),
+            calls: BTreeMap::new(),
+        };
+        for (unit, u) in ctx.units.iter().enumerate() {
+            for f in u.program.features() {
+                let name = key(u.path.as_deref(), &f.name);
+                graph.collect(ctx, unit, &name, &f.body);
+            }
+        }
+        graph
+    }
+
+    /// A bare name or `NAME of FILE` may be a feature taking no input, which runs it.
     fn collect(&mut self, ctx: &Ctx, unit: usize, name: &str, body: &[Stmt]) {
         for stmt in body {
             let own = self.changes.entry(name.to_string()).or_default();
             own.extend(restructures(ctx, unit, &stmt.kind));
-            runs(
-                ctx,
-                unit,
-                &stmt.kind,
-                self.calls.entry(name.to_string()).or_default(),
-            );
+            let mut refs = Vec::new();
+            stmt_refs(ctx, unit, &stmt.kind, &mut refs);
+            let calls = self.calls.entry(name.to_string()).or_default();
+            calls.extend(refs.into_iter().map(|(k, _)| k));
             for b in blocks(&stmt.kind) {
                 self.collect(ctx, unit, name, b);
             }
@@ -116,22 +113,13 @@ impl Graph {
     }
 }
 
-/// Rejects changes to a list inside a loop that walks it, directly or through calls.
-pub fn check_walking(ctx: &mut Ctx) {
+/// Rejects changes to a list inside a loop that walks it, directly or through calls. The graph
+/// is of the whole program and is built once; this checks the current file.
+pub fn check_walking(ctx: &mut Ctx, graph: &Graph) {
     let program = ctx.program;
-    let mut graph = Graph {
-        changes: BTreeMap::new(),
-        calls: BTreeMap::new(),
-    };
-    for (unit, u) in ctx.units.iter().enumerate() {
-        for f in u.program.features() {
-            let name = key(u.path.as_deref(), &f.name);
-            graph.collect(ctx, unit, &name, &f.body);
-        }
-    }
     let bodies = program.features().map(|f| &f.body);
     for body in bodies.chain(program.tests().map(|t| &t.body)) {
-        walk(ctx, &graph, body, &mut Vec::new(), &mut Vec::new());
+        walk(ctx, graph, body, &mut Vec::new(), &mut Vec::new());
     }
 }
 
@@ -224,8 +212,9 @@ fn walk(
     aliases: &mut Walking,
 ) {
     for stmt in body {
-        let mut calls = Vec::new();
-        runs(ctx, ctx.current, &stmt.kind, &mut calls);
+        let mut refs = Vec::new();
+        stmt_refs(ctx, ctx.current, &stmt.kind, &mut refs);
+        let calls: Vec<String> = refs.into_iter().map(|(k, _)| k).collect();
         for (list, key, line) in walked.iter().rev() {
             let cause = if changes_walked(&stmt.kind, key, aliases) {
                 Some(String::new())
@@ -410,6 +399,25 @@ mod tests {
             "{grid}  for each n in item 1 of grid\n    set item 1 of grid to list of 5\n"
         ));
         assert_eq!(all.len(), 1, "{all:?}");
+    }
+
+    #[test]
+    fn a_call_cycle_across_two_files_ends_the_search() {
+        // pong (main) runs ping (a.gloss), which runs pong again: the search for who changes
+        // `es` has to stop at the cycle, and still finds the change in pong.
+        let main = format!(
+            "use \"a.gloss\"\n{HEAD}feature start\n  load es\n  for each e in es\n    run ping of a.gloss\nfeature pong\n  run ping of a.gloss\n  append (E with amount 1) to es\n"
+        );
+        let a = "use \"main.gloss\"\nfeature ping\n  run pong of main.gloss\n";
+        let folder = crate::program::folder::MemFolder::new(&[("a.gloss", a)]);
+        let (ds, _) = crate::check_files("main.gloss", &main, &folder);
+        let got: Vec<String> = ds.iter().map(|d| d.render()).collect();
+        assert_eq!(
+            got,
+            [
+                "line 8: run ping of a.gloss. es cannot change while the loop on line 7 walks it: ping of a.gloss changes it (through pong)."
+            ]
+        );
     }
 
     #[test]
