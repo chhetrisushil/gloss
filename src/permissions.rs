@@ -4,6 +4,7 @@
 use crate::ast::program::Program;
 use crate::ast::stmt::StmtKind;
 use crate::ast::walk::for_each_stmt;
+use crate::program::{key, load::Loaded};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -25,7 +26,8 @@ pub fn list(program: &Program) -> Vec<Entry> {
     let mut saved = BTreeSet::new();
     for feature in program.features() {
         for_each_stmt(&feature.body, &mut |s| {
-            if let StmtKind::Save(table, _) = &s.kind {
+            // A save of a table of another file is no save of a table of this one.
+            if let StmtKind::Save(table, None) = &s.kind {
                 saved.insert(table.as_str());
             }
         });
@@ -41,6 +43,45 @@ pub fn list(program: &Program) -> Vec<Entry> {
             },
         })
         .collect()
+}
+
+/// The permission list of a program in several files: every table of every file in slot order
+/// (the files in load order, then each file's tables in declaration order), ReadReplace when a
+/// `save` of that very table appears in a feature body of any file.
+pub fn list_units(loaded: &Loaded) -> Vec<Entry> {
+    let main = loaded.main_name.as_str();
+    let mut saved = BTreeSet::new();
+    for unit in &loaded.units {
+        for feature in unit.program.features() {
+            for_each_stmt(&feature.body, &mut |s| {
+                let StmtKind::Save(table, file) = &s.kind else {
+                    return;
+                };
+                let at = match file {
+                    None => Some(unit),
+                    Some(p) => {
+                        (loaded.units.iter()).find(|u| u.path.as_deref().unwrap_or(main) == p)
+                    }
+                };
+                saved.extend(at.map(|u| key(u.path.as_deref(), table)));
+            });
+        }
+    }
+    let mut entries = Vec::new();
+    for unit in &loaded.units {
+        for t in unit.program.tables() {
+            let replace = saved.contains(&key(unit.path.as_deref(), &t.name));
+            entries.push(Entry {
+                file: t.path.clone(),
+                access: if replace {
+                    Access::ReadReplace
+                } else {
+                    Access::ReadOnly
+                },
+            });
+        }
+    }
+    entries
 }
 
 /// `name` with every character outside printable ASCII written as `\u{HEX}`.
@@ -159,6 +200,59 @@ mod tests {
 
     fn entries(text: &str) -> Vec<Entry> {
         list(&crate::parse_source(&Source::new(text)).unwrap())
+    }
+
+    fn in_files(main: &str, files: &[(&str, &str)]) -> Vec<Entry> {
+        let folder = crate::program::folder::MemFolder::new(files);
+        let loaded = crate::program::load::load("main.gloss", main, &folder)
+            .1
+            .unwrap();
+        list_units(&loaded)
+    }
+
+    const TABLE: &str = "record E\n  amount as number\n";
+
+    #[test]
+    fn the_permission_list_covers_every_file() {
+        let d = format!("{TABLE}table t of E in \"d.csv\"\ntable u of E in \"u.csv\"\n");
+        let main = format!(
+            "use \"d.gloss\"\n{TABLE}table m of E in \"m.csv\"\nfeature start\n  load t of d.gloss\n  save t of d.gloss\n  load m\n"
+        );
+        assert_eq!(
+            in_files(&main, &[("d.gloss", &d)]),
+            [
+                e("m.csv", Access::ReadOnly),
+                e("d.csv", Access::ReadReplace),
+                e("u.csv", Access::ReadOnly)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_save_of_a_table_of_another_file_does_not_mark_a_local_table() {
+        let text = format!("{HEAD}feature start\n  load es\n  save es of d.gloss\n");
+        assert_eq!(entries(&text)[0].access, Access::ReadOnly);
+    }
+
+    #[test]
+    fn a_save_marks_the_table_of_its_own_file_when_two_are_named_alike() {
+        let d =
+            format!("{TABLE}table rows of E in \"d.csv\"\nfeature f\n  load rows\n  save rows\n");
+        let main = format!(
+            "use \"d.gloss\"\n{TABLE}table rows of E in \"m.csv\"\nfeature start\n  load rows\n  load rows of d.gloss\n  save rows of d.gloss\n"
+        );
+        let want = [
+            e("m.csv", Access::ReadOnly),
+            e("d.csv", Access::ReadReplace),
+        ];
+        assert_eq!(in_files(&main, &[("d.gloss", &d)]), want);
+        let main = main.replace("save rows of d.gloss", "save rows");
+        let d = d.replace("  save rows\n", "");
+        let want = [
+            e("m.csv", Access::ReadReplace),
+            e("d.csv", Access::ReadOnly),
+        ];
+        assert_eq!(in_files(&main, &[("d.gloss", &d)]), want);
     }
 
     #[test]

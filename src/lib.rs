@@ -81,7 +81,7 @@ impl Checked {
 
     /// The table files this program can touch, as a person approves them at build time.
     pub fn permissions(&self) -> Vec<permissions::Entry> {
-        permissions::list(self.program())
+        permissions::list_units(&self.loaded)
     }
 
     /// Lowers and encodes the program as an x86-64 Linux executable.
