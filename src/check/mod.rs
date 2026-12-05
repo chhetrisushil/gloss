@@ -612,6 +612,35 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_over_a_table_of_another_file_rejects_a_direct_change() {
+        for change in [
+            "load rows of d.gloss",
+            "clear rows of d.gloss",
+            "append (Expense of d.gloss with amount 1) to rows of d.gloss",
+        ] {
+            let body = format!("  for each e in rows of d.gloss\n    {change}\n    show e\n");
+            let want = format!(
+                "line 4: {change}. rows of d.gloss cannot change while the loop on line 3 walks it."
+            );
+            assert_eq!(in_d(&body), [want], "{change}");
+        }
+    }
+
+    #[test]
+    fn a_table_of_another_file_is_changed_by_load_and_clear_for_narrowing() {
+        let program = crate::parse_source(&crate::source::Source::new(
+            "feature start\n  load rows of d.gloss\n  clear rows\n",
+        ))
+        .unwrap();
+        let f = program.features().next().unwrap();
+        let mut got = Vec::new();
+        for s in &f.body {
+            narrow::changes(s, &mut |t| got.push(narrow::changed_path(t).root));
+        }
+        assert_eq!(got, ["rows of d.gloss", "rows"]);
+    }
+
+    #[test]
     fn a_table_whose_record_is_refused_never_takes_the_local_record_of_that_name() {
         let main = "record Expense\n  amount as number\ntable rows of Expense of zz.gloss in \"r.csv\"\nfeature start\n  for each e in rows\n    show price of e + 1\n";
         let got = lines(main, &[]);

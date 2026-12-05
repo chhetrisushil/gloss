@@ -148,6 +148,8 @@ pub(crate) fn list_path(e: &Expr) -> Option<PathKey> {
     };
     match &e.kind {
         ExprKind::Name(name) => root(name),
+        // A table of another file is walked by `NAME of FILE`, as `changed_path` names it.
+        ExprKind::InFile { name, file } => root(&format!("{name} of {file}")),
         ExprKind::Paren(inner) => list_path(inner),
         ExprKind::FieldOf { field, of } => step(list_path(of), Some(Step::Field(field.clone()))),
         ExprKind::ItemOf { position, of } => step(list_path(of), item_step(position)),
@@ -295,11 +297,17 @@ pub(crate) fn changes(stmt: &Stmt, f: &mut dyn FnMut(&Target)) {
         | StmtKind::Multiply { target, .. }
         | StmtKind::Divide { target, .. }
         | StmtKind::Append { target, .. } => f(target),
-        // A table of another file is no local name.
         StmtKind::Ask { into: name, .. }
         | StmtKind::Load(name, None)
         | StmtKind::Clear(name, None) => {
             f(&Target::Var(name.clone()));
+        }
+        // A table of another file is no local name, but it changes just the same.
+        StmtKind::Load(name, Some(file)) | StmtKind::Clear(name, Some(file)) => {
+            f(&Target::InFile {
+                name: name.clone(),
+                file: file.clone(),
+            });
         }
         _ => {}
     }
