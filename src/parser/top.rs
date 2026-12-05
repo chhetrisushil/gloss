@@ -12,13 +12,37 @@ pub fn parse(toks: &[Token], src: &Source) -> Result<Program, Diagnostic> {
         return Err(parser.err("The first line of a program cannot be indented"));
     }
     let mut items = Vec::new();
+    while matches!(parser.peek(), Some(Tok::Note(_) | Tok::NoteBlock(_))) {
+        items.push(parser.parse_item()?);
+    }
+    let mut uses = Vec::new();
+    while parser.peek() == Some(&Tok::Kw(Kw::Use)) {
+        uses.push(parser.use_line()?);
+    }
+    let leading = if uses.is_empty() { 0 } else { items.len() };
     while parser.peek().is_some() {
         items.push(parser.parse_item()?);
     }
-    Ok(Program { items })
+    Ok(Program {
+        uses,
+        leading,
+        items,
+    })
 }
 
 impl Parser<'_> {
+    fn use_line(&mut self) -> Result<UseDecl, Diagnostic> {
+        let line = self.line();
+        self.pos += 1;
+        let Some(Tok::Text(path)) = self.peek().cloned() else {
+            let msg = "use needs a file in quotes, as in use \"reports.gloss\"";
+            return Err(self.err(msg));
+        };
+        self.pos += 1;
+        self.end_line()?;
+        Ok(UseDecl { line, path })
+    }
+
     fn parse_item(&mut self) -> Result<Item, Diagnostic> {
         let line = self.line();
         if let Some(note) = self.eat_note()? {
@@ -28,6 +52,10 @@ impl Parser<'_> {
                 note,
                 attached,
             });
+        }
+        if self.peek() == Some(&Tok::Kw(Kw::Use)) {
+            let msg = "use lines come before records, tables, features and tests";
+            return Err(self.err(msg));
         }
         let word = match self.peek() {
             Some(Tok::Kw(k @ (Kw::Record | Kw::Table | Kw::Feature | Kw::Test))) => *k,
@@ -261,6 +289,44 @@ mod tests {
 
     fn parse(t: &str) -> Result<Program, crate::diag::Diagnostic> {
         crate::parse_source(&Source::new(t))
+    }
+
+    #[test]
+    fn use_lines_parse_in_order() {
+        let p = parse("use \"a.gloss\"\nuse \"b/c.gloss\"\nfeature start\n  show 1\n").unwrap();
+        let uses: Vec<_> = p.uses.iter().map(|u| (u.line, u.path.as_str())).collect();
+        assert_eq!(uses, [(1, "a.gloss"), (2, "b/c.gloss")]);
+        assert_eq!((p.leading, p.items.len()), (0, 1));
+    }
+
+    #[test]
+    fn notes_may_come_before_use_lines() {
+        let p = parse("note hi\nuse \"a.gloss\"\nfeature start\n  show 1\n").unwrap();
+        assert_eq!((p.leading, p.uses.len(), p.items.len()), (1, 1, 2));
+        let p = parse("note hi\nfeature start\n  show 1\n").unwrap();
+        assert_eq!((p.leading, p.uses.len()), (0, 0));
+    }
+
+    const USE_ORDER: &str = "use lines come before records, tables, features and tests";
+
+    #[test]
+    fn a_use_after_a_feature_is_an_error() {
+        let e = parse("feature start\n  show 1\nuse \"a.gloss\"\n").unwrap_err();
+        assert_eq!(e.render(), format!("line 3: use \"a.gloss\". {USE_ORDER}."));
+    }
+
+    #[test]
+    fn a_note_between_use_lines_ends_the_use_block() {
+        let e = parse("use \"a.gloss\"\nnote x\nuse \"b.gloss\"\n").unwrap_err();
+        assert_eq!(e.render(), format!("line 3: use \"b.gloss\". {USE_ORDER}."));
+    }
+
+    #[test]
+    fn a_use_without_quotes_is_an_error() {
+        let e = parse("use reports.gloss\nfeature start\n  show 1\n").unwrap_err();
+        let want =
+            "line 1: use reports.gloss. use needs a file in quotes, as in use \"reports.gloss\".";
+        assert_eq!(e.render(), want);
     }
 
     #[test]
