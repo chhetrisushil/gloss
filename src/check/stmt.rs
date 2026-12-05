@@ -371,19 +371,15 @@ impl Walk<'_, '_> {
                 self.gives.push((stmt.line, ty.norm()));
             }
             StmtKind::Run {
-                feature, inputs, ..
+                feature,
+                file,
+                inputs,
             } => {
                 let args: Vec<(&Expr, Ty)> = inputs.iter().map(|i| (i, self.ty_loose(i))).collect();
                 let kept = self.ctx.diags.len();
                 let vars = &self.vars;
-                let ty = super::combine::call_type(
-                    self.ctx,
-                    self.results,
-                    stmt.line,
-                    feature,
-                    &args,
-                    vars,
-                );
+                let at = (stmt.line, feature.as_str(), file.as_deref());
+                let ty = super::combine::call_type(self.ctx, self.results, at, &args, vars);
                 if self.ctx.diags.len() == kept {
                     super::features::check_run(self.ctx, stmt.line, feature, inputs, &ty);
                 }
@@ -416,7 +412,15 @@ impl Walk<'_, '_> {
                 self.checked = outer;
             }
             StmtKind::Append { value, target } => self.append(stmt.line, value, target),
-            StmtKind::Load(name, _) | StmtKind::Save(name, _) | StmtKind::Clear(name, _) => {
+            StmtKind::Load(name, Some(file))
+            | StmtKind::Save(name, Some(file))
+            | StmtKind::Clear(name, Some(file)) => {
+                // Interim: a table of another file is reported by `names` until built.
+                self.ctx.resolve_table(name, Some(file), stmt.line);
+            }
+            StmtKind::Load(name, None)
+            | StmtKind::Save(name, None)
+            | StmtKind::Clear(name, None) => {
                 let verb = match &stmt.kind {
                     StmtKind::Load(..) => "load",
                     StmtKind::Save(..) => "save",

@@ -45,7 +45,6 @@ impl<'a> Ctx<'a> {
 
     /// Reports `problem` at `line` as the one message about that reference.
     fn reject(&mut self, line: u32, problem: String) -> Option<usize> {
-        self.rejected.insert((self.current, line));
         let d = self.error(line, problem);
         self.refuse(d);
         None
@@ -97,7 +96,6 @@ impl<'a> Ctx<'a> {
         }
         let p = shown_file?;
         let msg = format!("There is no {} named {name} in {p}", what.noun());
-        self.rejected.insert((self.current, line));
         let mut d = self.error(line, msg);
         if let Some(s) = similar::nearest(name, names.iter().copied()) {
             d = d.suggest(s);

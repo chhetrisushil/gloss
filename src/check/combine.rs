@@ -149,12 +149,16 @@ pub fn needs_phrase(feature: &str, inputs: &[&str]) -> String {
 pub fn call_type(
     ctx: &mut Ctx,
     results: &BTreeMap<String, Ty>,
-    line: Line,
-    feature: &str,
+    (line, feature, file): (Line, &str, Option<&str>),
     args: &[(&Expr, Ty)],
     vars: &BTreeMap<String, Ty>,
 ) -> Ty {
     let program = ctx.program;
+    if let Some(file) = file {
+        // Interim: a feature of another file is not typed yet. A refused reference is said once.
+        ctx.resolve_feature(feature, Some(file), line);
+        return Ty::Error;
+    }
     let Some(decl) = ctx.feature(feature) else {
         let near = similar::nearest(feature, program.features().map(|f| f.name.as_str()));
         let msg = format!("There is no feature named {feature}");
