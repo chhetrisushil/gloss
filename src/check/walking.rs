@@ -1,25 +1,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::Ctx;
+use super::features::feature_key;
 use super::narrow::{PathKey, Step, Walking, changed_path, list_path, may_equal, through_loops};
-use super::{Ctx, NameKind};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{self, blocks};
-use crate::ast::{Expr, ExprId, ExprKind, Line, print};
+use crate::ast::{Expr, ExprKind, Line, print};
+use crate::program::key;
 
-/// For each feature: the tables it changes itself, and the features it calls.
-/// Features have separate scopes, so only tables are shared between them.
-struct Graph<'a> {
-    names: BTreeMap<ExprId, NameKind>,
-    tables: BTreeSet<&'a str>,
-    changes: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    calls: BTreeMap<&'a str, Vec<&'a str>>,
+/// For each feature of the whole program, by key: the tables (by key) it changes itself, and the
+/// features (by key) it calls. Features have separate scopes, so only tables are shared.
+struct Graph {
+    changes: BTreeMap<String, BTreeSet<String>>,
+    calls: BTreeMap<String, Vec<String>>,
 }
 
-/// The list variable whose item `target` names, if it is one.
-fn item_list(target: &Target) -> Option<&str> {
+/// The list variable or table, and its file, whose item `target` names, if it is one.
+fn item_list(target: &Target) -> Option<(&str, Option<&str>)> {
     match target {
         Target::Item { of, .. } => match &**of {
-            Target::Var(name) => Some(name),
+            Target::Var(name) => Some((name, None)),
+            Target::InFile { name, file } => Some((name, Some(file))),
             _ => None,
         },
         _ => None,
@@ -29,7 +30,10 @@ fn item_list(target: &Target) -> Option<&str> {
 /// The list a statement appends to, sets, clears or loads, or one of whose items it
 /// replaces (`set item p of xs`, or a verb on `item p of xs`). Changing a field of a record
 /// item changes the record, not the list, so it is not here.
-fn restructures(kind: &StmtKind) -> Option<&str> {
+/// It is the key of a table of the program, as written in unit `unit`; other lists are no one's
+/// but their feature's.
+fn restructures(ctx: &Ctx, unit: usize, kind: &StmtKind) -> Option<String> {
+    let table = |name: &str, file: Option<&str>| ctx.table_key(unit, name, file);
     match kind {
         StmtKind::Set { target, .. }
         | StmtKind::Add { target, .. }
@@ -38,85 +42,75 @@ fn restructures(kind: &StmtKind) -> Option<&str> {
         | StmtKind::Divide { target, .. }
             if item_list(target).is_some() =>
         {
-            item_list(target)
+            item_list(target).and_then(|(name, file)| table(name, file))
         }
         StmtKind::Append {
             target: Target::Var(name),
             ..
         }
-        | StmtKind::Clear(name, None)
-        | StmtKind::Load(name, None)
         | StmtKind::Set {
             target: Target::Var(name),
             ..
-        } => Some(name),
+        } => table(name, None),
+        StmtKind::Append {
+            target: Target::InFile { name, file },
+            ..
+        }
+        | StmtKind::Set {
+            target: Target::InFile { name, file },
+            ..
+        } => table(name, Some(file)),
+        StmtKind::Clear(name, file) | StmtKind::Load(name, file) => table(name, file.as_deref()),
         _ => None,
     }
 }
 
-/// Every feature a statement runs or an expression of it calls, not looking inside blocks.
-pub(super) fn called<'a>(kind: &'a StmtKind, out: &mut Vec<&'a str>) {
-    if let StmtKind::Run {
-        feature,
-        file: None,
-        ..
-    } = kind
-    {
-        out.push(feature);
+/// The keys of the features a statement runs or an expression of it calls, as written in unit
+/// `unit`, not looking inside blocks. A bare name or `NAME of FILE` may be a feature taking no
+/// input, which runs it; a name that is no feature has no entry in the graph, so it is harmless.
+fn runs(ctx: &Ctx, unit: usize, kind: &StmtKind, out: &mut Vec<String>) {
+    if let StmtKind::Run { feature, file, .. } = kind {
+        out.extend(feature_key(ctx, unit, feature, file.as_deref()));
     }
-    walk::for_each_expr_of(kind, &mut |e| {
-        if let ExprKind::Call {
-            feature,
-            file: None,
-            ..
-        } = &e.kind
-        {
-            out.push(feature);
+    walk::for_each_expr_of(kind, &mut |e| match &e.kind {
+        ExprKind::Call { feature, file, .. } => {
+            out.extend(feature_key(ctx, unit, feature, file.as_deref()));
         }
+        ExprKind::Name(name) => out.extend(feature_key(ctx, unit, name, None)),
+        ExprKind::InFile { name, file } => out.extend(feature_key(ctx, unit, name, Some(file))),
+        _ => {}
     });
 }
 
-/// Like `called`, and also a name that stands for a feature taking no input, which runs it.
-fn runs<'a>(kind: &'a StmtKind, names: &BTreeMap<ExprId, NameKind>, out: &mut Vec<&'a str>) {
-    called(kind, out);
-    walk::for_each_expr_of(kind, &mut |e| {
-        if let ExprKind::Name(feature) = &e.kind {
-            if names.get(&e.id) == Some(&NameKind::FeatureCall) {
-                out.push(feature);
-            }
-        }
-    });
-}
-
-impl<'a> Graph<'a> {
-    fn collect(&mut self, name: &'a str, body: &'a [Stmt]) {
+impl Graph {
+    fn collect(&mut self, ctx: &Ctx, unit: usize, name: &str, body: &[Stmt]) {
         for stmt in body {
-            let own = self.changes.entry(name).or_default();
-            own.extend(restructures(&stmt.kind).filter(|n| self.tables.contains(n)));
-            runs(&stmt.kind, &self.names, self.calls.entry(name).or_default());
+            let own = self.changes.entry(name.to_string()).or_default();
+            own.extend(restructures(ctx, unit, &stmt.kind));
+            runs(
+                ctx,
+                unit,
+                &stmt.kind,
+                self.calls.entry(name.to_string()).or_default(),
+            );
             for b in blocks(&stmt.kind) {
-                self.collect(name, b);
+                self.collect(ctx, unit, name, b);
             }
         }
     }
 
-    /// The features from `from` down to one that changes `list`, if any.
-    fn path(
-        &self,
-        from: &'a str,
-        list: &str,
-        seen: &mut BTreeSet<&'a str>,
-    ) -> Option<Vec<&'a str>> {
-        if !seen.insert(from) {
+    /// The features from `from` down to one that changes the table `list`, if any.
+    fn path(&self, from: &str, list: &str, seen: &mut BTreeSet<String>) -> Option<Vec<String>> {
+        if !seen.insert(from.to_string()) {
             return None;
         }
         if self.changes.get(from).is_some_and(|s| s.contains(list)) {
-            return Some(vec![from]);
+            return Some(vec![from.to_string()]);
         }
         let next = self.calls.get(from)?;
         next.iter().find_map(|n| {
             let mut path = self.path(n, list, seen)?;
-            path.insert(0, from);
+            path.insert(0, from.to_string());
             Some(path)
         })
     }
@@ -126,13 +120,14 @@ impl<'a> Graph<'a> {
 pub fn check_walking(ctx: &mut Ctx) {
     let program = ctx.program;
     let mut graph = Graph {
-        names: ctx.names.clone(),
-        tables: program.tables().map(|t| t.name.as_str()).collect(),
         changes: BTreeMap::new(),
         calls: BTreeMap::new(),
     };
-    for f in program.features() {
-        graph.collect(&f.name, &f.body);
+    for (unit, u) in ctx.units.iter().enumerate() {
+        for f in u.program.features() {
+            let name = key(u.path.as_deref(), &f.name);
+            graph.collect(ctx, unit, &name, &f.body);
+        }
     }
     let bodies = program.features().map(|f| &f.body);
     for body in bodies.chain(program.tests().map(|t| &t.body)) {
@@ -179,6 +174,15 @@ fn conflicts(target: &Target, append: bool, walked: &PathKey, aliases: &Walking)
         || (!append && deep == walked.steps.len() + 1 && matches!(target, Target::Item { .. }))
 }
 
+/// The key of the table a walked path starts from: a bare name of this file, or the synthetic
+/// root `NAME of FILE` of a table of another file.
+fn walked_table(ctx: &Ctx, root: &str) -> Option<String> {
+    match root.split_once(" of ") {
+        Some((name, file)) => ctx.table_key(ctx.current, name, Some(file)),
+        None => ctx.table_key(ctx.current, root, None),
+    }
+}
+
 /// A loop in progress: the list it walks as printed, as a path, and the loop's line.
 type Walked = (String, PathKey, Line);
 
@@ -221,21 +225,22 @@ fn walk(
 ) {
     for stmt in body {
         let mut calls = Vec::new();
-        runs(&stmt.kind, &graph.names, &mut calls);
+        runs(ctx, ctx.current, &stmt.kind, &mut calls);
         for (list, key, line) in walked.iter().rev() {
             let cause = if changes_walked(&stmt.kind, key, aliases) {
                 Some(String::new())
             } else if key.steps.is_empty() {
                 // Only a table is changed by a feature that is called; it is walked by its name.
+                let table = walked_table(ctx, &key.root);
                 calls.iter().find_map(|f| {
-                    let path = graph.path(f, &key.root, &mut BTreeSet::new())?;
-                    let through = &path[1..];
-                    let via = if through.is_empty() {
+                    let path = graph.path(f, table.as_deref()?, &mut BTreeSet::new())?;
+                    let shown: Vec<String> = path.iter().map(|k| ctx.shown(k)).collect();
+                    let via = if shown.len() == 1 {
                         String::new()
                     } else {
-                        format!(" (through {})", through.join(", "))
+                        format!(" (through {})", shown[1..].join(", "))
                     };
-                    Some(format!(": {} changes it{via}", path[0]))
+                    Some(format!(": {} changes it{via}", shown[0]))
                 })
             } else {
                 None
