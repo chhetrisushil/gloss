@@ -273,9 +273,10 @@ pub fn check_units(loaded: &Loaded) -> CheckResult {
 fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
     let mut info = TypeInfo::default();
     let results = features::infer_results(ctx);
+    let graph = walking::Graph::of(ctx);
     for unit in 0..ctx.units.len() {
         ctx.set_current(unit);
-        check_unit_bodies(ctx, &results, &mut info);
+        check_unit_bodies(ctx, &results, &graph, &mut info);
     }
     info.names = std::mem::take(&mut ctx.names);
     info.boxed = std::mem::take(&mut ctx.boxed);
@@ -284,7 +285,12 @@ fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
 }
 
 /// Checks every feature of the current file, then every test, then the passes over the file.
-fn check_unit_bodies(ctx: &mut Ctx, results: &BTreeMap<String, Ty>, info: &mut TypeInfo) {
+fn check_unit_bodies(
+    ctx: &mut Ctx,
+    results: &BTreeMap<String, Ty>,
+    graph: &walking::Graph,
+    info: &mut TypeInfo,
+) {
     let program = ctx.program;
     let known = flow::Known::of_program(program);
     for f in program.features() {
@@ -309,7 +315,7 @@ fn check_unit_bodies(ctx: &mut Ctx, results: &BTreeMap<String, Ty>, info: &mut T
         rules::check_rules(ctx, &info.expr_types, &t.body);
         mutation::check_mutation(ctx, &[], &t.body);
     }
-    walking::check_walking(ctx);
+    walking::check_walking(ctx, graph);
     saving::check_saving(ctx);
 }
 

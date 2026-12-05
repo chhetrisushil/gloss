@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::resolve::What;
 use super::{Ctx, similar};
-use crate::ast::program::{Item, Program};
+use crate::ast::program::{FeatureDecl, Item, Program};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{ExprKind, ItemType, Type};
@@ -159,7 +159,7 @@ pub fn check_program(ctx: &mut Ctx) {
     file_references(ctx);
     if ctx.current == 0 {
         start_rules(ctx);
-    } else if let Some(f) = ctx.program.features().find(|f| f.name == "start") {
+    } else if let Some(f) = start_of(ctx.program) {
         let msg = "feature start belongs in the main file";
         ctx.diags.push(ctx.error(f.line, msg));
     }
@@ -175,8 +175,13 @@ pub fn check_program(ctx: &mut Ctx) {
     flat_tables(ctx);
 }
 
+/// The feature `start` of a file, if it has one.
+fn start_of(program: &Program) -> Option<&FeatureDecl> {
+    program.features().find(|f| f.name == "start")
+}
+
 fn start_rules(ctx: &mut Ctx) {
-    match ctx.program.features().find(|f| f.name == "start") {
+    match start_of(ctx.program) {
         None => ctx.diags.push(Diagnostic::program(
             "This program has no feature start, so it has nowhere to begin",
         )),
@@ -1127,6 +1132,37 @@ mod tests {
     }
 
     #[test]
+    fn a_message_in_a_third_file_names_a_record_of_another_file() {
+        // here is b.gloss: neither the main file nor the file of the record.
+        let main = "use \"b.gloss\"\nfeature start\n  show 1\n";
+        let a = "record Expense\n  tags as list of text\n";
+        let b = "use \"a.gloss\"\ntable t of Expense of a.gloss in \"t.csv\"\n";
+        let got = files(main, &[("a.gloss", a), ("b.gloss", b)]);
+        let got: Vec<&String> = got.iter().filter(|d| !d.contains("warning")).collect();
+        assert_eq!(
+            got,
+            [
+                "b.gloss line 2: table t of Expense of a.gloss in \"t.csv\". t cannot be a table: tags of Expense of a.gloss is a list, and a table file holds only numbers, text and truth. Keep t in a list instead."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_stays_flat_through_a_record_field_into_a_third_file() {
+        let main =
+            "use \"a.gloss\"\ntable t of Order of a.gloss in \"t.csv\"\nfeature start\n  show 1\n";
+        let a = "use \"c.gloss\"\nrecord Order\n  owner as Person of c.gloss\n";
+        let c = "record Person\n  name as text\n";
+        let got = files(main, &[("a.gloss", a), ("c.gloss", c)]);
+        assert_eq!(
+            got,
+            [
+                "line 2: table t of Order of a.gloss in \"t.csv\". t cannot be a table: owner of Order of a.gloss is a record, and a table file holds only numbers, text and truth. Keep t in a list instead."
+            ]
+        );
+    }
+
+    #[test]
     fn tables_stay_flat() {
         let p = |field: &str| {
             let rec = format!("record Line\n  n as number\nrecord Order\n  {field}\n");
@@ -1232,8 +1268,9 @@ mod tests {
     fn a_used_file_with_start_still_errors_when_used() {
         let a = "feature go\n  show 1\nfeature start\n  run go\n";
         let folder = crate::program::folder::MemFolder::new(&[]);
+        // Here a.gloss is the main file, so its start is the program's own start.
         let (ds, checked) = crate::check_files("a.gloss", a, &folder);
-        assert!(ds.is_empty(), "{ds:?}");
+        assert!(ds.is_empty(), "a.gloss as the main file: {ds:?}");
         assert!(checked.is_some());
         let main = "use \"a.gloss\"\nfeature start\n  run go of a.gloss\n";
         assert_eq!(
