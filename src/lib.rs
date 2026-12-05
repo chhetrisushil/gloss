@@ -62,8 +62,7 @@ pub fn check_source(text: &str) -> Vec<Diagnostic> {
 
 /// A program that checked without errors, ready to build.
 pub struct Checked {
-    program: Program,
-    src: Source,
+    loaded: program::load::Loaded,
     /// The source as written, for the flowcharts, which label a node with each line of a
     /// statement continued over several lines.
     written: Source,
@@ -73,17 +72,21 @@ pub struct Checked {
 impl Checked {
     /// The checked program, for the narrator.
     pub fn program(&self) -> &Program {
-        &self.program
+        &self.loaded.units[0].program
+    }
+
+    fn src(&self) -> &Source {
+        &self.loaded.units[0].src
     }
 
     /// The table files this program can touch, as a person approves them at build time.
     pub fn permissions(&self) -> Vec<permissions::Entry> {
-        permissions::list(&self.program)
+        permissions::list(self.program())
     }
 
     /// Lowers and encodes the program as an x86-64 Linux executable.
     pub fn executable(&self) -> Result<Vec<u8>, Diagnostic> {
-        let module = lower::lower(&self.program, &self.types, &self.src)?;
+        let module = lower::lower(self.program(), &self.types, self.src())?;
         target::x86_64_linux()
             .executable(&module)
             .map_err(Diagnostic::program)
@@ -100,7 +103,7 @@ impl Checked {
 
     /// The program `test_executable` encodes, before encoding.
     pub fn test_module(&self) -> Result<ir::Module, Diagnostic> {
-        lower::lower_tests(&self.program, &self.types, &self.src)
+        lower::lower_tests(self.program(), &self.types, self.src())
     }
 
     /// Lowers and encodes the executable `gloss trace` runs.
@@ -113,18 +116,18 @@ impl Checked {
 
     /// The program `trace_executable` encodes, before encoding.
     pub fn trace_module(&self) -> Result<ir::Module, Diagnostic> {
-        lower::lower_trace(&self.program, &self.types, &self.src)
+        lower::lower_trace(self.program(), &self.types, self.src())
     }
 
     /// The listing `gloss explain` prints for the program, named `name`.
     pub fn explanation(&self, name: &str) -> Result<String, Diagnostic> {
-        let (module, notes) = lower::lower_explained(&self.program, &self.types, &self.src)?;
+        let (module, notes) = lower::lower_explained(self.program(), &self.types, self.src())?;
         let routines = target::x86_64_linux()
             .listing(&module)
             .map_err(Diagnostic::program)?;
         Ok(explain::listing(
             name,
-            &self.src,
+            self.src(),
             &self.types,
             &notes,
             &routines,
@@ -135,18 +138,18 @@ impl Checked {
     /// The flowcharts `gloss flowchart` writes for the program, named `name`: a file name and
     /// the SVG for each feature, in source order.
     pub fn flowcharts(&self, name: &str) -> Vec<(String, String)> {
-        flowchart::charts(&self.program, &self.written, &self.types, name)
+        flowchart::charts(self.program(), &self.written, &self.types, name)
     }
 
     /// The flowcharts of the step page, named `name`: one per feature, in source order, each box
     /// tagged with its source line.
     pub fn step_charts(&self, name: &str) -> Vec<flowchart::StepChart> {
-        flowchart::step_charts(&self.program, &self.written, &self.types, name)
+        flowchart::step_charts(self.program(), &self.written, &self.types, name)
     }
 
     /// The text-art flowcharts of the terminal step view: one per feature, in source order.
     pub fn text_charts(&self) -> Vec<flowchart::TextChart> {
-        flowchart::text_charts(&self.program, &self.written, &self.types)
+        flowchart::text_charts(self.program(), &self.written, &self.types)
     }
 
     /// The step page of `timeline`, named `name`: one self-contained HTML file.
@@ -161,31 +164,41 @@ impl Checked {
 
     /// The steps of a trace of this program.
     pub fn timeline(&self, trace: &str) -> Result<step::Timeline, step::StepError> {
-        step::Timeline::build(&self.program, &self.written, trace)
+        step::Timeline::build(self.program(), &self.written, trace)
     }
 
     /// How many tests the program has.
     pub fn test_count(&self) -> usize {
-        self.program.tests().count()
+        self.program().tests().count()
     }
 }
 
 /// Parses and checks a program once: the diagnostics, and the program when none is an error.
 pub fn check_program(text: &str) -> (Vec<Diagnostic>, Option<Checked>) {
-    let written = Source::new(text);
-    let (program, src) = match front_end(&written) {
-        Ok(parsed) => parsed,
-        Err(d) => return (vec![d], None),
+    check_files("main.gloss", text, &program::folder::MemFolder::new(&[]))
+}
+
+/// Loads the main file `text`, named `main_name`, and the files it uses from `folder`, then
+/// checks them all. Load errors come back as diagnostics, like check errors.
+pub fn check_files(
+    main_name: &str,
+    text: &str,
+    folder: &dyn program::folder::Folder,
+) -> (Vec<Diagnostic>, Option<Checked>) {
+    let (mut diagnostics, loaded) = program::load::load(main_name, text, folder);
+    let Some(loaded) = loaded else {
+        return (diagnostics, None);
     };
-    let checked = check::check(&program, &src);
-    let clean = !checked.diagnostics.iter().any(Diagnostic::is_error);
+    let checked = check::check_units(&loaded);
+    diagnostics.extend(checked.diagnostics);
+    diag::sort(&mut diagnostics);
+    let clean = !diagnostics.iter().any(Diagnostic::is_error);
     let built = checked.types.filter(|_| clean).map(|types| Checked {
-        program,
-        src,
-        written,
+        loaded,
+        written: Source::new(text),
         types,
     });
-    (checked.diagnostics, built)
+    (diagnostics, built)
 }
 
 /// Checks, lowers and encodes a program as an x86-64 Linux executable. A program with an
@@ -225,6 +238,22 @@ mod tests {
         let svg = &checked.unwrap().flowcharts("x.gloss")[0].1;
         assert!(svg.contains(">show 1,</text>"), "{svg}");
         assert!(svg.contains(">2</text>"), "{svg}");
+    }
+
+    #[test]
+    fn check_files_reads_a_used_file_and_reports_a_load_error_as_a_diagnostic() {
+        use crate::program::folder::MemFolder;
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let (ds, _) = super::check_files("main.gloss", main, &MemFolder::new(&[]));
+        assert_eq!(ds.len(), 1);
+        assert_eq!(
+            ds[0].render(),
+            "line 1: use \"a.gloss\". \"a.gloss\" not found in the program's folder."
+        );
+        let folder = MemFolder::new(&[("a.gloss", "feature f\n  show 1\n")]);
+        let (ds, checked) = super::check_files("main.gloss", main, &folder);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        assert!(checked.is_none());
     }
 
     #[test]

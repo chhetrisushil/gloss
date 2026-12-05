@@ -10,7 +10,7 @@ use crate::target::listing::{Item, Ref};
 fn module(src: &str) -> Module {
     let (_, checked) = crate::check_program(src);
     let c = checked.unwrap();
-    crate::lower::lower(&c.program, &c.types, &c.src).unwrap()
+    crate::lower::lower(c.program(), &c.types, c.src()).unwrap()
 }
 
 #[test]

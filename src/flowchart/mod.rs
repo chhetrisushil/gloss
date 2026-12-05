@@ -188,6 +188,6 @@ mod tests {
             g.nodes.last().unwrap().line
         };
         assert_eq!(end(&checked.written), 3);
-        assert_eq!(end(&checked.src), 2, "the joined source ends it early");
+        assert_eq!(end(checked.src()), 2, "the joined source ends it early");
     }
 }
