@@ -120,6 +120,7 @@ fn shell_word(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::Command;
     use crate::permissions::Access;
     use std::path::PathBuf;
 
@@ -175,11 +176,11 @@ mod tests {
     }
 
     fn approve_in(dir: &Path, files: &[&str], flags: &[&str], prompt: &mut Fake) -> Ran {
-        approve_as("Build", dir, files, flags, prompt)
+        approve_as(Command::Build, dir, files, flags, prompt)
     }
 
     fn approve_as(
-        command: &'static str,
+        command: Command,
         dir: &Path,
         files: &[&str],
         flags: &[&str],
@@ -284,7 +285,13 @@ mod tests {
     #[test]
     fn the_refusal_names_the_command_that_was_run() {
         let dir = folder();
-        let ran = approve_as("Trace", &dir, &["a.csv"], &[], &mut Fake::new(false, None));
+        let ran = approve_as(
+            Command::Trace,
+            &dir,
+            &["a.csv"],
+            &[],
+            &mut Fake::new(false, None),
+        );
         assert_eq!(ran.result, Err(4));
         assert_eq!(
             ran.err,

@@ -1463,6 +1463,40 @@ fn tests_of_every_file_run_and_a_failing_one_fails_the_run() {
     assert!(out.ends_with("\n2 passed, 1 failed\n"), "{out}");
 }
 
+/// The program's folder is the one the named file is in, so a link to the main file finds the
+/// used files beside the link, not beside the file it points to.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_main_file_reads_used_files_beside_the_link() {
+    let beside_link = temp_named("multilinkdir", "r.gloss", USED);
+    let real = temp_named("multilinkreal", "main.gloss", USING);
+    let link = beside_link.with_file_name("main.gloss");
+    std::os::unix::fs::symlink(&*real, &link).unwrap();
+    assert!(!real.with_file_name("r.gloss").exists());
+    let (code, out, err) = gloss(&["build", link.to_str().unwrap()]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "Built main\n", ""));
+}
+
+#[test]
+fn a_relative_path_with_a_folder_reads_used_files_from_that_folder() {
+    let p = two_files("multirelative", USING, USED);
+    let dir = p.parent().unwrap();
+    let arg = format!("{}/main.gloss", dir.file_name().unwrap().to_str().unwrap());
+    let o = Command::new(env!("CARGO_BIN_EXE_gloss"))
+        .args(["build", &arg])
+        .current_dir(dir.parent().unwrap())
+        .output()
+        .unwrap();
+    let (out, err) = (
+        String::from_utf8(o.stdout).unwrap(),
+        String::from_utf8(o.stderr).unwrap(),
+    );
+    assert_eq!(
+        (o.status.code(), out.as_str(), err.as_str()),
+        (Some(0), "Built main\n", "")
+    );
+}
+
 #[test]
 fn a_bare_file_name_means_the_current_folder() {
     let p = two_files("multicwd", USING, USED);
