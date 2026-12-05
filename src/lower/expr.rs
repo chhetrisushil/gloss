@@ -133,9 +133,12 @@ impl Lowerer<'_> {
             ExprKind::BuildRecord { record, fields, .. } => self.build_record(record, fields),
             ExprKind::FieldOf { field, of } => self.field_of(field, of),
             ExprKind::Call {
-                feature, inputs, ..
-            } => self.feature_call(feature, inputs),
+                feature,
+                file,
+                inputs,
+            } => self.feature_call(feature, file.as_deref(), inputs),
             ExprKind::Name(name) => self.name(e, name),
+            ExprKind::InFile { name, file } => self.in_file(e, name, file),
             ExprKind::Negate(inner) => {
                 self.expr(inner)?;
                 let range = self.out_of_range(&print::expr(e));
@@ -216,6 +219,19 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// A bare `NAME of FILE`: a feature with no inputs, which runs, or a table.
+    fn in_file(&mut self, e: &Expr, name: &str, file: &str) -> Result<(), Diagnostic> {
+        let there = &self.cx.units[self.cx.unit_in(Some(file))].program;
+        if there.features().any(|f| f.name == name) {
+            return self.feature_call(name, Some(file), &[]);
+        }
+        Err(Diagnostic::error(
+            self.src,
+            e.line,
+            "this compiler cannot build this expression yet",
+        ))
+    }
+
     fn name(&mut self, e: &Expr, name: &str) -> Result<(), Diagnostic> {
         match self.types.names.get(&e.id) {
             Some(NameKind::Variable | NameKind::LoopVariable) => {
@@ -242,7 +258,7 @@ impl Lowerer<'_> {
                 self.load_table(index);
                 Ok(())
             }
-            Some(NameKind::FeatureCall) => self.feature_call(name, &[]),
+            Some(NameKind::FeatureCall) => self.feature_call(name, None, &[]),
             _ => Err(Diagnostic::error(
                 self.src,
                 e.line,
@@ -256,7 +272,12 @@ impl Lowerer<'_> {
     /// A trace build evaluates the inputs into hidden slots first, so no user code runs while
     /// the `enter` event is open, and writes `enter` after the stack check (failure 10 writes
     /// none) and `leave` after the call.
-    pub fn feature_call(&mut self, feature: &str, inputs: &[Expr]) -> Result<(), Diagnostic> {
+    pub fn feature_call(
+        &mut self,
+        feature: &str,
+        file: Option<&str>,
+        inputs: &[Expr],
+    ) -> Result<(), Diagnostic> {
         let mut held = Vec::new();
         for input in inputs {
             self.expr(input)?;
@@ -281,7 +302,8 @@ impl Lowerer<'_> {
         if self.mode == Mode::Trace {
             self.enter_event(feature, &held);
         }
-        self.emit(Inst::Call(super::function_name(feature)));
+        let key = self.cx.feature_key(feature, file);
+        self.emit(Inst::Call(super::function_name(&key)));
         self.restore_line();
         if self.mode == Mode::Trace {
             self.leave_event(feature);

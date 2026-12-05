@@ -125,10 +125,12 @@ impl Lowerer<'_> {
                 Ok(())
             }
             StmtKind::Run {
-                feature, inputs, ..
+                feature,
+                file,
+                inputs,
             } => {
                 self.mark_line(s.line);
-                self.feature_call(feature, inputs)
+                self.feature_call(feature, file.as_deref(), inputs)
             }
             StmtKind::Skip | StmtKind::Stop => {
                 let (skip, stop) = *self.loops.last().expect("skip and stop sit inside a loop");

@@ -1371,11 +1371,7 @@ fn two_files(tag: &str, main: &str, used: &str) -> TempFile {
 fn build_reads_used_files() {
     let p = two_files("multibuild", USING, USED);
     let (code, out, err) = gloss(&["build", p.to_str().unwrap()]);
-    // Lowering does not handle several files yet (X4); the next task turns this into `Built main`.
-    assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (3, "", "programs in several files are not built yet.\n")
-    );
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "Built main\n", ""));
 }
 
 #[test]

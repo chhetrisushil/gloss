@@ -102,8 +102,7 @@ impl Checked {
 
     /// Lowers and encodes the program as an x86-64 Linux executable.
     pub fn executable(&self) -> Result<Vec<u8>, Diagnostic> {
-        self.several_files()?;
-        let module = lower::lower(self.program(), &self.types, self.src())?;
+        let module = lower::lower_units(&self.loaded, &self.types)?;
         target::x86_64_linux()
             .executable(&module)
             .map_err(Diagnostic::program)
