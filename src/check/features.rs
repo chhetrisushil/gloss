@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::expr::{report, ty_of};
+use super::expr::report;
 use super::uses::{self, Exits};
 use super::{Ctx, FeatureInfo, Ty, order, stmt};
 use crate::ast::program::FeatureDecl;
@@ -10,10 +10,10 @@ use crate::ast::{Expr, ExprKind, Line, print};
 use crate::program::key;
 
 /// The declared inputs of a feature with their types.
-pub fn inputs_of(f: &FeatureDecl) -> Vec<(String, Ty)> {
+pub fn inputs_of(ctx: &Ctx, f: &FeatureDecl) -> Vec<(String, Ty)> {
     f.needs
         .iter()
-        .map(|n| (n.name.clone(), ty_of(&n.ty)))
+        .map(|n| (n.name.clone(), ctx.ty_here(&n.ty)))
         .collect()
 }
 
@@ -72,7 +72,7 @@ pub fn infer_results(ctx: &mut Ctx) -> BTreeMap<String, Ty> {
                 let (u, f) = features[i];
                 ctx.set_current(u);
                 let kept = ctx.diags.len();
-                let inputs = inputs_of(f);
+                let inputs = inputs_of(ctx, f);
                 let checked =
                     stmt::check_body(ctx, &results, &inputs, &f.body, false, &mut Vec::new());
                 ctx.diags.truncate(kept);

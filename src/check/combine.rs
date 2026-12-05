@@ -175,8 +175,10 @@ pub fn call_type(
         );
         return report_at(ctx, line, msg, None);
     }
+    // The input types are written in the file of the feature.
+    let unit = ctx.feature_by_key(&key).map_or(ctx.current, |(u, _)| u);
     for (input, (arg, got)) in decl.needs.iter().zip(args) {
-        let want = ty_of(&input.ty);
+        let want = ctx.ty_in(unit, &input.ty);
         if *got != Ty::Error && !fits(got, &want) {
             let msg = if *got == Ty::NothingLit {
                 let name = &input.name;
@@ -267,7 +269,7 @@ pub fn record_type(
         return if unknown {
             Ty::Error
         } else {
-            Ty::Record(record.to_string())
+            Ty::Record(ctx.own_key(record))
         };
     }
     let verb = if missing.len() == 1 { "is" } else { "are" };
