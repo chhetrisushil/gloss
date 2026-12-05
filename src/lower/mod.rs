@@ -234,11 +234,22 @@ impl Lowerer<'_> {
         self.store_line();
     }
 
+    /// The current line as the runtime is given it (P16): packed with the index of the file
+    /// being lowered, which the main file's lines leave as they are.
+    pub fn line_const(&self) -> i64 {
+        self.pack(self.line)
+    }
+
+    /// `line` of the file being lowered, packed as `line_const` does.
+    pub fn pack(&self, line: u32) -> i64 {
+        ((self.cx.unit as i64) << 20) | i64::from(line)
+    }
+
     /// In a test build, stores the line being lowered in the test state (see `mark_line`).
     fn store_line(&mut self) {
         match self.mode {
             Mode::Test => {
-                self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+                self.emit(Inst::Const(Reg::A, self.line_const()));
                 self.emit(Inst::AddressOf(Reg::B, Data::Global(Global::TestState)));
                 self.emit(Inst::Store {
                     base: Reg::B,

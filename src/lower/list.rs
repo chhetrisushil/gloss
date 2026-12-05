@@ -68,7 +68,7 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("show_value");
     }
@@ -78,7 +78,7 @@ impl Lowerer<'_> {
         let head = self.new_temp();
         self.emit(Inst::Const(Reg::A, items.len().max(MIN_ROOM) as i64));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("list_new");
         self.emit(Inst::StoreSlot(head, Reg::A));
@@ -327,7 +327,7 @@ impl Lowerer<'_> {
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::LoadSlot(Reg::A, item));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("list_push");
         if self.mode == Mode::Trace {

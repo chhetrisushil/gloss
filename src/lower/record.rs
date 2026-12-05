@@ -123,7 +123,7 @@ impl<'a> Lowerer<'a> {
         let size = 8 * self.record_decl(record).1.fields().count();
         self.emit(Inst::Const(Reg::A, size as i64));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("alloc");
         self.emit(Inst::StoreSlot(block, Reg::A));
@@ -165,7 +165,7 @@ impl<'a> Lowerer<'a> {
         self.emit(Inst::Push(Reg::A));
         self.emit(Inst::AddressOf(Reg::A, Data::Desc(desc)));
         self.emit(Inst::Push(Reg::A));
-        self.emit(Inst::Const(Reg::A, i64::from(self.line)));
+        self.emit(Inst::Const(Reg::A, self.line_const()));
         self.emit(Inst::Push(Reg::A));
         self.call("show_value");
     }
