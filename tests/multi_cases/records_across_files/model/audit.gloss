@@ -1,0 +1,7 @@
+use "model/expense.gloss"
+
+feature average
+  needs es as list of Expense of model/expense.gloss
+  set n to count of es
+  set sum to total of model/expense.gloss with es
+  give sum / n
