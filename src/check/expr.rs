@@ -341,7 +341,11 @@ fn name_type(ctx: &mut Ctx, env: &Env, e: &Expr, name: &str) -> Ty {
     if let Some(f) = ctx.feature(name) {
         if f.needs.is_empty() {
             ctx.names.insert(e.id, NameKind::FeatureCall);
-            let ty = env.results.get(&f.name).cloned().unwrap_or(Ty::Error);
+            let ty = env
+                .results
+                .get(&ctx.own_key(&f.name))
+                .cloned()
+                .unwrap_or(Ty::Error);
             ctx.pending += usize::from(ty == Ty::Error);
             return features::as_value(ctx, e, name, ty);
         }

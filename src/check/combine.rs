@@ -194,7 +194,7 @@ pub fn call_type(
             ctx.mark_boxed(arg, got, &want);
         }
     }
-    match results.get(feature) {
+    match results.get(&ctx.own_key(feature)) {
         Some(ty) => {
             ctx.pending += usize::from(*ty == Ty::Error);
             ty.clone()

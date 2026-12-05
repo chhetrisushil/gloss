@@ -21,6 +21,7 @@ use crate::ast::program::{FeatureDecl, Program};
 use crate::ast::{Expr, ExprId};
 use crate::diag::{self, Diagnostic};
 use crate::program::load::{Loaded, Unit};
+use crate::program::{key, shown};
 use crate::source::Source;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +198,16 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The key of `name` in the current file.
+    pub fn own_key(&self, name: &str) -> String {
+        key(self.path(), name)
+    }
+
+    /// A key as a message in the current file shows it: `NAME of PATH` in another file.
+    pub fn shown(&self, key: &str) -> String {
+        shown(key, self.path(), self.main_name)
+    }
+
     /// The first feature declared with this name.
     pub fn feature(&self, name: &str) -> Option<&'a FeatureDecl> {
         self.features.get(name).copied()
@@ -267,7 +278,7 @@ fn check_bodies(ctx: &mut Ctx) -> TypeInfo {
         flow::check_flow(ctx, &known, &inputs, &f.body);
         rules::check_rules(ctx, &info.expr_types, &f.body);
         mutation::check_mutation(ctx, &inputs, &f.body);
-        info.features.insert(f.name.clone(), checked);
+        info.features.insert(ctx.own_key(&f.name), checked);
     }
     for t in program.tests() {
         let checked = stmt::check_body(ctx, &results, &[], &t.body, true, &mut info.expr_types);
