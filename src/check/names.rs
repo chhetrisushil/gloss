@@ -159,6 +159,9 @@ pub fn check_program(ctx: &mut Ctx) {
     file_references(ctx);
     if ctx.current == 0 {
         start_rules(ctx);
+    } else if let Some(f) = ctx.program.features().find(|f| f.name == "start") {
+        let msg = "feature start belongs in the main file";
+        ctx.diags.push(ctx.error(f.line, msg));
     }
     program_names(ctx);
     fields(ctx);
@@ -1203,6 +1206,45 @@ mod tests {
         assert!(
             d.iter()
                 .all(|m| m.contains("There is no record named Itme. Did you mean Item?"))
+        );
+    }
+
+    #[test]
+    fn feature_start_outside_the_main_file_is_an_error() {
+        let main = "use \"a.gloss\"\nfeature start\n  run go of a.gloss\n";
+        let a = "feature go\n  show 1\nfeature start\n  show 2\n";
+        assert_eq!(
+            files(main, &[("a.gloss", a)]),
+            ["a.gloss line 3: feature start. feature start belongs in the main file."]
+        );
+    }
+
+    #[test]
+    fn the_main_file_still_needs_start() {
+        let main = "use \"a.gloss\"\nfeature f\n  run go of a.gloss\n";
+        assert_eq!(
+            files(main, &[("a.gloss", "feature go\n  show 1\n")]),
+            ["This program has no feature start, so it has nowhere to begin."]
+        );
+    }
+
+    #[test]
+    fn a_used_file_with_start_still_errors_when_used() {
+        let a = "feature go\n  show 1\nfeature start\n  run go\n";
+        let folder = crate::program::folder::MemFolder::new(&[]);
+        let (ds, checked) = crate::check_files("a.gloss", a, &folder);
+        assert!(ds.is_empty(), "{ds:?}");
+        assert!(checked.is_some());
+        let main = "use \"a.gloss\"\nfeature start\n  run go of a.gloss\n";
+        assert_eq!(
+            files(main, &[("a.gloss", a)]),
+            ["a.gloss line 3: feature start. feature start belongs in the main file."]
+        );
+        // A needs line or a give in that start adds nothing to the one message.
+        let a = "feature go\n  show 1\nfeature start\n  needs n as number\n  give n\n";
+        assert_eq!(
+            files(main, &[("a.gloss", a)]),
+            ["a.gloss line 3: feature start. feature start belongs in the main file."]
         );
     }
 }
