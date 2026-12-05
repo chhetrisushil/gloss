@@ -64,7 +64,8 @@ pub fn run_loop<T: Terminal + ?Sized>(
                         idle = 0;
                         let now = window(term);
                         redraw = now != shown;
-                        seen = Some(now);
+                        // Kept only for this redraw: any later redraw asks again (P5).
+                        seen = redraw.then_some(now);
                     }
                 }
             },
@@ -169,8 +170,8 @@ mod tests {
         assert!(written(&t).contains("\x1b[24;1H"));
     }
 
-    /// A size that changes after the first question.
-    struct Resizing(FakeTerminal, usize);
+    /// A size that changes after the first `.2` questions (80x24, then 120x40).
+    struct Resizing(FakeTerminal, usize, usize);
 
     impl Terminal for Resizing {
         fn is_terminal(&self) -> bool {
@@ -187,7 +188,11 @@ mod tests {
         }
         fn size(&mut self) -> Option<(usize, usize)> {
             self.1 += 1;
-            Some(if self.1 == 1 { (80, 24) } else { (120, 40) })
+            Some(if self.1 <= self.2 {
+                (80, 24)
+            } else {
+                (120, 40)
+            })
         }
         fn read(&mut self, b: &mut [u8]) -> Result<Read, String> {
             self.0.read(b)
@@ -209,6 +214,7 @@ mod tests {
         let mut t = Resizing(
             FakeTerminal::new().with_input(vec![bytes("n"), bytes("q")]),
             0,
+            1,
         );
         run_loop(&mut t, &mut viewer(), true).unwrap();
         let out = written(&t.0);
@@ -221,7 +227,7 @@ mod tests {
         let frames = |timeouts: usize| {
             let mut input: Vec<Input> = (0..timeouts).map(|_| Input::Timeout).collect();
             input.push(bytes("q"));
-            let mut t = Resizing(FakeTerminal::new().with_input(input), 0);
+            let mut t = Resizing(FakeTerminal::new().with_input(input), 0, 1);
             run_loop(&mut t, &mut viewer(), true).unwrap();
             (written(&t.0).matches("\x1b[1;1H").count(), t.1)
         };
@@ -232,6 +238,25 @@ mod tests {
         assert_eq!(frames(19), (2, 2));
         // The twentieth asks again: the size is the same, so no redraw.
         assert_eq!(frames(20), (2, 3));
+    }
+
+    #[test]
+    fn a_key_redraw_after_an_unchanged_idle_check_asks_the_size_again() {
+        // The idle check (10th timeout) sees the same 80x24; the window then grows, and the
+        // redraw for `n` must ask again (P5) rather than reuse the idle check's answer.
+        let mut input: Vec<Input> = (0..10).map(|_| Input::Timeout).collect();
+        input.push(bytes("n"));
+        input.push(bytes("q"));
+        let mut t = Resizing(FakeTerminal::new().with_input(input), 0, 2);
+        run_loop(&mut t, &mut viewer(), true).unwrap();
+        assert_eq!(
+            t.1, 3,
+            "the first draw, the idle check and the key redraw each ask"
+        );
+        assert!(
+            written(&t.0).contains("\x1b[40;1H"),
+            "the key redraw uses the new size"
+        );
     }
 
     #[test]
