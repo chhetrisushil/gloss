@@ -22,6 +22,10 @@ impl Kind {
 }
 
 pub fn check_program(ctx: &mut Ctx) {
+    for u in &ctx.program.uses {
+        let msg = "programs in several files are not built yet";
+        ctx.diags.push(Diagnostic::error(ctx.src, u.line, msg));
+    }
     start_rules(ctx);
     program_names(ctx);
     fields(ctx);
@@ -365,6 +369,15 @@ mod tests {
                 "line 2: next as Cll or nothing. There is no record named Cll. Did you mean Cell?",
                 "line 3: rows as list of Missing. There is no record named Missing.",
             ]
+        );
+    }
+
+    #[test]
+    fn a_use_line_is_not_built_yet() {
+        let p = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        assert_eq!(
+            diags(p),
+            ["line 1: use \"a.gloss\". programs in several files are not built yet."]
         );
     }
 

@@ -16,7 +16,16 @@ pub fn format_program(program: &Program) -> String {
     let program = &rewrite::rewrite(program);
     let mut lines: Vec<String> = Vec::new();
     let mut attached = false;
-    for item in &program.items {
+    for (i, item) in program.items.iter().enumerate() {
+        if i == program.leading && !program.uses.is_empty() {
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            for u in &program.uses {
+                lines.push(format!("use \"{}\"", u.path.replace('"', "\"\"")));
+            }
+            attached = false;
+        }
         if !lines.is_empty() && !attached {
             lines.push(String::new());
         }
@@ -71,12 +80,10 @@ fn shape(program: &Program) -> String {
         }
         Item::Test(t) => format!("test {:?} {}", t.title, body(&t.body)),
     };
-    program
-        .items
-        .iter()
-        .map(item)
-        .collect::<Vec<_>>()
-        .join("\n")
+    let uses = program.uses.iter().map(|u| format!("use {:?}", u.path));
+    let items = program.items.iter().map(item);
+    let all: Vec<String> = uses.chain(items).collect();
+    format!("{}\n{}", program.leading, all.join("\n"))
 }
 
 fn item_lines(item: &Item) -> Vec<String> {
@@ -134,10 +141,38 @@ fn item_lines(item: &Item) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::shape;
     use crate::testing::expenses;
 
     fn fmt(s: &str) -> String {
         crate::format_source(s).unwrap()
+    }
+
+    #[test]
+    fn format_keeps_use_lines_first_with_one_blank_line_after() {
+        let out = fmt("use  \"a.gloss\"\nuse \"b/c.gloss\"\n\n\nfeature start\n  show 1\n");
+        assert_eq!(
+            out,
+            "use \"a.gloss\"\nuse \"b/c.gloss\"\n\nfeature start\n  show 1\n"
+        );
+        assert_eq!(fmt(&out), out);
+    }
+
+    #[test]
+    fn format_keeps_a_leading_note_above_the_use_lines() {
+        let out = fmt("note top\nuse \"a.gloss\"\nfeature start\n  show 1\n");
+        assert_eq!(
+            out,
+            "note top\n\nuse \"a.gloss\"\n\nfeature start\n  show 1\n"
+        );
+        assert_eq!(fmt(&out), out);
+    }
+
+    #[test]
+    fn shape_sees_use_paths() {
+        let a = parsed("use \"a.gloss\"\nfeature start\n  show 1\n");
+        let b = parsed("use \"b.gloss\"\nfeature start\n  show 1\n");
+        assert_ne!(shape(&a), shape(&b));
     }
 
     #[test]

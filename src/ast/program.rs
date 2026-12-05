@@ -3,7 +3,17 @@ use super::{Line, Type};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
+    /// The `use` lines, in order.
+    pub uses: Vec<UseDecl>,
+    /// How many items (notes) came before the first `use` line; 0 when there are no uses.
+    pub leading: usize,
     pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UseDecl {
+    pub line: Line,
+    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,7 +172,11 @@ mod tests {
             Item::Test(test),
             Item::Table(table),
         ];
-        let program = Program { items };
+        let program = Program {
+            uses: Vec::new(),
+            leading: 0,
+            items,
+        };
         assert_eq!(program.records().count(), 1);
         assert_eq!(program.tables().next().unwrap().path, "s.csv");
         assert_eq!(program.features().next().unwrap().name, "f");
