@@ -42,15 +42,14 @@ fn start_failing(s: &mut Asm) {
 }
 
 /// `fail_begin(line, code)`: `line <line>: failure <code>: ` into the failure text.
-fn fail_begin() -> Function {
+pub(super) fn fail_begin(multi: bool) -> Function {
     let mut s = Asm::default();
     start_failing(&mut s);
-    for (text, number) in [(super::LINE, 1), (super::FAILURE, 2)] {
-        s.push_text(text);
-        s.call("err_text");
-        s.push_arg(number);
-        s.call("err_int");
-    }
+    super::files::put_line(&mut s, 1, multi);
+    s.push_text(super::FAILURE);
+    s.call("err_text");
+    s.push_arg(2);
+    s.call("err_int");
     s.push_text(super::COLON);
     s.call("err_text");
     s.finish("fail_begin", 2, 0)
@@ -101,14 +100,11 @@ fn test_fail() -> Function {
 }
 
 /// `test_expect(line, source)`: fails with `line <line>: expect <source>`.
-fn test_expect() -> Function {
+pub(super) fn test_expect(multi: bool) -> Function {
     let mut s = Asm::default();
     // Flush first (R3), so what `show` left pending is shown before anything fails.
     s.call("flush");
-    s.push_text(super::LINE);
-    s.call("err_text");
-    s.push_arg(1);
-    s.call("err_int");
+    super::files::put_line(&mut s, 1, multi);
     s.push_text(super::COLON);
     s.call("err_text");
     s.push_text(super::EXPECT);
@@ -143,7 +139,7 @@ fn test_input() -> Function {
 /// `test_ask_fail(line, given, asked)`: fails with `the test gave <given> answer[s] but line
 /// <line> asked a <ordinal> question`; `asked` is the number of the question, 1 up. Past the
 /// tenth, ` asked question number <asked>` stands in for the ordinal.
-fn test_ask_fail() -> Function {
+pub(super) fn test_ask_fail(multi: bool) -> Function {
     use super::{ANSWER, ASKED_A, ASKED_NUMBER, BUT_LINE, FIRST_ORDINAL, GAVE, PLURAL_S, QUESTION};
     let mut s = Asm::default();
     let (one, number, done, end) = (s.label(), s.label(), s.label(), s.label());
@@ -160,10 +156,14 @@ fn test_ask_fail() -> Function {
     s.push_text(PLURAL_S);
     s.call("err_text");
     s.i(Mark(one));
-    s.push_text(BUT_LINE);
+    s.push_text(if multi { super::BUT } else { BUT_LINE });
     s.call("err_text");
-    s.push_arg(1);
-    s.call("err_int");
+    if multi {
+        super::files::put_line(&mut s, 1, true);
+    } else {
+        s.push_arg(1);
+        s.call("err_int");
+    }
     s.i(LoadArg(A, 3));
     s.i(Const(B, 10));
     s.jump_if(Gt, number);
@@ -328,12 +328,12 @@ fn shown_list() -> Function {
 pub fn routines() -> Vec<Function> {
     vec![
         write_all(),
-        fail_begin(),
+        fail_begin(false),
         fail_end(),
         test_fail(),
-        test_expect(),
+        test_expect(false),
         test_input(),
-        test_ask_fail(),
+        test_ask_fail(false),
         ask(),
         shown_list(),
     ]

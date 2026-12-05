@@ -59,7 +59,12 @@ pub(super) fn put_line(s: &mut Asm, arg: u32, multi: bool) {
 pub(super) fn multi_routines(backend: Backend) -> Vec<Function> {
     match backend {
         Backend::Real => vec![super::output::fail_begin(true)],
-        Backend::Test | Backend::Trace => Vec::new(),
+        Backend::Test => vec![
+            super::test_backend::fail_begin(true),
+            super::test_backend::test_expect(true),
+            super::test_backend::test_ask_fail(true),
+        ],
+        Backend::Trace => Vec::new(),
     }
 }
 
@@ -84,8 +89,16 @@ mod tests {
     fn run(backend: Backend, body: Vec<Inst>) -> (String, String) {
         let mut m = Module::default();
         m.text(b"boom");
+        m.text(b"t");
         super::add_err_file(&mut m, &["a.gloss", "b.gloss"]);
         let mut code = vec![Enter(0)];
+        if backend == Backend::Test {
+            code.extend([
+                AddressOf(A, Data::Text(1)),
+                Push(A),
+                Call("test_begin".into()),
+            ]);
+        }
         code.extend(body);
         code.extend([Const(A, 0), Push(A), System(Prim::Exit)]);
         let called: Vec<String> = code
@@ -134,5 +147,37 @@ mod tests {
     fn a_failure_in_the_main_file_is_unchanged() {
         let (_, err) = run(Backend::Real, fail(7));
         assert_eq!(err, "line 7: failure 3: boom\n");
+    }
+
+    #[test]
+    fn the_test_backend_names_the_file_of_a_failure() {
+        let (out, _) = run(Backend::Test, fail(packed(1, 4)));
+        assert_eq!(out, "fail  t\n      a.gloss line 4: failure 3: boom\n");
+        let (out, _) = run(Backend::Test, fail(4));
+        assert_eq!(out, "fail  t\n      line 4: failure 3: boom\n");
+    }
+
+    #[test]
+    fn the_test_backend_names_the_file_of_an_expect() {
+        let mut body = push(packed(2, 9));
+        body.extend([
+            AddressOf(A, Data::Text(0)),
+            Push(A),
+            Call("test_expect".into()),
+        ]);
+        let (out, _) = run(Backend::Test, body);
+        assert_eq!(out, "fail  t\n      b.gloss line 9: expect boom\n");
+    }
+
+    #[test]
+    fn the_test_backend_names_the_file_of_a_question() {
+        let mut body = push(packed(1, 2));
+        body.extend(push(0));
+        body.extend(push(1));
+        body.push(Call("test_ask_fail".into()));
+        let (out, _) = run(Backend::Test, body);
+        let want =
+            "fail  t\n      the test gave 0 answers but a.gloss line 2 asked a first question\n";
+        assert_eq!(out, want);
     }
 }
