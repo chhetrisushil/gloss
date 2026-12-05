@@ -16,6 +16,12 @@ pub enum What {
     FeatureOrTable,
 }
 
+/// What a bare `NAME of FILE` names.
+pub enum Named<'a> {
+    Feature(String, &'a FeatureDecl),
+    Table(Ty),
+}
+
 impl What {
     fn noun(self) -> &'static str {
         match self {
@@ -204,10 +210,45 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The key of the record a table of the current file holds.
-    pub fn table_record(&self, t: &TableDecl) -> String {
-        self.record_key(self.current, &t.record, t.record_file.as_deref())
-            .unwrap_or_else(|| self.own_key(&t.record))
+    /// The key of the record a table declared in unit `unit` holds: `None` when its `of FILE`
+    /// is refused or the record is missing there (the reference's own message says so).
+    pub fn table_record(&self, unit: usize, t: &TableDecl) -> Option<String> {
+        self.record_key(unit, &t.record, t.record_file.as_deref())
+    }
+
+    /// The type of the table `t` declared in unit `unit`; `Ty::Error` when its record is unknown.
+    pub fn table_ty(&self, unit: usize, t: &TableDecl) -> Ty {
+        let path = self.units[unit].path.as_deref();
+        match self.table_record(unit, t) {
+            Some(record) => Ty::Table {
+                table: key(path, &t.name),
+                record,
+            },
+            None => Ty::Error,
+        }
+    }
+
+    /// The table `name` as written in the current file, with no `of FILE` or after the checks
+    /// of P11 (reported once). A missing table in the current file gives `None` with no message.
+    pub fn table_of(&mut self, name: &str, file: Option<&str>, line: u32) -> Option<Ty> {
+        let (unit, _) = self.resolve_unit(What::Table, name, file, line)?;
+        let units = self.units;
+        let decl = units[unit].program.tables().find(|t| t.name == name)?;
+        Some(self.table_ty(unit, decl))
+    }
+
+    /// A bare `NAME of FILE`: the feature or the table of that name, after the checks of P11.
+    pub fn named_in(&mut self, name: &str, file: &str, line: u32) -> Option<Named<'a>> {
+        let (unit, key) = self.resolve_unit(What::FeatureOrTable, name, Some(file), line)?;
+        let units = self.units;
+        let program = &units[unit].program;
+        match program.features().find(|f| f.name == name) {
+            Some(f) => Some(Named::Feature(key, f)),
+            None => {
+                let table = program.tables().find(|t| t.name == name)?;
+                Some(Named::Table(self.table_ty(unit, table)))
+            }
+        }
     }
 
     /// The record declared under `wanted`, with the index of its file.

@@ -521,6 +521,45 @@ mod tests {
         );
     }
 
+    const ROWS: &str = "record Expense\n  amount as number\ntable rows of Expense in \"r.csv\"\n";
+
+    #[test]
+    fn count_and_for_each_over_a_table_of_another_file() {
+        let main = "use \"d.gloss\"\nfeature start\n  show count of rows of d.gloss\n  for each e in rows of d.gloss\n    show amount of e + 1\n  set all to rows of d.gloss\n  show count of all\n";
+        assert_eq!(lines(main, &[("d.gloss", ROWS)]), [] as [&str; 0]);
+        let main = "use \"d.gloss\"\nfeature start\n  for each e in rows of d.gloss\n    show e + 1\n  show amount of rows of d.gloss\n";
+        let got = lines(main, &[("d.gloss", ROWS)]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].contains("Expense of d.gloss"), "{got:?}");
+        assert!(got[1].contains("the table rows of d.gloss"), "{got:?}");
+    }
+
+    #[test]
+    fn a_table_of_another_file_is_its_own_type() {
+        let main = "use \"d.gloss\"\nrecord Expense\n  amount as number\ntable rows of Expense in \"m.csv\"\nfeature start\n  for each e in rows of d.gloss\n    show amount of e\n  for each f in rows\n    show amount of f\n";
+        let got = lines(main, &[("d.gloss", ROWS)]);
+        assert_eq!(got, [] as [&str; 0], "{got:?}");
+        let main = "use \"d.gloss\"\nrecord Expense\n  amount as number\ntable rows of Expense in \"m.csv\"\nfeature take\n  needs l as list of Expense\n  show 1\nfeature start\n  run take with rows of d.gloss\n";
+        let got = lines(main, &[("d.gloss", ROWS)]);
+        assert_eq!(
+            got,
+            [
+                "line 9: run take with rows of d.gloss. The input l of take is a list of Expense; rows of d.gloss is the table rows of d.gloss."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_whose_record_is_refused_never_takes_the_local_record_of_that_name() {
+        let main = "record Expense\n  amount as number\ntable rows of Expense of zz.gloss in \"r.csv\"\nfeature start\n  for each e in rows\n    show price of e + 1\n";
+        let got = lines(main, &[]);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].contains("zz.gloss is not used by this file"),
+            "{got:?}"
+        );
+    }
+
     #[test]
     fn a_bare_name_in_one_file_never_finds_the_item_of_another() {
         let both = "record Expense\n  amount as number\nfeature total\n  give 1\n";

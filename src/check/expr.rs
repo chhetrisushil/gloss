@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::narrow::{self, Checked};
-use super::resolve::What;
+use super::resolve::Named;
 use super::{Ctx, NameKind, Ty, combine, features, names, similar};
 use crate::ast::print;
 use crate::ast::program::FeatureDecl;
@@ -134,14 +134,12 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Text(_) => Ty::Text,
         ExprKind::Truth(_) => Ty::Truth,
         ExprKind::Name(name) => name_type(ctx, env, e, name),
-        // Interim: a table, or a record of another file, is reported by `names` until built.
-        ExprKind::InFile { name, file } => {
-            let what = What::FeatureOrTable;
-            match ctx.feature_of(what, name, Some(file), e.line) {
-                Some((key, f)) => feature_value(ctx, env, e, f, &key),
-                None => Ty::Error,
-            }
-        }
+        // A feature with no inputs, or a table, of another file.
+        ExprKind::InFile { name, file } => match ctx.named_in(name, file, e.line) {
+            Some(Named::Feature(key, f)) => feature_value(ctx, env, e, f, &key),
+            Some(Named::Table(ty)) => ty,
+            None => Ty::Error,
+        },
         ExprKind::Nothing(Some(item)) => match declared_item(ctx, e, item) {
             Ty::Error => Ty::Error,
             ty => Ty::Maybe(Box::new(ty)),
@@ -374,10 +372,7 @@ fn name_type(ctx: &mut Ctx, env: &Env, e: &Expr, name: &str) -> Ty {
     }
     if let Some(t) = ctx.program.tables().find(|t| t.name == name) {
         ctx.names.insert(e.id, NameKind::Table);
-        return Ty::Table {
-            table: t.name.clone(),
-            record: ctx.table_record(t),
-        };
+        return ctx.table_ty(ctx.current, t);
     }
     if let Some(f) = ctx.feature(name) {
         return feature_value(ctx, env, e, f, &ctx.own_key(name));
