@@ -10,7 +10,6 @@ use super::{Ctx, FeatureInfo, LoopVar, Ty, similar};
 use crate::ast::print;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{Expr, ExprId, Line};
-use crate::diag::Diagnostic;
 
 /// The state of walking one body: variables in scope and what made them.
 struct Walk<'a, 'b> {
@@ -163,9 +162,8 @@ impl Walk<'_, '_> {
     }
 
     fn error(&mut self, line: Line, problem: String) {
-        self.ctx
-            .diags
-            .push(Diagnostic::error(self.ctx.src, line, problem));
+        let d = self.ctx.error(line, problem);
+        self.ctx.diags.push(d);
     }
 
     /// The type a target names, reporting a root, field or position that does not fit.
@@ -247,7 +245,7 @@ impl Walk<'_, '_> {
     }
 
     fn report(&mut self, line: Line, problem: String, suggest: Option<&str>) -> Ty {
-        let mut d = Diagnostic::error(self.ctx.src, line, problem);
+        let mut d = self.ctx.error(line, problem);
         if let Some(s) = suggest {
             d = d.suggest(s);
         }

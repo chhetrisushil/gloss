@@ -1,7 +1,6 @@
 use super::{Ctx, Ty};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::{Expr, ExprKind, print};
-use crate::diag::Diagnostic;
 
 /// What a loop variable stands for: an item of a list, or a count.
 /// `list` without the parentheses around a plain name, so a message names `xs`, not `(xs)`.
@@ -131,7 +130,7 @@ impl<'a> Mutation<'_, '_, '_> {
             ),
             None => return,
         };
-        let d = Diagnostic::error(self.ctx.src, stmt.line, msg);
+        let d = self.ctx.error(stmt.line, msg);
         self.ctx.diags.push(d);
     }
 }

@@ -5,7 +5,6 @@ use super::{Ctx, NameKind};
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{self, blocks};
 use crate::ast::{Expr, ExprId, ExprKind, Line, print};
-use crate::diag::Diagnostic;
 
 /// For each feature: the tables it changes itself, and the features it calls.
 /// Features have separate scopes, so only tables are shared between them.
@@ -239,7 +238,8 @@ fn walk(
             if let Some(cause) = cause {
                 let msg =
                     format!("{list} cannot change while the loop on line {line} walks it{cause}");
-                ctx.diags.push(Diagnostic::error(ctx.src, stmt.line, msg));
+                let d = ctx.error(stmt.line, msg);
+                ctx.diags.push(d);
                 break;
             }
         }

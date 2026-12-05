@@ -7,7 +7,6 @@ use crate::ast::program::Program;
 use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::for_each_stmt;
 use crate::ast::{Expr, Line};
-use crate::diag::Diagnostic;
 
 struct Flow<'a, 'b> {
     ctx: &'a mut Ctx<'b>,
@@ -130,9 +129,8 @@ impl Flow<'_, '_> {
         let (first, fix) = origin.describe();
         let msg =
             format!("{name} may not have a value here; it is first set {first}. Set it {fix}");
-        self.ctx
-            .diags
-            .push(Diagnostic::error(self.ctx.src, line, msg));
+        let d = self.ctx.error(line, msg);
+        self.ctx.diags.push(d);
     }
 
     /// Warns about unused variables and look-alike new names, and rejects case clashes.
@@ -150,21 +148,24 @@ impl Flow<'_, '_> {
         loops.iter().for_each(|n| loop_names.add(n));
         // The order names became known decides which one a message names.
         for (name, origin) in found {
-            let (src, line) = (self.ctx.src, origin.line);
+            let line = origin.line;
             let clash = [&own, base, &set].iter().find_map(|k| k.clash(name));
             let typo = [&own, base, &set, &loop_names]
                 .iter()
                 .find_map(|k| k.typo(name));
             if let Some(other) = clash {
                 let msg = format!("{name} and {other} differ only in case; rename one");
-                self.ctx.diags.push(Diagnostic::error(src, line, msg));
+                let d = self.ctx.error(line, msg);
+                self.ctx.diags.push(d);
             } else if let Some(near) = typo {
                 let msg = format!("new name {name}; did you mean {near}?");
-                self.ctx.diags.push(Diagnostic::warning(src, line, msg));
+                let d = self.ctx.warning(line, msg);
+                self.ctx.diags.push(d);
             }
             if !self.used.contains(name) {
                 let msg = format!("{name} is set but never used");
-                self.ctx.diags.push(Diagnostic::warning(src, line, msg));
+                let d = self.ctx.warning(line, msg);
+                self.ctx.diags.push(d);
             }
             set.add(name);
         }
@@ -240,9 +241,8 @@ impl Flow<'_, '_> {
 
     fn never_runs(&mut self, line: Line, cause: &str) {
         let msg = format!("this line never runs; {cause}");
-        self.ctx
-            .diags
-            .push(Diagnostic::warning(self.ctx.src, line, msg));
+        let d = self.ctx.warning(line, msg);
+        self.ctx.diags.push(d);
     }
 
     fn looped(&mut self, body: &[Stmt], defined: &Defined, extra: Option<&str>) {

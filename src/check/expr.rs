@@ -6,7 +6,6 @@ use crate::ast::print;
 use crate::ast::{
     ArithOp, CompareOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type,
 };
-use crate::diag::Diagnostic;
 
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
@@ -47,7 +46,7 @@ pub fn report(ctx: &mut Ctx, e: &Expr, problem: String, suggest: Option<&str>) -
 
 /// Like `report`, for a problem that belongs to a line rather than to one expression.
 pub fn report_at(ctx: &mut Ctx, line: Line, problem: String, suggest: Option<&str>) -> Ty {
-    let mut d = Diagnostic::error(ctx.src, line, problem);
+    let mut d = ctx.error(line, problem);
     if let Some(s) = suggest {
         d = d.suggest(s);
     }

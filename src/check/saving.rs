@@ -4,7 +4,6 @@ use super::Ctx;
 use crate::ast::Line;
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::walk::{blocks, for_each_stmt};
-use crate::diag::Diagnostic;
 
 /// Rejects a table that is saved but never loaded or cleared, and warns when a
 /// `load` replaces rows appended earlier in the same block.
@@ -48,7 +47,8 @@ fn unloaded_saves<'a>(
                 let msg = format!(
                     "{t} is saved here but nothing in this program loads it. Add load {t} before the first change, or clear {t} if you mean to start the file again"
                 );
-                ctx.diags.push(Diagnostic::error(ctx.src, stmt.line, msg));
+                let d = ctx.error(stmt.line, msg);
+                ctx.diags.push(d);
             }
         }
         for b in blocks(&stmt.kind) {
@@ -69,7 +69,8 @@ fn load_after_append<'a>(ctx: &mut Ctx, body: &'a [Stmt], appended: &mut BTreeMa
                 let known = ctx.program.tables().any(|d| &d.name == t);
                 if let Some(line) = appended.remove(t.as_str()).filter(|_| known) {
                     let msg = format!("load {t} replaces the rows appended on line {line}");
-                    ctx.diags.push(Diagnostic::warning(ctx.src, stmt.line, msg));
+                    let d = ctx.warning(stmt.line, msg);
+                    ctx.diags.push(d);
                 }
             }
             // After a `save` the appended rows are on file, so a later `load` does not lose them.

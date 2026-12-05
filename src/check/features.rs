@@ -8,7 +8,6 @@ use crate::ast::program::FeatureDecl;
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{Expr, ExprKind, Line, print};
-use crate::diag::Diagnostic;
 use crate::program::key;
 
 /// The declared inputs of a feature with their types.
@@ -130,7 +129,8 @@ pub fn check_result(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo, kept:
         let name = &f.name;
         let msg =
             format!("cannot work out what {name} gives; add a give that does not call {name}");
-        ctx.diags.push(Diagnostic::error(ctx.src, f.line, msg));
+        let d = ctx.error(f.line, msg);
+        ctx.diags.push(d);
     }
 }
 
@@ -174,7 +174,10 @@ fn reaches_itself(ctx: &Ctx, name: &str) -> bool {
 
 /// Checks the gives of one feature: `start` has none, they agree, and every path reaches one.
 pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
-    let mut error = |line, msg: String| ctx.diags.push(Diagnostic::error(ctx.src, line, msg));
+    let mut error = |line, msg: String| {
+        let d = ctx.error(line, msg);
+        ctx.diags.push(d);
+    };
     if f.name == "start" {
         for (line, _) in &checked.gives {
             error(
@@ -245,7 +248,8 @@ pub fn check_run(ctx: &mut Ctx, line: Line, feature: &str, inputs: &[Expr], ty: 
         "{feature} gives {}; use it, as in set result to {call}",
         ty.described()
     );
-    ctx.diags.push(Diagnostic::error(ctx.src, line, msg));
+    let d = ctx.error(line, msg);
+    ctx.diags.push(d);
 }
 
 #[cfg(test)]
