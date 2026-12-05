@@ -136,15 +136,30 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
     refs
 }
 
-/// Interim: a reference with `of FILE` is read but not built yet, once for each line.
+/// Resolves every `of FILE` reference of the current file (P11) and warns of a `use` that no
+/// reference names. Interim: a reference that resolves is still "not built yet", once a line.
 fn file_references(ctx: &mut Ctx) {
     let mut refs = file_refs(ctx.program);
     refs.sort_by(|a, b| (a.line, &a.file, &a.name).cmp(&(b.line, &b.file, &b.name)));
     refs.dedup_by(|a, b| (a.line, &a.file, &a.name, a.what) == (b.line, &b.file, &b.name, b.what));
-    let mut lines: Vec<u32> = refs.iter().map(|r| r.line).collect();
-    lines.dedup();
-    for line in lines {
+    let mut open: Vec<u32> = Vec::new();
+    for r in &refs {
+        if ctx
+            .resolve(r.what, &r.name, Some(&r.file), r.line)
+            .is_some()
+        {
+            open.push(r.line);
+        }
+    }
+    open.dedup();
+    for line in open {
         ctx.diags.push(ctx.error(line, "of FILE is not built yet"));
+    }
+    for u in &ctx.program.uses {
+        if !refs.iter().any(|r| r.file == u.path) {
+            let msg = format!("\"{}\" is used but nothing from it is named", u.path);
+            ctx.diags.push(ctx.warning(u.line, msg));
+        }
     }
 }
 
@@ -371,8 +386,15 @@ fn unknown_records(ctx: &mut Ctx) {
     );
     let used = program
         .tables()
+        .filter(|t| t.record_file.is_none())
         .map(|t| (t.line, &t.record))
-        .chain(declared.filter_map(|(line, ty)| ty.item.innermost_record().map(|r| (line, r))));
+        .chain(declared.filter_map(|(line, ty)| {
+            let local = type_ref(&ty.item).is_none();
+            ty.item
+                .innermost_record()
+                .filter(|_| local)
+                .map(|r| (line, r))
+        }));
     let known: Vec<&str> = ctx.program.records().map(|r| r.name.as_str()).collect();
     for (line, name) in used {
         if known.iter().any(|k| k == name) {
@@ -398,7 +420,7 @@ fn held<'a>(ctx: &Ctx<'a>, name: &str) -> Vec<&'a str> {
 
 fn plain_record(ty: &Type) -> Option<&str> {
     match &ty.item {
-        ItemType::Record(s, _) if !ty.or_nothing => Some(s),
+        ItemType::Record(s, None) if !ty.or_nothing => Some(s),
         _ => None,
     }
 }
@@ -452,7 +474,7 @@ fn self_holding(ctx: &mut Ctx) {
 /// A table file holds only numbers, text and truth, so its record has only plain fields.
 fn flat_tables(ctx: &mut Ctx) {
     let program = ctx.program;
-    for t in program.tables() {
+    for t in program.tables().filter(|t| t.record_file.is_none()) {
         let Some(r) = program.records().find(|r| r.name == t.record) else {
             continue;
         };
@@ -486,6 +508,19 @@ mod tests {
     }
     const START: &str = "feature start\n  show 1\n";
 
+    const A: &str = "record E\n  x as number\ntable t of E in \"t.csv\"\nfeature go\n  show 1\n\
+                     feature f\n  needs n as number\n  give n\nfeature total\n  give 1\n";
+
+    fn files(main: &str, files: &[(&str, &str)]) -> Vec<String> {
+        let folder = crate::program::folder::MemFolder::new(files);
+        let (ds, _) = crate::check_files("main.gloss", main, &folder);
+        ds.iter().map(|d| d.render()).collect()
+    }
+
+    fn in_a(main: &str) -> Vec<String> {
+        files(main, &[("a.gloss", A)])
+    }
+
     #[test]
     fn a_field_naming_a_missing_record_is_refused_at_any_depth() {
         let p = "record Cell\n  next as Cll or nothing\n  rows as list of Missing\nfeature start\n  show 1\n";
@@ -499,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn of_file_is_not_built_yet_on_each_form() {
+    fn of_file_is_not_built_yet_on_each_form_that_resolves() {
         for (src, line) in [
             ("feature start\n  run go of a.gloss\n", 2),
             ("feature start\n  set t to f of a.gloss with 1\n", 2),
@@ -534,7 +569,8 @@ mod tests {
                 2,
             ),
         ] {
-            let ds = diags(src);
+            let ds = in_a(&format!("use \"a.gloss\"\n{src}"));
+            let line = line + 1;
             assert!(
                 ds.iter().any(|d| d.starts_with(&format!("line {line}:"))
                     && d.ends_with("of FILE is not built yet.")),
@@ -545,23 +581,20 @@ mod tests {
 
     #[test]
     fn a_table_record_file_is_not_built_yet() {
-        let p = "table t of E of a.gloss in \"t.csv\"\nfeature start\n  show 1\n";
-        assert!(diags(p).iter().any(
-            |d| d == "line 1: table t of E of a.gloss in \"t.csv\". of FILE is not built yet."
+        let p = "use \"a.gloss\"\ntable t of E of a.gloss in \"t.csv\"\nfeature start\n  show 1\n";
+        assert!(in_a(p).iter().any(
+            |d| d == "line 2: table t of E of a.gloss in \"t.csv\". of FILE is not built yet."
         ));
     }
 
-    fn files(main: &str, files: &[(&str, &str)]) -> Vec<String> {
-        let folder = crate::program::folder::MemFolder::new(files);
-        let (ds, _) = crate::check_files("main.gloss", main, &folder);
-        ds.iter().map(|d| d.render()).collect()
-    }
+    const UNUSED: &str =
+        "line 1: warning: use \"a.gloss\". \"a.gloss\" is used but nothing from it is named.";
 
     #[test]
     fn the_same_name_in_two_files_is_fine() {
         let main = "use \"a.gloss\"\nfeature total\n  give 1\nfeature start\n  show total\n";
         let a = "feature total\n  give 2\n";
-        assert_eq!(files(main, &[("a.gloss", a)]), Vec::<String>::new());
+        assert_eq!(files(main, &[("a.gloss", a)]), [UNUSED]);
     }
 
     #[test]
@@ -570,17 +603,104 @@ mod tests {
         let a = "feature f\n  show 1\nfeature f\n  show 2\n";
         assert_eq!(
             files(main, &[("a.gloss", a)]),
-            ["a.gloss line 3: feature f. f is already used on line 1 for a feature."]
+            [
+                UNUSED,
+                "a.gloss line 3: feature f. f is already used on line 1 for a feature."
+            ]
         );
+    }
+
+    #[test]
+    fn a_reference_to_an_unused_file_is_an_error() {
+        let main = "feature start\n  run go of a.gloss\n";
+        assert_eq!(
+            files(main, &[("a.gloss", A)]),
+            [
+                "line 2: run go of a.gloss. a.gloss is not used by this file; add use \"a.gloss\" at the top."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reference_to_this_file_is_an_error() {
+        let main = "feature start\n  run go of main.gloss\n";
+        assert_eq!(
+            files(main, &[]),
+            ["line 2: run go of main.gloss. main.gloss is this file; leave out \"of main.gloss\"."]
+        );
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let a = "feature go\n  run go of a.gloss\n";
+        let got = files(main, &[("a.gloss", a)]);
+        assert!(got.contains(&"a.gloss line 2: run go of a.gloss. a.gloss is this file; leave out \"of a.gloss\".".to_string()), "{got:?}");
+    }
+
+    #[test]
+    fn a_missing_item_in_a_used_file_is_an_error() {
+        let main = "use \"a.gloss\"\nfeature start\n  run got of a.gloss\n  set e to Entr of a.gloss with x 1\n  load rowz of a.gloss\n";
+        assert_eq!(
+            files(
+                main,
+                &[(
+                    "a.gloss",
+                    &A.replace("E", "Entry").replace("t of", "rows of")
+                )]
+            ),
+            [
+                "line 3: run got of a.gloss. There is no feature named got in a.gloss. Did you mean go?",
+                "line 4: set e to Entr of a.gloss with x 1. There is no record named Entr in a.gloss. Did you mean Entry?",
+                "line 5: load rowz of a.gloss. There is no table named rowz in a.gloss. Did you mean rows?",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unused_use_is_a_warning() {
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let folder = crate::program::folder::MemFolder::new(&[("a.gloss", A)]);
+        let (ds, built) = crate::check_files("main.gloss", main, &folder);
+        assert_eq!(ds.iter().map(|d| d.render()).collect::<Vec<_>>(), [UNUSED]);
+        assert!(built.is_some());
+    }
+
+    #[test]
+    fn use_does_not_carry_through() {
+        let main = "use \"a.gloss\"\nfeature start\n  run x of b.gloss\n";
+        let a = "use \"b.gloss\"\nfeature f\n  show 1\n";
+        let b = "feature x\n  show 1\n";
+        assert_eq!(
+            files(main, &[("a.gloss", a), ("b.gloss", b)]),
+            [
+                UNUSED,
+                "line 3: run x of b.gloss. b.gloss is not used by this file; add use \"b.gloss\" at the top.",
+                "a.gloss line 1: warning: use \"b.gloss\". \"b.gloss\" is used but nothing from it is named.",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_main_file_is_reached_by_its_name_from_a_file_that_uses_it() {
+        let main = "use \"a.gloss\"\nfeature start\n  show 1\n";
+        let a = "use \"main.gloss\"\nfeature f\n  run start of main.gloss\n";
+        let got = files(main, &[("a.gloss", a)]);
+        assert!(
+            got.contains(
+                &"a.gloss line 3: run start of main.gloss. of FILE is not built yet.".to_string()
+            ),
+            "{got:?}"
+        );
+        assert!(!got.iter().any(|d| d.contains("is this file")), "{got:?}");
     }
 
     #[test]
     fn start_in_a_used_file_is_not_the_main_start() {
         let main = "use \"a.gloss\"\nfeature other\n  show 1\n";
-        let a = "feature f\n  show 1\n";
+        let got = files(main, &[("a.gloss", "feature f\n  show 1\n")]);
         assert_eq!(
-            files(main, &[("a.gloss", a)]),
-            ["This program has no feature start, so it has nowhere to begin."]
+            got,
+            [
+                "This program has no feature start, so it has nowhere to begin.",
+                UNUSED
+            ]
         );
     }
 
