@@ -1,0 +1,2 @@
+feature hello
+  show "hello from greet"

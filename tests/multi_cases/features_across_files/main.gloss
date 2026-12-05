@@ -1,0 +1,10 @@
+use "util/math.gloss"
+use "greet.gloss"
+
+feature start
+  run hello of greet.gloss
+  set a to twice of util/math.gloss with 4
+  set b to answer of util/math.gloss
+  show a
+  show b
+  run hello of greet.gloss
