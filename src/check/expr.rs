@@ -42,6 +42,21 @@ fn item_ty(t: &ItemType) -> Ty {
     }
 }
 
+/// The type of a declared item type in an expression, once its record is found: a missing or
+/// refused record is reported (once) and gives `Ty::Error`.
+fn declared_item(ctx: &mut Ctx, e: &Expr, item: &ItemType) -> Ty {
+    if let Some((name, file)) = names::type_ref(item) {
+        if ctx.resolve_record(name, Some(file), e.line).is_none() {
+            return Ty::Error;
+        }
+    } else if let Some(r) = item.innermost_record() {
+        if !ctx.program.records().any(|d| &d.name == r) {
+            return combine::no_record(ctx, e, r);
+        }
+    }
+    ctx.item_ty_in(ctx.current, item)
+}
+
 pub fn report(ctx: &mut Ctx, e: &Expr, problem: String, suggest: Option<&str>) -> Ty {
     report_at(ctx, e.line, problem, suggest)
 }
@@ -127,18 +142,9 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
                 None => Ty::Error,
             }
         }
-        ExprKind::Nothing(Some(item)) | ExprKind::EmptyList(item)
-            if names::type_ref(item).is_some() =>
-        {
-            let (name, file) = names::type_ref(item).expect("a reference");
-            ctx.resolve_record(name, Some(file), e.line);
-            Ty::Error
-        }
-        ExprKind::Nothing(Some(item)) => match item.innermost_record() {
-            Some(r) if !ctx.program.records().any(|d| &d.name == r) => {
-                combine::no_record(ctx, e, r)
-            }
-            _ => Ty::Maybe(Box::new(item_ty(item))),
+        ExprKind::Nothing(Some(item)) => match declared_item(ctx, e, item) {
+            Ty::Error => Ty::Error,
+            ty => Ty::Maybe(Box::new(ty)),
         },
         // A bare `nothing` has no type here; the places that take one use `type_of_loose`.
         ExprKind::Nothing(None) => {
@@ -147,15 +153,10 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         }
         ExprKind::Shown if env.in_test => Ty::List(Box::new(Ty::Text)),
         ExprKind::Shown => report(ctx, e, "shown can only be used inside a test".into(), None),
-        ExprKind::EmptyList(item) => {
-            let missing = item
-                .innermost_record()
-                .filter(|r| !ctx.program.records().any(|d| &d.name == *r));
-            match missing {
-                Some(r) => combine::no_record(ctx, e, r),
-                None => Ty::List(Box::new(item_ty(item))),
-            }
-        }
+        ExprKind::EmptyList(item) => match declared_item(ctx, e, item) {
+            Ty::Error => Ty::Error,
+            ty => Ty::List(Box::new(ty)),
+        },
         ExprKind::Paren(inner) => type_of(ctx, env, inner, types),
         ExprKind::FieldOf { field, of } => {
             let t = type_value(ctx, env, of, types);
@@ -248,11 +249,8 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
                 .iter()
                 .map(|(n, x)| (n.as_str(), x, type_of_loose(ctx, env, x, types)))
                 .collect();
-            if let Some(file) = file {
-                ctx.resolve_record(record, Some(file), e.line);
-                return Ty::Error;
-            }
-            combine::record_type(ctx, e, record, &given, env.vars)
+            let at = (record.as_str(), file.as_deref());
+            combine::record_type(ctx, e, at, &given, env.vars)
         }
         ExprKind::BuildList(items) => {
             let tys: Vec<Ty> = (items.iter())

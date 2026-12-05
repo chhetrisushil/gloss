@@ -31,6 +31,8 @@ struct FileRef {
     what: What,
     name: String,
     file: String,
+    /// The record of a table declaration, which is still not built (tables come later).
+    of_table: bool,
 }
 
 /// The table a target names in another file, looking through fields and items.
@@ -61,6 +63,7 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
             what,
             name,
             file,
+            of_table: false,
         });
     };
     let body = |stmts: &[Stmt], add: &mut dyn FnMut(u32, What, &str, &str)| {
@@ -133,6 +136,14 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
             _ => {}
         }
     }
+    for t in program.tables().filter(|t| t.record_file.is_some()) {
+        for r in refs
+            .iter_mut()
+            .filter(|r| r.line == t.line && r.what == What::Record)
+        {
+            r.of_table = true;
+        }
+    }
     refs
 }
 
@@ -144,9 +155,11 @@ fn file_references(ctx: &mut Ctx) {
     refs.dedup_by(|a, b| (a.line, &a.file, &a.name, a.what) == (b.line, &b.file, &b.name, b.what));
     let mut open: Vec<u32> = Vec::new();
     for r in &refs {
-        // A feature of another file is typed by the body checks; the rest is not built yet.
+        // A feature or a record of another file is typed by the body checks; a table is not
+        // built yet.
         let found = ctx.resolve(r.what, &r.name, Some(&r.file), r.line);
-        if found.is_some_and(|k| ctx.feature_by_key(&k).is_none()) {
+        let built = r.what == What::Record && !r.of_table;
+        if found.is_some_and(|k| !built && ctx.feature_by_key(&k).is_none()) {
             open.push(r.line);
         }
     }
@@ -533,20 +546,8 @@ mod tests {
     }
 
     #[test]
-    fn of_file_is_not_built_yet_on_each_record_and_table_form_that_resolves() {
+    fn of_file_is_not_built_yet_on_each_table_form_that_resolves() {
         for (src, line) in [
-            ("feature start\n  set e to E of a.gloss with x 1\n", 2),
-            ("feature start\n  set e to empty list of E of a.gloss\n", 2),
-            ("feature start\n  needs e as E of a.gloss\n  show 1\n", 2),
-            ("feature start\n  set e to nothing as E of a.gloss\n", 2),
-            (
-                "feature start\n  needs e as list of list of E of a.gloss\n  show 1\n",
-                2,
-            ),
-            (
-                "feature start\n  set es to list of (E of a.gloss with x 1)\n",
-                2,
-            ),
             ("feature start\n  show count of t of a.gloss\n", 2),
             ("feature start\n  for each e in t of a.gloss\n    skip\n", 2),
             ("feature start\n  append 1 to t of a.gloss\n", 2),
@@ -557,10 +558,6 @@ mod tests {
             ("feature start\n  load t of a.gloss\n", 2),
             ("feature start\n  save t of a.gloss\n", 2),
             ("feature start\n  clear t of a.gloss\n", 2),
-            (
-                "record R\n  e as list of E of a.gloss\nfeature start\n  show 1\n",
-                2,
-            ),
         ] {
             let ds = in_a(&format!("use \"a.gloss\"\n{src}"));
             let line = line + 1;
@@ -569,6 +566,22 @@ mod tests {
                     && d.ends_with("of FILE is not built yet.")),
                 "{src}: {ds:?}"
             );
+        }
+    }
+
+    #[test]
+    fn each_record_form_of_another_file_is_built() {
+        for src in [
+            "feature start\n  set e to E of a.gloss with x 1\n  show x of e\n",
+            "feature start\n  set e to empty list of E of a.gloss\n  show count of e\n",
+            "feature g\n  needs e as E of a.gloss\n  show x of e\nfeature start\n  show 1\n",
+            "feature start\n  set e to nothing as E of a.gloss\n  show (e is nothing)\n",
+            "feature g\n  needs e as list of list of E of a.gloss\n  show 1\nfeature start\n  show 1\n",
+            "feature start\n  set es to list of (E of a.gloss with x 1)\n  show count of es\n",
+            "record R\n  e as list of E of a.gloss\nfeature start\n  show 1\n",
+        ] {
+            let ds = in_a(&format!("use \"a.gloss\"\n{src}"));
+            assert_eq!(ds, [] as [&str; 0], "{src}");
         }
     }
 

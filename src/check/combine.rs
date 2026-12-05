@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::expr::{Env, needs_a_type, report, report_at, ty_of, type_of_loose, type_value};
+use super::expr::{Env, needs_a_type, report, report_at, type_of_loose, type_value};
 use super::narrow;
 use super::resolve::What;
 use super::types::fits;
@@ -215,14 +215,23 @@ pub fn call_type(
 pub fn record_type(
     ctx: &mut Ctx,
     e: &Expr,
-    record: &str,
+    (record, file): (&str, Option<&str>),
     given: &[(&str, &Expr, Ty)],
     vars: &BTreeMap<String, Ty>,
 ) -> Ty {
-    let program = ctx.program;
-    let Some(decl) = program.records().find(|r| r.name == record) else {
+    let key = match file {
+        // A refused `of FILE` has its own message, said once.
+        Some(f) => match ctx.resolve_record(record, Some(f), e.line) {
+            Some(k) => k,
+            None => return Ty::Error,
+        },
+        None => ctx.own_key(record),
+    };
+    let Some((unit, decl)) = ctx.record_by_key(&key) else {
         return no_record(ctx, e, record);
     };
+    let record = ctx.shown(&key);
+    let record = record.as_str();
     let mut seen: Vec<&str> = Vec::new();
     let mut unknown = false;
     let mut suggested: Vec<&str> = Vec::new();
@@ -239,7 +248,7 @@ pub fn record_type(
             unknown = true;
             continue;
         };
-        let want = ty_of(&f.ty);
+        let want = ctx.ty_in(unit, &f.ty);
         if *got != Ty::Error && !fits(got, &want) {
             let msg = if *got == Ty::NothingLit {
                 let want = want.described(ctx.view());
@@ -266,11 +275,7 @@ pub fn record_type(
         .filter(|f| !seen.contains(f) && !suggested.contains(f))
         .collect();
     if missing.is_empty() {
-        return if unknown {
-            Ty::Error
-        } else {
-            Ty::Record(ctx.own_key(record))
-        };
+        return if unknown { Ty::Error } else { Ty::Record(key) };
     }
     let verb = if missing.len() == 1 { "is" } else { "are" };
     let msg = format!(
