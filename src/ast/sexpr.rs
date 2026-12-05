@@ -19,8 +19,10 @@ pub fn sexpr(e: &Expr) -> String {
         K::Negate(x) => form("-", &[x]),
         K::Convert { value, to } => form(&conversion_name(*to), &[value]),
         K::Binary { op, left, right } => form(op.symbol(), &[left, right]),
-        K::Call { feature, inputs } => list(&format!("call {feature}"), inputs),
-        K::BuildRecord { record, fields } => {
+        K::Call {
+            feature, inputs, ..
+        } => list(&format!("call {feature}"), inputs),
+        K::BuildRecord { record, fields, .. } => {
             let fs: String = fields
                 .iter()
                 .map(|(n, v)| format!(" ({n} {})", sexpr(v)))
@@ -122,7 +124,7 @@ mod tests {
 
     #[test]
     fn prints_leaves_and_wrappers() {
-        let student = ItemType::Record("Student".into());
+        let student = ItemType::Record("Student".into(), None);
         check(num(1_205_000), "120.5");
         check(e(K::Text("a\"b".into())), "\"a\"\"b\"");
         check(e(K::Truth(true)), "yes");
@@ -164,6 +166,7 @@ mod tests {
         check(
             e(K::Call {
                 feature: "f".into(),
+                file: None,
                 inputs: pair(),
             }),
             "(call f a b)",
@@ -172,6 +175,7 @@ mod tests {
         check(
             e(K::BuildRecord {
                 record: "E".into(),
+                file: None,
                 fields,
             }),
             "(record E (name n))",
@@ -179,7 +183,7 @@ mod tests {
         check(e(K::And(pair())), "(and a b)");
         check(e(K::Or(pair())), "(or a b)");
         check(e(K::Nothing(None)), "nothing");
-        let cell = ItemType::Record("Cell".into());
+        let cell = ItemType::Record("Cell".into(), None);
         check(e(K::Nothing(Some(cell))), "(nothing Cell)");
         for (negated, want) in [(true, "(is-not-number c)"), (false, "(is-number c)")] {
             check(

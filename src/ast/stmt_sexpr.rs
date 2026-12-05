@@ -35,7 +35,9 @@ pub fn stmt(s: &Stmt) -> String {
         S::Skip => "skip".into(),
         S::Stop => "stop".into(),
         S::Give(value) => format!("(give {})", sexpr(value)),
-        S::Run { feature, inputs } => exprs(&format!("run {feature}"), inputs),
+        S::Run {
+            feature, inputs, ..
+        } => exprs(&format!("run {feature}"), inputs),
         S::Load(table) => format!("(load {table})"),
         S::Save(table) => format!("(save {table})"),
         S::Clear(table) => format!("(clear {table})"),
@@ -205,11 +207,13 @@ mod tests {
         check(S::Give(name("t")), "(give t)");
         let run = S::Run {
             feature: "f".into(),
+            file: None,
             inputs: vec![name("a"), name("b")],
         };
         check(run, "(run f a b)");
         let bare_run = S::Run {
             feature: "go".into(),
+            file: None,
             inputs: vec![],
         };
         check(bare_run, "(run go)");

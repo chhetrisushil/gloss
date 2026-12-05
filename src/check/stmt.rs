@@ -371,7 +371,9 @@ impl Walk<'_, '_> {
                 self.give_values.push((value.id, ty.clone()));
                 self.gives.push((stmt.line, ty.norm()));
             }
-            StmtKind::Run { feature, inputs } => {
+            StmtKind::Run {
+                feature, inputs, ..
+            } => {
                 let args: Vec<(&Expr, Ty)> = inputs.iter().map(|i| (i, self.ty_loose(i))).collect();
                 let kept = self.ctx.diags.len();
                 let vars = &self.vars;

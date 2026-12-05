@@ -115,8 +115,12 @@ fn simple(kind: &S) -> String {
         S::Stop => "stop".into(),
         S::Give(value) => format!("give {}", expr(value)),
         S::Expect(value) => format!("expect {}", expr(value)),
-        S::Run { feature, inputs } if inputs.is_empty() => format!("run {feature}"),
-        S::Run { feature, inputs } => format!("run {feature} with {}", list(inputs)),
+        S::Run {
+            feature, inputs, ..
+        } if inputs.is_empty() => format!("run {feature}"),
+        S::Run {
+            feature, inputs, ..
+        } => format!("run {feature} with {}", list(inputs)),
         S::Load(name) => format!("load {name}"),
         S::Save(name) => format!("save {name}"),
         S::Clear(name) => format!("clear {name}"),

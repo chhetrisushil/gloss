@@ -27,7 +27,7 @@ pub enum PlainType {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemType {
     Plain(PlainType),
-    Record(String),
+    Record(String, Option<String>),
     List(Box<ItemType>),
 }
 
@@ -35,7 +35,7 @@ impl ItemType {
     /// The record this type is made of, looking through any `list of`.
     pub fn innermost_record(&self) -> Option<&String> {
         match self {
-            ItemType::Record(r) => Some(r),
+            ItemType::Record(r, _) => Some(r),
             ItemType::List(inner) => inner.innermost_record(),
             ItemType::Plain(_) => None,
         }
@@ -52,7 +52,7 @@ pub struct Type {
 impl Type {
     /// A type v0 already allows: no `or nothing`, and a plain type, a record or a list of one.
     pub fn is_v0(&self) -> bool {
-        let flat = |t: &ItemType| matches!(t, ItemType::Plain(_) | ItemType::Record(_));
+        let flat = |t: &ItemType| matches!(t, ItemType::Plain(_) | ItemType::Record(_, _));
         !self.or_nothing
             && match &self.item {
                 ItemType::List(inner) => flat(inner),
@@ -159,10 +159,12 @@ pub enum ExprKind {
     },
     Call {
         feature: String,
+        file: Option<String>,
         inputs: Vec<Expr>,
     },
     BuildRecord {
         record: String,
+        file: Option<String>,
         fields: Vec<(String, Expr)>,
     },
     BuildList(Vec<Expr>),
@@ -239,7 +241,7 @@ pub fn item_type_text(t: &ItemType) -> String {
         ItemType::Plain(PlainType::Number) => "number".into(),
         ItemType::Plain(PlainType::Text) => "text".into(),
         ItemType::Plain(PlainType::Truth) => "truth".into(),
-        ItemType::Record(name) => name.clone(),
+        ItemType::Record(name, _) => name.clone(),
         ItemType::List(inner) => format!("list of {}", item_type_text(inner)),
     }
 }
@@ -267,7 +269,7 @@ mod tests {
         assert_eq!(item_type_text(&plain(PlainType::Text)), "text");
         assert_eq!(item_type_text(&plain(PlainType::Truth)), "truth");
         assert_eq!(
-            item_type_text(&ItemType::Record("Student".into())),
+            item_type_text(&ItemType::Record("Student".into(), None)),
             "Student"
         );
     }
@@ -279,7 +281,7 @@ mod tests {
         assert_eq!(type_text(&ty(n.clone(), false)), "number");
         let list = |i: ItemType| ItemType::List(Box::new(i));
         assert_eq!(type_text(&ty(list(n.clone()), false)), "list of number");
-        let r = ItemType::Record("Student".into());
+        let r = ItemType::Record("Student".into(), None);
         assert_eq!(type_text(&ty(list(r.clone()), false)), "list of Student");
         assert_eq!(
             type_text(&ty(list(list(n)), false)),
