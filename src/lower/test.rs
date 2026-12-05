@@ -1,9 +1,8 @@
 //! Test bodies: each test is lowered to a function `t_<i>` of no inputs, in source order.
-use super::{Lowerer, Mode};
-use crate::ast::program::{Program, TestDecl};
+use super::{Context, Lowerer, Mode};
+use crate::ast::program::TestDecl;
 use crate::diag::Diagnostic;
 use crate::ir::{Cond, Function, Inst, Module, Prim, Reg};
-use crate::source::Source;
 
 /// The name of the IR function for test `i`.
 pub(super) fn test_name(i: usize) -> String {
@@ -14,12 +13,12 @@ pub(super) fn test_name(i: usize) -> String {
 /// it calls.
 pub(super) fn lower_test(
     (module, mode): (&mut Module, Mode),
-    context: (&Source, &Program, &crate::check::TypeInfo),
+    context: Context,
     i: usize,
     test: &TestDecl,
     called: &mut Vec<String>,
 ) -> Result<Function, Diagnostic> {
-    let info = &context.2.tests[i];
+    let info = &context.types.tests[i];
     let mut l = Lowerer::new(
         (module, mode),
         context,
@@ -48,7 +47,7 @@ pub(super) fn lower_test(
 /// before the loop, so every child inherits fresh tables.
 pub(super) fn lower_driver(
     (module, mode): (&mut Module, Mode),
-    context: (&Source, &Program, &crate::check::TypeInfo),
+    context: Context,
     called: &mut Vec<String>,
 ) -> [Function; 2] {
     let mut main = Lowerer::new((&mut *module, mode), context, (&[], &[]), Vec::new());
@@ -56,7 +55,7 @@ pub(super) fn lower_driver(
     main.emit(Inst::Const(Reg::A, 0));
     main.emit(Inst::StoreSlot(passed, Reg::A));
     main.emit(Inst::StoreSlot(failed, Reg::A));
-    for (i, test) in context.1.tests().enumerate() {
+    for (i, test) in context.program().tests().enumerate() {
         let title = super::fail::spell_invisible(&test.title);
         let (parent, lost, pass, fail, next) = (
             main.new_label(),

@@ -32,7 +32,7 @@ pub struct FailNote {
 mod tests {
     use crate::check::check;
     use crate::ir::module_text;
-    use crate::lower::{Mode, lower_explained, lower_program};
+    use crate::lower::{lower, lower_explained};
     use crate::source::Source;
 
     fn explained(text: &str) -> (crate::ir::Module, super::Notes) {
@@ -100,7 +100,7 @@ mod tests {
             let src = Source::new(&std::fs::read_to_string(&path).unwrap());
             let program = crate::parse_source(&src).expect("parses");
             let types = check(&program, &src).types.expect("checks clean");
-            let plain = lower_program(&program, &types, &src, Mode::Real, None).unwrap();
+            let plain = lower(&program, &types, &src).unwrap();
             let (with, _) = lower_explained(&program, &types, &src).unwrap();
             assert_eq!(module_text(&plain), module_text(&with), "{path:?}");
             seen += 1;

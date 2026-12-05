@@ -36,6 +36,8 @@ use crate::ast::program::{FeatureDecl, Program};
 use crate::check::{LoopVar, Ty, TypeInfo};
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Function, Global, Inst, Label, Module, Reg};
+use crate::program::key;
+use crate::program::load::{Loaded, Unit, unit_used};
 use crate::runtime;
 use crate::source::Source;
 
@@ -67,11 +69,56 @@ pub struct Walk {
     pub at: u32,
 }
 
+/// What a lowering reads: every file of the program, which of them is being lowered, and the
+/// checker's findings.
+#[derive(Clone, Copy)]
+pub(crate) struct Context<'a> {
+    pub units: &'a [Unit],
+    /// The main file's name, as another file writes it after `of`.
+    pub main: &'a str,
+    /// The index of the file being lowered.
+    pub unit: usize,
+    pub types: &'a TypeInfo,
+}
+
+impl<'a> Context<'a> {
+    pub fn src(&self) -> &'a Source {
+        &self.units[self.unit].src
+    }
+
+    pub fn program(&self) -> &'a Program {
+        &self.units[self.unit].program
+    }
+
+    /// The same program, lowering file `unit`.
+    pub fn in_unit(self, unit: usize) -> Self {
+        Context { unit, ..self }
+    }
+
+    /// The key of the feature `name`, written in the file being lowered with `file` after it
+    /// or not. The checker has accepted the reference, so a named file is a used one.
+    pub fn feature_key(&self, name: &str, file: Option<&str>) -> String {
+        key(self.units[self.unit_in(file)].path.as_deref(), name)
+    }
+
+    /// The index of the file a reference written in the file being lowered names with `file`
+    /// after it, or the file itself when it names none.
+    pub fn unit_in(&self, file: Option<&str>) -> usize {
+        match file {
+            None => self.unit,
+            Some(p) => unit_used(self.units, self.main, self.unit, p)
+                .expect("the checker accepted the file this reference names"),
+        }
+    }
+}
+
 /// What lowering one feature needs: the module for its texts, the routines it calls, and
 /// the code so far.
 pub(crate) struct Lowerer<'a> {
     pub module: &'a mut Module,
     pub mode: Mode,
+    #[allow(dead_code)] // read by the calls of the next branch
+    pub cx: Context<'a>,
     pub src: &'a Source,
     pub program: &'a Program,
     pub called: Vec<String>,
@@ -228,9 +275,10 @@ impl Lowerer<'_> {
     }
 }
 
-/// The name of the IR function for a feature; the prefix keeps it clear of runtime names.
-fn function_name(feature: &str) -> String {
-    format!("f_{feature}")
+/// The name of the IR function for the feature with key `key`; the prefix keeps it clear of
+/// runtime names.
+fn function_name(key: &str) -> String {
+    format!("f_{key}")
 }
 
 impl<'a> Lowerer<'a> {
@@ -238,16 +286,18 @@ impl<'a> Lowerer<'a> {
     /// position.
     fn new(
         (module, mode): (&'a mut Module, Mode),
-        (src, program, types): (&'a Source, &'a Program, &'a TypeInfo),
+        cx: Context<'a>,
         (vars, loops): (&[(String, Ty, u32)], &[LoopVar]),
         inputs: Vec<String>,
     ) -> Self {
         let slots = assign_slots(vars, loops);
+        let types = cx.types;
         let mut l = Lowerer {
             module,
             mode,
-            src,
-            program,
+            cx,
+            src: cx.src(),
+            program: cx.program(),
             called: Vec::new(),
             body: vec![Inst::Enter(slots.len() as u32)],
             types,
@@ -304,13 +354,14 @@ impl<'a> Lowerer<'a> {
 
 fn lower_feature(
     (module, mode): (&mut Module, Mode),
-    context: (&Source, &Program, &TypeInfo),
+    context: Context,
     feature: &FeatureDecl,
     called: &mut Vec<String>,
     notes: Option<&mut Notes>,
 ) -> Result<Function, Diagnostic> {
-    let types = context.2;
-    let info = types.features.get(&feature.name);
+    let types = context.types;
+    let feature_key = context.feature_key(&feature.name, None);
+    let info = types.features.get(&feature_key);
     let (vars, loops) = info.map_or((&[][..], &[][..]), |i| (&i.vars[..], &i.loops[..]));
     let inputs = feature.needs.iter().map(|i| i.name.clone()).collect();
     let mut l = Lowerer::new((module, mode), context, (vars, loops), inputs);
@@ -324,7 +375,7 @@ fn lower_feature(
         l.teardown();
         l.emit(Inst::Return);
     }
-    let name = function_name(&feature.name);
+    let name = function_name(&feature_key);
     if let Some(notes) = notes {
         notes.functions.insert(
             name.clone(),
@@ -422,9 +473,26 @@ fn permissions_text(text: u32) -> Function {
     }
 }
 
+/// A program of the one file `program`, read from `src`, as the loader would give it.
+fn single(program: &Program, src: &Source) -> Loaded {
+    Loaded {
+        main_name: "main.gloss".to_string(),
+        units: vec![Unit {
+            path: None,
+            src: src.clone(),
+            program: program.clone(),
+        }],
+    }
+}
+
 /// Lowers a checked program to an IR module, with the runtime it reaches.
 pub fn lower(program: &Program, types: &TypeInfo, src: &Source) -> Result<Module, Diagnostic> {
-    lower_explained(program, types, src).map(|(m, _)| m)
+    lower_units(&single(program, src), types)
+}
+
+/// `lower` for a program of one or more files.
+pub fn lower_units(loaded: &Loaded, types: &TypeInfo) -> Result<Module, Diagnostic> {
+    lower_explained_units(loaded, types).map(|(m, _)| m)
 }
 
 /// `lower`, and the names `gloss explain` shows: each feature's slots and inputs.
@@ -433,8 +501,16 @@ pub fn lower_explained(
     types: &TypeInfo,
     src: &Source,
 ) -> Result<(Module, Notes), Diagnostic> {
+    lower_explained_units(&single(program, src), types)
+}
+
+/// `lower_explained` for a program of one or more files.
+pub fn lower_explained_units(
+    loaded: &Loaded,
+    types: &TypeInfo,
+) -> Result<(Module, Notes), Diagnostic> {
     let mut notes = Notes::default();
-    let module = lower_program(program, types, src, Mode::Real, Some(&mut notes))?;
+    let module = lower_program(loaded, types, Mode::Real, Some(&mut notes))?;
     Ok((module, notes))
 }
 
@@ -444,7 +520,12 @@ pub fn lower_tests(
     types: &TypeInfo,
     src: &Source,
 ) -> Result<Module, Diagnostic> {
-    lower_program(program, types, src, Mode::Test, None)
+    lower_tests_units(&single(program, src), types)
+}
+
+/// `lower_tests` for a program of one or more files.
+pub fn lower_tests_units(loaded: &Loaded, types: &TypeInfo) -> Result<Module, Diagnostic> {
+    lower_program(loaded, types, Mode::Test, None)
 }
 
 /// Lowers a checked program for `gloss trace`: the real program, with a `_start` of its own.
@@ -453,33 +534,46 @@ pub fn lower_trace(
     types: &TypeInfo,
     src: &Source,
 ) -> Result<Module, Diagnostic> {
-    lower_program(program, types, src, Mode::Trace, None)
+    lower_trace_units(&single(program, src), types)
 }
 
-/// Lowers `program` in `mode`.
+/// `lower_trace` for a program of one or more files.
+pub fn lower_trace_units(loaded: &Loaded, types: &TypeInfo) -> Result<Module, Diagnostic> {
+    lower_program(loaded, types, Mode::Trace, None)
+}
+
+/// Lowers `loaded` in `mode`.
 fn lower_program(
-    program: &Program,
+    loaded: &Loaded,
     types: &TypeInfo,
-    src: &Source,
     mode: Mode,
     mut notes: Option<&mut Notes>,
 ) -> Result<Module, Diagnostic> {
+    let main = Context {
+        units: &loaded.units,
+        main: &loaded.main_name,
+        unit: 0,
+        types,
+    };
+    let program = main.program();
     let mut module = Module::default();
     // A test or trace build has its own `_start`, put in before the runtime's would be.
     let mut called = match mode {
         Mode::Real => vec!["_start".to_string()],
         Mode::Test | Mode::Trace => Vec::new(),
     };
-    let context = (src, program, types);
-    for feature in program.features() {
-        let f = lower_feature(
-            (&mut module, mode),
-            context,
-            feature,
-            &mut called,
-            notes.as_deref_mut(),
-        )?;
-        module.functions.push(f);
+    let context = main;
+    for (u, unit) in loaded.units.iter().enumerate() {
+        for feature in unit.program.features() {
+            let f = lower_feature(
+                (&mut module, mode),
+                context.in_unit(u),
+                feature,
+                &mut called,
+                notes.as_deref_mut(),
+            )?;
+            module.functions.push(f);
+        }
     }
     match mode {
         Mode::Real => {}
@@ -500,7 +594,7 @@ fn lower_program(
     // flags.
     match mode {
         Mode::Real => {
-            let list = crate::permissions::render(&crate::permissions::list(program));
+            let list = crate::permissions::render(&crate::permissions::list_units(loaded));
             let text = module.text(list.as_bytes());
             module.functions.push(permissions_text(text));
         }
