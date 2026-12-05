@@ -831,6 +831,22 @@ fn the_spec_names_the_terminal_view_refusals() {
     }
 }
 
+/// The spec and the README say truthfully what leaves the terminal raw (M1) and that a signal
+/// during a stalled write is seen at the next read (M4); neither says "only SIGKILL".
+#[test]
+fn the_docs_list_what_leaves_the_terminal_raw() {
+    let readme = include_str!("../README.md");
+    for (name, text) in [("spec", commands_section()), ("README", readme)] {
+        assert!(
+            !text.contains("Only `SIGKILL`"),
+            "{name} still says only SIGKILL"
+        );
+        for word in ["SIGQUIT", "SIGSTOP", "an abort", "stalled write"] {
+            assert!(text.contains(word), "{name} lacks `{word}`");
+        }
+    }
+}
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
