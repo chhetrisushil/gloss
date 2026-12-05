@@ -4,7 +4,8 @@
 use crate::ast::program::Program;
 use crate::ast::stmt::StmtKind;
 use crate::ast::walk::for_each_stmt;
-use crate::program::{key, load::Loaded};
+use crate::program::key;
+use crate::program::load::{Loaded, unit_used};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -49,21 +50,18 @@ pub fn list(program: &Program) -> Vec<Entry> {
 /// (the files in load order, then each file's tables in declaration order), ReadReplace when a
 /// `save` of that very table appears in a feature body of any file.
 pub fn list_units(loaded: &Loaded) -> Vec<Entry> {
-    let main = loaded.main_name.as_str();
     let mut saved = BTreeSet::new();
-    for unit in &loaded.units {
+    for (index, unit) in loaded.units.iter().enumerate() {
         for feature in unit.program.features() {
             for_each_stmt(&feature.body, &mut |s| {
                 let StmtKind::Save(table, file) = &s.kind else {
                     return;
                 };
                 let at = match file {
-                    None => Some(unit),
-                    Some(p) => {
-                        (loaded.units.iter()).find(|u| u.path.as_deref().unwrap_or(main) == p)
-                    }
+                    None => Some(index),
+                    Some(p) => unit_used(&loaded.units, &loaded.main_name, index, p),
                 };
-                saved.extend(at.map(|u| key(u.path.as_deref(), table)));
+                saved.extend(at.map(|u| key(loaded.units[u].path.as_deref(), table)));
             });
         }
     }

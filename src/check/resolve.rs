@@ -142,15 +142,7 @@ impl<'a> Ctx<'a> {
     /// The file `of P` names when written in file `from`, with no message: `None` when `P` is
     /// that file itself or `from` has no `use` of it.
     pub fn unit_used(&self, from: usize, p: &str) -> Option<usize> {
-        let units = self.units;
-        let own = units[from].path.as_deref().unwrap_or(self.main_name);
-        if p == own || !units[from].program.uses.iter().any(|u| u.path == p) {
-            return None;
-        }
-        let main = self.main_name;
-        units
-            .iter()
-            .position(|u| u.path.as_deref().unwrap_or(main) == p)
+        crate::program::load::unit_used(self.units, self.main_name, from, p)
     }
 
     /// The first feature declared under `key`, with the index of its file.
