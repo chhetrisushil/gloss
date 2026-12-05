@@ -136,6 +136,7 @@ impl Parser<'_> {
         let name = self.parse_name("table")?;
         self.expect_word("table", Kw::Of)?;
         let record = self.record_name("table")?;
+        let record_file = self.eat_of_file();
         self.expect_word("table", Kw::In)?;
         let Some(Tok::Text(path)) = self.peek().cloned() else {
             return Err(self.table_path_error(&name));
@@ -146,7 +147,7 @@ impl Parser<'_> {
             line,
             name,
             record,
-            record_file: None,
+            record_file,
             path,
         })
     }
@@ -375,6 +376,17 @@ mod tests {
             RecordEntry::Note(Note::Line("the name".into()), false)
         );
         assert!(matches!(p.items[3], Item::Note { line: 7, .. }));
+    }
+
+    #[test]
+    fn a_table_may_hold_another_files_record() {
+        let p = parse("table expenses of Expense of models.gloss in \"expenses.csv\"\n").unwrap();
+        let t = p.tables().next().unwrap();
+        assert_eq!(t.record, "Expense");
+        assert_eq!(t.record_file.as_deref(), Some("models.gloss"));
+        assert_eq!(t.path, "expenses.csv");
+        let p = parse("table s of S in \"s.csv\"\n").unwrap();
+        assert_eq!(p.tables().next().unwrap().record_file, None);
     }
 
     #[test]
