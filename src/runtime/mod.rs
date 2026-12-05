@@ -22,6 +22,7 @@ mod equal;
 #[cfg(test)]
 mod equal_tests;
 mod file_read;
+mod files;
 #[cfg(test)]
 mod free_tests;
 #[cfg(test)]
@@ -62,6 +63,7 @@ mod utf8;
 mod values;
 mod work;
 
+pub use files::add_err_file;
 pub use json::json_escape_host;
 pub use pretend::ENTRY_BYTES;
 pub use test_state::CURRENT_LINE;
@@ -347,8 +349,16 @@ pub fn add_reachable(m: &mut Module, called: &[String]) {
 
 /// `add_reachable`, taking the routines from `backend`.
 pub fn add_reachable_for(m: &mut Module, called: &[String], backend: Backend) {
-    let all = routines_for(backend);
+    let mut all = routines_for(backend);
     let mut pending: Vec<String> = called.to_vec();
+    // A program of several files has `err_file` (see `files`), and its messages call it.
+    if m.functions.iter().any(|f| f.name == files::ERR_FILE) {
+        for f in files::multi_routines(backend) {
+            let at = all.iter().position(|r| r.name == f.name);
+            all[at.expect("a multi-file routine replaces one")] = f;
+        }
+        pending.push("err_text".to_string());
+    }
     while let Some(name) = pending.pop() {
         if m.functions.iter().any(|f| f.name == name) {
             continue;

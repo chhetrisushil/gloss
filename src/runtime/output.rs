@@ -274,14 +274,12 @@ fn err_int() -> Function {
     s.finish("err_int", 1, 4)
 }
 
-/// `fail_begin(line, code)`: flushes, then starts `line <line>: failure <code>: `.
-fn fail_begin() -> Function {
+/// `fail_begin(line, code)`: flushes, then starts `line <line>: failure <code>: `. With
+/// `multi` (a program of several files) a line of another file starts `PATH line <line>: ...`.
+pub(super) fn fail_begin(multi: bool) -> Function {
     let mut s = Asm::default();
     s.call("flush");
-    s.push_text(super::LINE);
-    s.call("err_text");
-    s.push_arg(1);
-    s.call("err_int");
+    super::files::put_line(&mut s, 1, multi);
     s.push_text(super::FAILURE);
     s.call("err_text");
     s.push_arg(2);
@@ -311,7 +309,7 @@ pub fn routines() -> Vec<Function> {
         out_text(),
         err_text(),
         err_int(),
-        fail_begin(),
+        fail_begin(false),
         fail_end(),
     ]
 }
