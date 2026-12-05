@@ -34,7 +34,9 @@ pub(crate) fn listing(
         };
         let file = fnotes.file.as_deref();
         let unit = loaded.units.iter().find(|u| u.path.as_deref() == file);
-        let src = &unit.unwrap_or(&loaded.units[0]).src;
+        let src = &unit
+            .expect("a feature's notes name a file of the program")
+            .src;
         let of = file.map_or(String::new(), |p| format!(" of {p}"));
         out.push_str(&format!(
             "feature {}{of} (line {})\n",
@@ -106,14 +108,14 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes, view: View
     for var in &info.loops {
         let pair = (var.name.as_str(), var.ty.describe(view));
         if !seen.contains(&pair.0) && !loops.contains(&pair) {
-            loops.push(pair);
             out.push_str(&format!(
                 "  {}: {}, loop variable on line {}, at {}\n",
                 var.name,
-                var.ty.describe(View::MAIN),
+                pair.1,
                 var.line,
                 slot_of(notes, &var.name)
             ));
+            loops.push(pair);
         }
     }
 }
