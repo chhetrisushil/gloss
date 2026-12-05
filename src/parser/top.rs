@@ -316,6 +316,23 @@ mod tests {
     }
 
     #[test]
+    fn a_use_after_a_record_or_a_table_is_an_error() {
+        let r = "record R\n  a as text\nuse \"a.gloss\"\n";
+        let t = "table t of R in \"x.csv\"\nuse \"a.gloss\"\n";
+        for (src, line) in [(r, 3), (t, 2)] {
+            let e = parse(src).unwrap_err();
+            let want = format!("line {line}: use \"a.gloss\". {USE_ORDER}.");
+            assert_eq!(e.render(), want);
+        }
+    }
+
+    #[test]
+    fn trailing_text_on_a_use_line_is_an_error() {
+        let e = parse("use \"a.gloss\" x\n").unwrap_err();
+        assert_eq!(e.problem, "Unexpected x at the end of the line");
+    }
+
+    #[test]
     fn a_note_between_use_lines_ends_the_use_block() {
         let e = parse("use \"a.gloss\"\nnote x\nuse \"b.gloss\"\n").unwrap_err();
         assert_eq!(e.render(), format!("line 3: use \"b.gloss\". {USE_ORDER}."));

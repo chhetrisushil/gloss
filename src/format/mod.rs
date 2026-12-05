@@ -17,13 +17,8 @@ pub fn format_program(program: &Program) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut attached = false;
     for (i, item) in program.items.iter().enumerate() {
-        if i == program.leading && !program.uses.is_empty() {
-            if !lines.is_empty() {
-                lines.push(String::new());
-            }
-            for u in &program.uses {
-                lines.push(format!("use \"{}\"", u.path.replace('"', "\"\"")));
-            }
+        if i == program.leading {
+            push_uses(&mut lines, program);
             attached = false;
         }
         if !lines.is_empty() && !attached {
@@ -32,7 +27,25 @@ pub fn format_program(program: &Program) -> String {
         attached = matches!(item, Item::Note { attached: true, .. });
         lines.extend(item_lines(item));
     }
+    if program.leading == program.items.len() {
+        push_uses(&mut lines, program);
+    }
     lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// The `use` lines, after a blank line if leading notes came first. The blank line is always
+/// right: a leading note is never "attached" to a `use`, and a use block ends the attachment
+/// to what follows (the caller clears `attached`).
+fn push_uses(lines: &mut Vec<String>, program: &Program) {
+    if program.uses.is_empty() {
+        return;
+    }
+    if !lines.is_empty() {
+        lines.push(String::new());
+    }
+    for u in &program.uses {
+        lines.push(format!("use \"{}\"", u.path.replace('"', "\"\"")));
+    }
 }
 
 /// Hands back `formatted` only if reading it again gives the program that was meant to be
@@ -165,6 +178,20 @@ mod tests {
             out,
             "note top\n\nuse \"a.gloss\"\n\nfeature start\n  show 1\n"
         );
+        assert_eq!(fmt(&out), out);
+    }
+
+    #[test]
+    fn format_keeps_use_lines_when_nothing_follows() {
+        let out = fmt("use  \"a.gloss\"\nuse \"b.gloss\"\n");
+        assert_eq!(out, "use \"a.gloss\"\nuse \"b.gloss\"\n");
+        assert_eq!(fmt(&out), out);
+    }
+
+    #[test]
+    fn format_keeps_use_lines_after_notes_when_nothing_follows() {
+        let out = fmt("note top\nuse \"a.gloss\"\n");
+        assert_eq!(out, "note top\n\nuse \"a.gloss\"\n");
         assert_eq!(fmt(&out), out);
     }
 

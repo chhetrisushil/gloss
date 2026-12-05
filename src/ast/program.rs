@@ -5,7 +5,7 @@ use super::{Line, Type};
 pub struct Program {
     /// The `use` lines, in order.
     pub uses: Vec<UseDecl>,
-    /// How many items (notes) came before the first `use` line; 0 when there are no uses.
+    /// How many notes came before the first `use` line; 0 when there are no uses.
     pub leading: usize,
     pub items: Vec<Item>,
 }
