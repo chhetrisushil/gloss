@@ -1,0 +1,7 @@
+use "odd.gloss"
+
+feature check_even
+  needs n as number
+  if n is 0
+    give "even"
+  give check_odd of odd.gloss with n - 1
