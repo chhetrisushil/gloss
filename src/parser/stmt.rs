@@ -426,6 +426,14 @@ note hi there"#),
     }
 
     #[test]
+    fn use_is_a_reserved_word() {
+        assert_eq!(
+            perr("set use to 1"),
+            "line 1: set use to 1. set needs a name after it."
+        );
+    }
+
+    #[test]
     fn missing_words_and_names() {
         let rows = [
             ("add 1 into total", "add needs to, as in add 1 to total"),
