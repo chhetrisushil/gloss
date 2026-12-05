@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
 use super::narrow::{self, Checked};
+use super::resolve::What;
 use super::{Ctx, NameKind, Ty, combine, features, names, similar};
 use crate::ast::print;
+use crate::ast::program::FeatureDecl;
 use crate::ast::{
     ArithOp, CompareOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type,
 };
@@ -119,8 +121,11 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Name(name) => name_type(ctx, env, e, name),
         // Interim: a table, or a record of another file, is reported by `names` until built.
         ExprKind::InFile { name, file } => {
-            ctx.resolve_name(name, Some(file), e.line);
-            Ty::Error
+            let what = What::FeatureOrTable;
+            match ctx.feature_of(what, name, Some(file), e.line) {
+                Some((key, f)) => feature_value(ctx, env, e, f, &key),
+                None => Ty::Error,
+            }
         }
         ExprKind::Nothing(Some(item)) | ExprKind::EmptyList(item)
             if names::type_ref(item).is_some() =>
@@ -231,7 +236,8 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
             let args: Vec<(&Expr, Ty)> = inputs.iter().zip(tys).collect();
             let at = (e.line, feature.as_str(), file.as_deref());
             let ty = combine::call_type(ctx, env.results, at, &args, env.vars);
-            features::as_value(ctx, e, feature, ty)
+            let written = features::written(feature, file.as_deref());
+            features::as_value(ctx, e, &written, ty)
         }
         ExprKind::BuildRecord {
             record,
@@ -339,6 +345,23 @@ fn number_only(ctx: &mut Ctx, e: &Expr, what: &str, operand: &Expr, t: Ty) -> Ty
     }
 }
 
+/// A feature named as a value: it runs when it takes no input and gives one.
+fn feature_value(ctx: &mut Ctx, env: &Env, e: &Expr, f: &FeatureDecl, key: &str) -> Ty {
+    let shown = ctx.shown(key);
+    if f.needs.is_empty() {
+        ctx.names.insert(e.id, NameKind::FeatureCall);
+        let ty = env.results.get(key).cloned().unwrap_or(Ty::Error);
+        ctx.pending += usize::from(ty == Ty::Error);
+        return features::as_value(ctx, e, &shown, ty);
+    }
+    let inputs: Vec<&str> = f.needs.iter().map(|n| n.name.as_str()).collect();
+    let msg = format!(
+        "{}, as in {shown} with ...",
+        combine::needs_phrase(&shown, &inputs)
+    );
+    report(ctx, e, msg, None)
+}
+
 fn name_type(ctx: &mut Ctx, env: &Env, e: &Expr, name: &str) -> Ty {
     if let Some(t) = env.vars.get(name) {
         let kind = if env.loops.iter().any(|l| l == name) {
@@ -359,22 +382,7 @@ fn name_type(ctx: &mut Ctx, env: &Env, e: &Expr, name: &str) -> Ty {
         };
     }
     if let Some(f) = ctx.feature(name) {
-        if f.needs.is_empty() {
-            ctx.names.insert(e.id, NameKind::FeatureCall);
-            let ty = env
-                .results
-                .get(&ctx.own_key(&f.name))
-                .cloned()
-                .unwrap_or(Ty::Error);
-            ctx.pending += usize::from(ty == Ty::Error);
-            return features::as_value(ctx, e, name, ty);
-        }
-        let inputs: Vec<&str> = f.needs.iter().map(|n| n.name.as_str()).collect();
-        let msg = format!(
-            "{}, as in {name} with ...",
-            combine::needs_phrase(name, &inputs)
-        );
-        return report(ctx, e, msg, None);
+        return feature_value(ctx, env, e, f, &ctx.own_key(name));
     }
     let candidates = env
         .vars
