@@ -253,14 +253,20 @@ mod tests {
 
     #[test]
     fn install_leaves_an_ignored_signal_ignored_throughout() {
+        /// Puts SIGTERM back as it was, also when an assertion fails.
+        struct Restore(usize);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = set_handler(SIGTERM, self.0);
+                clear();
+            }
+        }
         let _g = lock();
-        let old = set_handler(SIGTERM, SIG_IGN).unwrap();
+        let _restore = Restore(set_handler(SIGTERM, SIG_IGN).unwrap());
         let handlers = Handlers::install().unwrap();
         assert_eq!(current(SIGTERM), SIG_IGN);
         handlers.uninstall();
         assert_eq!(current(SIGTERM), SIG_IGN);
-        set_handler(SIGTERM, old).unwrap();
-        clear();
     }
 
     #[test]

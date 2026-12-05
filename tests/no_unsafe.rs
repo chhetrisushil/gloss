@@ -123,38 +123,68 @@ fn the_walk_accepts_the_one_allowed_shape() {
 
 #[test]
 fn the_walk_rejects_each_way_round_the_guard() {
-    let cases: [(&str, (&str, &str)); 11] = [
-        ("block", ("src/bad.rs", "fn f() { unsafe { } }\n")),
-        ("extern", ("tests/ffi.rs", "extern \"C\" { }\n")),
+    // Each case names the offence it must be rejected for (FILE: WHAT, a prefix).
+    let cases: [(&str, (&str, &str), &str); 11] = [
+        (
+            "block",
+            ("src/bad.rs", "fn f() { unsafe { } }\n"),
+            "src/bad.rs: unsafe {",
+        ),
+        (
+            "extern",
+            ("tests/ffi.rs", "extern \"C\" { }\n"),
+            "tests/ffi.rs: extern \"C\"",
+        ),
         (
             "attr",
             ("tests/a.rs", "#[unsafe(no_mangle)]\npub fn malloc() {}\n"),
+            "tests/a.rs: unsafe(",
         ),
-        ("allow", ("tests/b.rs", "#![allow(unsafe_code)]\n")),
+        (
+            "allow",
+            ("tests/b.rs", "#![allow(unsafe_code)]\n"),
+            "tests/b.rs: unsafe_code in `#![allow(unsafe_code)]`",
+        ),
         (
             "allows",
             ("tests/c.rs", "#![allow(dead_code, unsafe_code)]\n"),
+            "tests/c.rs: unsafe_code in `#![allow(dead_code, unsafe_code)]`",
         ),
         (
             "expect",
             ("tests/d.rs", "#[expect(unsafe_code)]\nfn f() {}\n"),
+            "tests/d.rs: unsafe_code in `#[expect(unsafe_code)]`",
         ),
-        ("warn", ("tests/e.rs", "#![warn(unsafe_code)]\n")),
-        ("commented", ("src/lib.rs", "// #![deny(unsafe_code)]\n")),
-        ("nodeny", ("src/main.rs", "fn main() {}\n")),
+        (
+            "warn",
+            ("tests/e.rs", "#![warn(unsafe_code)]\n"),
+            "tests/e.rs: unsafe_code in `#![warn(unsafe_code)]`",
+        ),
+        (
+            "commented",
+            ("src/lib.rs", "// #![deny(unsafe_code)]\n"),
+            "src/lib.rs: no `#![deny(unsafe_code)]` line",
+        ),
+        (
+            "nodeny",
+            ("src/main.rs", "fn main() {}\n"),
+            "src/main.rs: no `#![deny(unsafe_code)]` line",
+        ),
         (
             "second",
             (
                 MOD,
                 "#[allow(unsafe_code)]\nmod signals;\n#[allow(unsafe_code)]\npub mod fake;\n",
             ),
+            "src/step/term/mod.rs: unsafe_code in `#[allow(unsafe_code)]`",
         ),
         (
             "elsewhere",
             (MOD, "#[allow(unsafe_code)]\npub mod fake;\nmod signals;\n"),
+            "src/step/term/mod.rs: unsafe_code in `#[allow(unsafe_code)]`",
         ),
     ];
-    for (name, (path, text)) in cases {
+    for (name, (path, text), rule) in cases {
         let mut files: Vec<(&str, &str)> =
             ROOTS.iter().copied().filter(|(p, _)| *p != path).collect();
         if path != MOD {
@@ -162,6 +192,10 @@ fn the_walk_rejects_each_way_round_the_guard() {
         }
         files.push((path, text));
         let s = Scratch::with(name, &files);
-        assert!(!offences(&s.0).is_empty(), "{name} was not rejected");
+        let found = offences(&s.0);
+        assert!(
+            found.iter().any(|f| f.starts_with(rule)),
+            "{name}: expected `{rule}`, got {found:?}"
+        );
     }
 }
