@@ -138,23 +138,14 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
 }
 
 /// Resolves every `of FILE` reference of the current file (P11) and warns of a `use` that no
-/// reference names. Interim: a record or table that resolves is still "not built yet", once a line.
+/// reference names.
 fn file_references(ctx: &mut Ctx) {
     let mut refs = file_refs(ctx.program);
     refs.sort_by(|a, b| (a.line, &a.file, &a.name).cmp(&(b.line, &b.file, &b.name)));
     refs.dedup_by(|a, b| (a.line, &a.file, &a.name, a.what) == (b.line, &b.file, &b.name, b.what));
-    let mut open: Vec<u32> = Vec::new();
     for r in &refs {
-        // A feature, a record or a table in an expression is typed by the body checks; the
-        // statements on a table are not built yet.
-        let found = ctx.resolve(r.what, &r.name, Some(&r.file), r.line);
-        if found.is_some() && r.what == What::Table {
-            open.push(r.line);
-        }
-    }
-    open.dedup();
-    for line in open {
-        ctx.diags.push(ctx.error(line, "of FILE is not built yet"));
+        // The body checks type what resolves; a refusal is kept and said once.
+        ctx.resolve(r.what, &r.name, Some(&r.file), r.line);
     }
     for u in &ctx.program.uses {
         if !refs.iter().any(|r| r.file == u.path) {
@@ -554,28 +545,6 @@ mod tests {
                 "line 3: rows as list of Missing. There is no record named Missing.",
             ]
         );
-    }
-
-    #[test]
-    fn of_file_is_not_built_yet_on_each_table_form_that_resolves() {
-        for (src, line) in [
-            ("feature start\n  append 1 to t of a.gloss\n", 2),
-            (
-                "feature start\n  set n to 1\n  append n to t of a.gloss\n",
-                3,
-            ),
-            ("feature start\n  load t of a.gloss\n", 2),
-            ("feature start\n  save t of a.gloss\n", 2),
-            ("feature start\n  clear t of a.gloss\n", 2),
-        ] {
-            let ds = in_a(&format!("use \"a.gloss\"\n{src}"));
-            let line = line + 1;
-            assert!(
-                ds.iter().any(|d| d.starts_with(&format!("line {line}:"))
-                    && d.ends_with("of FILE is not built yet.")),
-                "{src}: {ds:?}"
-            );
-        }
     }
 
     #[test]

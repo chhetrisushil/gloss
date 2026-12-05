@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::Ctx;
 use crate::ast::Line;
-use crate::ast::stmt::{Stmt, StmtKind};
+use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{blocks, for_each_stmt};
 
 /// Rejects a table that is saved but never loaded or cleared, and warns when a
@@ -11,9 +11,14 @@ pub fn check_saving(ctx: &mut Ctx) {
     let program = ctx.program;
     let features: Vec<&[Stmt]> = program.features().map(|f| f.body.as_slice()).collect();
     // Only the executable's own features load: a test uses pretend files (M4), so a `load`
-    // there would leave the built program stopping at its first `save` (failure 8).
+    // there would leave the built program stopping at its first `save` (failure 8). Any file
+    // of the program may load a table, so the loads are those of every file, by table key.
     let mut loaded = BTreeSet::new();
-    features.iter().for_each(|b| loaded_in(b, &mut loaded));
+    for (unit, u) in ctx.units.iter().enumerate() {
+        for f in u.program.features() {
+            loaded_in(ctx, unit, &f.body, &mut loaded);
+        }
+    }
     let mut reported = BTreeSet::new();
     let tests = program.tests().map(|t| t.body.as_slice());
     // A test body is left out of `unloaded_saves`: its tables start cleared (spec 9), and its
@@ -26,24 +31,35 @@ pub fn check_saving(ctx: &mut Ctx) {
     }
 }
 
-fn loaded_in<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
+/// The keys of the tables a body of unit `unit` loads or clears.
+fn loaded_in(ctx: &Ctx, unit: usize, body: &[Stmt], out: &mut BTreeSet<String>) {
     for_each_stmt(body, &mut |stmt| {
-        if let StmtKind::Load(t, None) | StmtKind::Clear(t, None) = &stmt.kind {
-            out.insert(t);
+        if let StmtKind::Load(t, file) | StmtKind::Clear(t, file) = &stmt.kind {
+            out.extend(ctx.table_key(unit, t, file.as_deref()));
         }
     });
 }
 
-fn unloaded_saves<'a>(
+/// The key of the table a target starts from, when it names one.
+fn appended_table(ctx: &Ctx, target: &Target) -> Option<String> {
+    match target {
+        Target::Var(name) => ctx.table_key(ctx.current, name, None),
+        Target::InFile { name, file } => ctx.table_key(ctx.current, name, Some(file)),
+        Target::Field { of, .. } | Target::Item { of, .. } => appended_table(ctx, of),
+    }
+}
+
+fn unloaded_saves(
     ctx: &mut Ctx,
-    body: &'a [Stmt],
-    loaded: &BTreeSet<&str>,
-    reported: &mut BTreeSet<&'a str>,
+    body: &[Stmt],
+    loaded: &BTreeSet<String>,
+    reported: &mut BTreeSet<String>,
 ) {
     for stmt in body {
-        if let StmtKind::Save(t, None) = &stmt.kind {
-            let known = ctx.program.tables().any(|d| &d.name == t);
-            if known && !loaded.contains(t.as_str()) && reported.insert(t) {
+        if let StmtKind::Save(name, file) = &stmt.kind {
+            let key = ctx.table_key(ctx.current, name, file.as_deref());
+            if let Some(key) = key.filter(|k| !loaded.contains(k) && reported.insert(k.clone())) {
+                let t = ctx.shown(&key);
                 let msg = format!(
                     "{t} is saved here but nothing in this program loads it. Add load {t} before the first change, or clear {t} if you mean to start the file again"
                 );
@@ -59,23 +75,30 @@ fn unloaded_saves<'a>(
 
 /// `appended` is shared with the blocks inside `body`, so an append anywhere earlier in the
 /// feature counts, including one inside an if or a loop.
-fn load_after_append<'a>(ctx: &mut Ctx, body: &'a [Stmt], appended: &mut BTreeMap<&'a str, Line>) {
+fn load_after_append(ctx: &mut Ctx, body: &[Stmt], appended: &mut BTreeMap<String, Line>) {
     for stmt in body {
         match &stmt.kind {
             StmtKind::Append { target, .. } => {
-                appended.entry(target.root()).or_insert(stmt.line);
+                if let Some(key) = appended_table(ctx, target) {
+                    appended.entry(key).or_insert(stmt.line);
+                }
             }
-            StmtKind::Load(t, None) => {
-                let known = ctx.program.tables().any(|d| &d.name == t);
-                if let Some(line) = appended.remove(t.as_str()).filter(|_| known) {
-                    let msg = format!("load {t} replaces the rows appended on line {line}");
+            StmtKind::Load(t, file) => {
+                let key = ctx.table_key(ctx.current, t, file.as_deref());
+                if let Some((key, line)) = key.and_then(|k| Some((k.clone(), appended.remove(&k)?)))
+                {
+                    let msg = format!(
+                        "load {} replaces the rows appended on line {line}",
+                        ctx.shown(&key)
+                    );
                     let d = ctx.warning(stmt.line, msg);
                     ctx.diags.push(d);
                 }
             }
             // After a `save` the appended rows are on file, so a later `load` does not lose them.
-            StmtKind::Clear(t, None) | StmtKind::Save(t, None) => {
-                appended.remove(t.as_str());
+            StmtKind::Clear(t, file) | StmtKind::Save(t, file) => {
+                let key = ctx.table_key(ctx.current, t, file.as_deref());
+                let _ = key.map(|k| appended.remove(&k));
             }
             _ => {}
         }

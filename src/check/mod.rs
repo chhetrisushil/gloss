@@ -549,6 +549,56 @@ mod tests {
         );
     }
 
+    fn in_d(body: &str) -> Vec<String> {
+        let main = format!("use \"d.gloss\"\nfeature start\n{body}");
+        lines(&main, &[("d.gloss", ROWS)])
+    }
+
+    #[test]
+    fn load_and_save_a_table_of_another_file() {
+        let all = "  load rows of d.gloss\n  append (Expense of d.gloss with amount 1) to rows of d.gloss\n  save rows of d.gloss\n  clear rows of d.gloss\n  save rows of d.gloss\n";
+        assert_eq!(in_d(all), [] as [&str; 0]);
+        assert_eq!(
+            in_d("  load rows of d.gloss\n  append 1 to rows of d.gloss\n"),
+            [
+                "line 4: append 1 to rows of d.gloss. rows of d.gloss holds Expense of d.gloss; 1 is a number."
+            ]
+        );
+        assert_eq!(
+            in_d("  save rows of d.gloss\n"),
+            [
+                "line 3: save rows of d.gloss. rows of d.gloss is saved here but nothing in this program loads it. Add load rows of d.gloss before the first change, or clear rows of d.gloss if you mean to start the file again."
+            ]
+        );
+        assert_eq!(
+            in_d(
+                "  append (Expense of d.gloss with amount 1) to rows of d.gloss\n  load rows of d.gloss\n  save rows of d.gloss\n"
+            ),
+            [
+                "line 4: warning: load rows of d.gloss. load rows of d.gloss replaces the rows appended on line 3."
+            ]
+        );
+    }
+
+    #[test]
+    fn two_tables_named_alike_are_kept_apart_by_the_loads_and_appends() {
+        let main = "use \"d.gloss\"\ntable rows of Expense of d.gloss in \"m.csv\"\nfeature start\n  append (Expense of d.gloss with amount 1) to rows\n  load rows of d.gloss\n  load rows\n  save rows\n  save rows of d.gloss\n";
+        let got = lines(main, &[("d.gloss", ROWS)]);
+        let want = "line 6: warning: load rows. load rows replaces the rows appended on line 4.";
+        assert_eq!(got, [want]);
+    }
+
+    #[test]
+    fn a_table_of_another_file_never_changes_a_local_name() {
+        let kept = "  set rows to nothing as Expense of d.gloss\n  set rows to Expense of d.gloss with amount 1\n  if rows is not nothing\n    load rows of d.gloss\n    clear rows of d.gloss\n    show amount of rows\n";
+        assert_eq!(in_d(kept), [] as [&str; 0]);
+        let walked = "  set rows to list of 1, 2\n  for each r in rows\n    clear rows of d.gloss\n    load rows of d.gloss\n    show r\n";
+        assert_eq!(in_d(walked), [] as [&str; 0]);
+        let take = "feature take\n  needs rows as list of number\n  append (Expense of d.gloss with amount 1) to rows of d.gloss\n";
+        let main = format!("use \"d.gloss\"\n{take}feature start\n  show 1\n");
+        assert_eq!(lines(&main, &[("d.gloss", ROWS)]), [] as [&str; 0]);
+    }
+
     #[test]
     fn a_table_whose_record_is_refused_never_takes_the_local_record_of_that_name() {
         let main = "record Expense\n  amount as number\ntable rows of Expense of zz.gloss in \"r.csv\"\nfeature start\n  for each e in rows\n    show price of e + 1\n";

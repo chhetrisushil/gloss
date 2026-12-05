@@ -295,7 +295,10 @@ pub(crate) fn changes(stmt: &Stmt, f: &mut dyn FnMut(&Target)) {
         | StmtKind::Multiply { target, .. }
         | StmtKind::Divide { target, .. }
         | StmtKind::Append { target, .. } => f(target),
-        StmtKind::Ask { into: name, .. } | StmtKind::Load(name, _) | StmtKind::Clear(name, _) => {
+        // A table of another file is no local name.
+        StmtKind::Ask { into: name, .. }
+        | StmtKind::Load(name, None)
+        | StmtKind::Clear(name, None) => {
             f(&Target::Var(name.clone()));
         }
         _ => {}
