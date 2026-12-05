@@ -190,20 +190,38 @@ pub fn check_files(
     text: &str,
     folder: &dyn program::folder::Folder,
 ) -> (Vec<Diagnostic>, Option<Checked>) {
+    let (diagnostics, outcome) = check_files_keeping(main_name, text, folder);
+    (diagnostics, outcome.ok())
+}
+
+/// Like `check_files`, but a program that loaded and has an error gives the files it loaded
+/// (`Err(Some(..))`), so a caller can look at them without reading them again; `Err(None)`
+/// is a program whose files could not be loaded.
+pub fn check_files_keeping(
+    main_name: &str,
+    text: &str,
+    folder: &dyn program::folder::Folder,
+) -> (
+    Vec<Diagnostic>,
+    Result<Checked, Option<program::load::Loaded>>,
+) {
     let (mut diagnostics, loaded) = program::load::load(main_name, text, folder);
     let Some(loaded) = loaded else {
-        return (diagnostics, None);
+        return (diagnostics, Err(None));
     };
     let checked = check::check_units(&loaded);
     diagnostics.extend(checked.diagnostics);
     diag::sort(&mut diagnostics);
     let clean = !diagnostics.iter().any(Diagnostic::is_error);
-    let built = checked.types.filter(|_| clean).map(|types| Checked {
-        loaded,
-        written: Source::new(text),
-        types,
-    });
-    (diagnostics, built)
+    let outcome = match checked.types.filter(|_| clean) {
+        Some(types) => Ok(Checked {
+            loaded,
+            written: Source::new(text),
+            types,
+        }),
+        None => Err(Some(loaded)),
+    };
+    (diagnostics, outcome)
 }
 
 /// Checks, lowers and encodes a program as an x86-64 Linux executable. A program with an
@@ -264,6 +282,18 @@ mod tests {
                 .ends_with("is used but nothing from it is named.")
         );
         assert!(checked.is_some());
+    }
+
+    #[test]
+    fn the_units_and_the_test_count_sum_every_file() {
+        use crate::program::folder::MemFolder;
+        let main = "use \"a.gloss\"\nfeature start\n  run f of a.gloss\ntest \"m\"\n  set y to 1\n";
+        let a = "feature f\n  show 1\ntest \"a1\"\n  set y to 1\ntest \"a2\"\n  set y to 2\n";
+        let folder = MemFolder::new(&[("a.gloss", a)]);
+        let (_, checked) = super::check_files("main.gloss", main, &folder);
+        let checked = checked.unwrap();
+        assert_eq!(checked.units().len(), 2);
+        assert_eq!(checked.test_count(), 3);
     }
 
     #[test]

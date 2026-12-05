@@ -27,8 +27,25 @@ pub trait Prompt {
 pub struct BuildOptions {
     /// The files named by `--allow`, in the order given.
     pub allow: Vec<String>,
+    /// The command, which the refusal to approve names.
+    pub command: Command,
+}
+
+/// The commands that list and approve file permissions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Build,
+    Trace,
+}
+
+impl std::fmt::Display for Command {
     /// The command's name as the refusal to approve says it: `Build` or `Trace`.
-    pub command: &'static str,
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Command::Build => "Build",
+            Command::Trace => "Trace",
+        })
+    }
 }
 
 /// Every command `run` dispatches (the USAGE text names the same seven).
@@ -144,7 +161,7 @@ pub fn run_in(
         "build" => {
             let options = BuildOptions {
                 allow,
-                command: "Build",
+                command: Command::Build,
             };
             build(Path::new(file), &name, &text, &options, prompt, out, err)
         }
@@ -154,7 +171,7 @@ pub fn run_in(
         "trace" => {
             let options = BuildOptions {
                 allow,
-                command: "Trace",
+                command: Command::Trace,
             };
             trace(Path::new(file), &name, &text, &options, prompt, out, err)
         }
@@ -454,17 +471,14 @@ fn prepare(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<crate::Checked, i32> {
-    let (mut diagnostics, checked) = check_in_folder(path, name, text);
-    // A program with a check error gives no `Checked`, but its files are still read for the
-    // clash check, so the clashes are shown with the errors.
-    let loaded = match &checked {
-        Some(_) => None,
-        None => crate::program::load::load(name, text, &StdFolder::new(parent_of(path))).1,
+    let (mut diagnostics, outcome) =
+        crate::check_files_keeping(name, text, &StdFolder::new(parent_of(path)));
+    // A program with a check error gives no `Checked`, but the files it loaded are still
+    // used for the clash check, so the clashes are shown with the errors.
+    let units = match &outcome {
+        Ok(checked) => checked.units(),
+        Err(loaded) => loaded.as_ref().map_or(&[][..], |l| &l.units[..]),
     };
-    let units = checked.as_ref().map_or_else(
-        || loaded.as_ref().map_or(&[][..], |l| &l.units[..]),
-        |c| c.units(),
-    );
     let clashes = executable_clashes(name, units, &diagnostics);
     diagnostics.extend(clashes);
     crate::diag::sort(&mut diagnostics);
@@ -474,9 +488,9 @@ fn prepare(
     if diagnostics.iter().any(|d| d.is_error()) {
         return Err(3);
     }
-    let checked = checked.ok_or(3)?;
+    let checked = outcome.map_err(|_| 3)?;
     // After the checks and before anything is listed, asked or written.
-    if options.command == "Trace" {
+    if options.command == Command::Trace {
         refuse_several(&checked, "trace", err)?;
     }
     let entries = checked.permissions();
