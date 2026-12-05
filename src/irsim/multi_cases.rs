@@ -23,12 +23,16 @@ fn run_multi_case(case: &Path) -> Result<(), String> {
     let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
     let status = case_status(case);
     let text = std::fs::read_to_string(case).unwrap();
-    let copy = linked_copy(case);
-    let folder = StdFolder::new(copy.as_deref().unwrap_or(case.parent().unwrap()));
-    let (diagnostics, checked) = crate::check_files("main.gloss", &text, &folder);
-    if let Some(copy) = copy {
-        let _ = std::fs::remove_dir_all(copy);
+    if skipped_without_links(case) {
+        return Ok(());
     }
+    let copy = linked_copy(case);
+    let folder = StdFolder::new(
+        copy.as_ref()
+            .map_or(case.parent().unwrap(), LinkedCopy::path),
+    );
+    let (diagnostics, checked) = crate::check_files("main.gloss", &text, &folder);
+    drop(copy);
     let Some(checked) = checked else {
         let messages: String = diagnostics
             .iter()
