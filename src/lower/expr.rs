@@ -130,7 +130,11 @@ impl Lowerer<'_> {
                 self.emit(Inst::Const(Reg::A, 0));
                 Ok(())
             }
-            ExprKind::BuildRecord { record, fields, .. } => self.build_record(record, fields),
+            ExprKind::BuildRecord {
+                record,
+                file,
+                fields,
+            } => self.build_record((record, file.as_deref()), fields),
             ExprKind::FieldOf { field, of } => self.field_of(field, of),
             ExprKind::Call {
                 feature,

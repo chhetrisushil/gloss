@@ -5,9 +5,7 @@ use super::resolve::Named;
 use super::{Ctx, NameKind, Ty, combine, features, names, similar};
 use crate::ast::print;
 use crate::ast::program::FeatureDecl;
-use crate::ast::{
-    ArithOp, CompareOp, Conversion, Expr, ExprKind, Fact, ItemType, Line, PlainType, Type,
-};
+use crate::ast::{ArithOp, CompareOp, Conversion, Expr, ExprKind, Fact, ItemType, Line};
 
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
@@ -19,27 +17,6 @@ pub struct Env<'a> {
     pub loops: &'a [String],
     /// The paths a check covers here.
     pub checked: &'a Checked,
-}
-
-/// The one conversion from a declared type to a checker type: `list of` nests and
-/// `or nothing` wraps in `Maybe`.
-pub(crate) fn ty_of(t: &Type) -> Ty {
-    let item = item_ty(&t.item);
-    if t.or_nothing {
-        Ty::Maybe(Box::new(item))
-    } else {
-        item
-    }
-}
-
-fn item_ty(t: &ItemType) -> Ty {
-    match t {
-        ItemType::Plain(PlainType::Number) => Ty::Number,
-        ItemType::Plain(PlainType::Text) => Ty::Text,
-        ItemType::Plain(PlainType::Truth) => Ty::Truth,
-        ItemType::Record(name, _) => Ty::Record(name.clone()),
-        ItemType::List(inner) => Ty::List(Box::new(item_ty(inner))),
-    }
 }
 
 /// The type of a declared item type in an expression, once its record is found: a missing or

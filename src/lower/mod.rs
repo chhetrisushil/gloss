@@ -106,9 +106,14 @@ impl<'a> Context<'a> {
     /// The index of the file a reference written in the file being lowered names with `file`
     /// after it, or the file itself when it names none.
     pub fn unit_in(&self, file: Option<&str>) -> usize {
+        self.unit_from(self.unit, file)
+    }
+
+    /// Like `unit_in`, for a reference written in file `from`.
+    pub fn unit_from(&self, from: usize, file: Option<&str>) -> usize {
         match file {
-            None => self.unit,
-            Some(p) => unit_used(self.units, self.main, self.unit, p)
+            None => from,
+            Some(p) => unit_used(self.units, self.main, from, p)
                 .expect("the checker accepted the file this reference names"),
         }
     }

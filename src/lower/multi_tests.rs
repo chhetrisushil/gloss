@@ -44,6 +44,38 @@ fn two_features_named_alike_in_two_files_are_two_routines() {
 }
 
 #[test]
+fn a_record_of_another_file_is_built_read_and_shown() {
+    let main = "use \"d.gloss\"\nfeature start\n  \
+                set e to Expense of d.gloss with name \"Lunch\", amount 120\n  \
+                show amount of e\n  show name of e\n  show e\n";
+    let d = "record Expense\n  name as text\n  amount as number\n";
+    let shown = output(main, &[("d.gloss", d)]);
+    assert!(shown.starts_with("120\nLunch\n"), "{shown}");
+    assert!(shown.contains("Lunch"), "{shown}");
+}
+
+#[test]
+fn two_records_named_alike_in_two_files_are_two_types() {
+    let main = "use \"d.gloss\"\nrecord E\n  n as number\n\nfeature start\n  \
+                set a to E with n 1\n  set b to E of d.gloss with label \"x\", n 2\n  \
+                show n of a\n  show label of b\n  show n of b\n";
+    let d = "record E\n  label as text\n  n as number\n";
+    assert_eq!(output(main, &[("d.gloss", d)]), "1\nx\n2\n");
+}
+
+#[test]
+fn a_record_of_another_file_has_fields_typed_in_its_own_file() {
+    let main = "use \"d.gloss\"\nuse \"e.gloss\"\nfeature start\n  \
+                set i to Item of e.gloss with name \"pen\"\n  \
+                set o to Order of d.gloss with piece i, qty 2\n  \
+                show qty of o\n  show o\n";
+    let d = "use \"e.gloss\"\nrecord Order\n  piece as Item of e.gloss\n  qty as number\n";
+    let e = "record Item\n  name as text\n";
+    let shown = output(main, &[("d.gloss", d), ("e.gloss", e)]);
+    assert!(shown.starts_with("2\n") && shown.contains("pen"), "{shown}");
+}
+
+#[test]
 fn routine_names_follow_keys() {
     let main = "use \"d.gloss\"\nfeature start\n  run count_rows of d.gloss\n";
     let d = "feature count_rows\n  show 1\n";
