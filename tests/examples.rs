@@ -42,6 +42,7 @@ fn snapshot() -> Vec<(PathBuf, Vec<u8>)> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|p| !p.is_dir())
         .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
         .collect();
     files.sort();

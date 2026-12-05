@@ -1,0 +1,8 @@
+use "models.gloss"
+
+table expenses of Expense of models.gloss in "expenses.csv"
+
+feature add_expense
+  needs label as text, cost as number, kind as text
+  append Expense of models.gloss with name label, amount cost, category kind to expenses
+  give count of expenses

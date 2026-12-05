@@ -8,3 +8,4 @@
 !/examples/*.allow
 !/examples/report.csv
 !/examples/inventory.csv
+!/examples/expenses_split/

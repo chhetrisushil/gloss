@@ -1,0 +1,12 @@
+record Expense
+  name as text
+  amount as number
+  category as text
+
+feature describe
+  needs expense as Expense
+  give name of expense
+
+test "an expense is described by its name"
+  set lunch to Expense with name "Lunch", amount 12.5, category "food"
+  expect describe with lunch is "Lunch"
