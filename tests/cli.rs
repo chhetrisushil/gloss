@@ -1115,3 +1115,103 @@ fn a_stale_trace_is_refused_as_stale_even_when_it_is_not_text() {
         "x.trace is older than x.gloss; run gloss trace x.gloss again\n",
     );
 }
+
+// The terminal view, driven through `run_in` with a fake terminal and a given environment.
+
+struct NoPrompt;
+
+impl gloss::cli::Prompt for NoPrompt {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+    fn ask(&mut self, question: &str) -> Option<String> {
+        panic!("unexpected question: {question}");
+    }
+}
+
+fn step_terminal_in(
+    p: &TempFile,
+    term: &mut gloss::step::term::fake::FakeTerminal,
+    vars: &[(&str, &str)],
+) -> (i32, String, String) {
+    let args: Vec<String> = ["step", p.to_str().unwrap(), "--view", "terminal"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let env = |key: &str| {
+        vars.iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_string())
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = gloss::cli::run_in(&args, &mut out, &mut err, &mut NoPrompt, term, &env);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+fn keys(keys: &[&str]) -> gloss::step::term::fake::FakeTerminal {
+    use gloss::step::term::fake::{FakeTerminal, Input};
+    FakeTerminal::new().with_input(
+        keys.iter()
+            .map(|k| Input::Bytes(k.as_bytes().to_vec()))
+            .collect(),
+    )
+}
+
+#[test]
+fn terminal_view_runs_and_quits_on_q() {
+    let p = stepped("termrun", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let mut term = keys(&["n", "q"]);
+    let (code, out, err) = step_terminal_in(&p, &mut term, &[]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+    assert_eq!(
+        term.log,
+        [
+            "save",
+            "install signals",
+            "raw",
+            "size",
+            "size",
+            "restore saved:1",
+            "uninstall signals"
+        ]
+    );
+    let shown = String::from_utf8_lossy(&term.written);
+    assert!(shown.contains("step 1 of 1"), "{shown}");
+}
+
+#[test]
+fn terminal_view_refuses_without_a_terminal() {
+    let p = stepped("termnotty", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let mut term = keys(&[]);
+    term.tty = false;
+    let (code, out, err) = step_terminal_in(&p, &mut term, &[]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (3, "", "gloss step --view terminal needs a terminal\n")
+    );
+    assert!(term.log.is_empty() && term.written.is_empty());
+}
+
+#[test]
+fn the_trace_refusals_come_before_the_terminal_check() {
+    let mut term = keys(&[]);
+    term.tty = false;
+    let p = temp_named("termorder1", "x.gloss", ONE_SHOW);
+    let (code, out, err) = step_terminal_in(&p, &mut term, &[]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (3, "", "x.trace not found; run gloss trace x.gloss first\n")
+    );
+    let p = temp_named("termorder2", "x.gloss", "feature start\n  show nope\n");
+    let (code, out, err) = step_terminal_in(&p, &mut term, &[]);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(
+        !err.is_empty() && !err.contains("needs a terminal"),
+        "{err}"
+    );
+    assert!(term.log.is_empty());
+}

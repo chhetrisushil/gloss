@@ -5,6 +5,11 @@ use std::path::Path;
 
 use crate::diag::Diagnostic;
 use crate::source::Source;
+use crate::step::term::Viewer;
+use crate::step::term::run::run_loop;
+use crate::step::term::session::session;
+use crate::step::term::std_tty::StdTerminal;
+use crate::step::term::tty::Terminal;
 use crate::{format_source, parse_source};
 
 const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step)\n";
@@ -85,6 +90,20 @@ pub fn run(
     err: &mut dyn Write,
     prompt: &mut dyn Prompt,
 ) -> i32 {
+    let real_env =
+        |key: &str| std::env::var_os(key).map(|value| value.to_string_lossy().into_owned());
+    run_in(args, out, err, prompt, &mut StdTerminal::new(), &real_env)
+}
+
+/// `run` with the terminal and the environment given, so tests can give a fake of each.
+pub fn run_in(
+    args: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    prompt: &mut dyn Prompt,
+    term: &mut dyn Terminal,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> i32 {
     let Some(Args {
         command,
         file,
@@ -139,7 +158,8 @@ pub fn run(
             trace(Path::new(file), &name, &text, &options, prompt, out, err)
         }
         "format" => format(file, &name, &text, out, err),
-        "step" => step(view.as_deref(), file, &name, &text, out, err),
+        "step" if view.as_deref() == Some("web") => step_web(file, &name, &text, out, err),
+        "step" => step_terminal(term, env, file, &name, &text, err),
         _ => unreachable!("checked against COMMANDS"),
     }
 }
@@ -162,20 +182,47 @@ fn check_view(view: Option<&str>, err: &mut dyn Write) -> Result<(), i32> {
     }
 }
 
-/// `gloss step`, once the view is valid and the file is read.
-fn step(
-    view: Option<&str>,
+/// `gloss step --view terminal`, once the file is read. The checks run in the order the
+/// web view's do (P4): the program, the trace, and only then the terminal and its locale,
+/// so nothing touches `stty` unless the view can run.
+fn step_terminal(
+    term: &mut dyn Terminal,
+    env: &dyn Fn(&str) -> Option<String>,
     path: &str,
     name: &str,
     text: &str,
-    out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    if view == Some("web") {
-        return step_web(path, name, text, out, err);
+    let (checked, timeline) = match load_timeline(path, name, text, err) {
+        Ok(loaded) => loaded,
+        Err(status) => return status,
+    };
+    if !term.is_terminal() {
+        let _ = writeln!(err, "gloss step --view terminal needs a terminal");
+        return 3;
     }
-    let _ = writeln!(err, "gloss step --view terminal is not built yet");
-    3
+    if let Some(refusal) = locale_refusal(env) {
+        let _ = writeln!(err, "{refusal}");
+        return 3;
+    }
+    let colour = env("NO_COLOR").is_none_or(|v| v.is_empty());
+    let mut viewer = Viewer::new(timeline, checked.text_charts());
+    session(term, err, |t| run_loop(t, &mut viewer, colour))
+}
+
+/// R8: the first of LC_ALL, LC_CTYPE and LANG that is set and not empty decides the
+/// locale; it must name UTF-8. No variable set is accepted.
+fn locale_refusal(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let (var, value) = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find_map(|var| env(var).filter(|v| !v.is_empty()).map(|v| (var, v)))?;
+    let lower = value.to_lowercase();
+    if lower.contains("utf-8") || lower.contains("utf8") {
+        return None;
+    }
+    Some(format!(
+        "gloss step --view terminal needs a UTF-8 terminal ({var} is {value})"
+    ))
 }
 
 /// The most steps a page has before its size is reported (P15).
