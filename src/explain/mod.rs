@@ -4,7 +4,7 @@ mod comment;
 
 use comment::comment;
 
-use crate::check::{FeatureInfo, TypeInfo};
+use crate::check::{FeatureInfo, TypeInfo, View};
 use crate::lower::{FunctionNotes, Notes, spell_invisible};
 use crate::source::Source;
 use crate::target::listing::{Item, Routine};
@@ -72,7 +72,7 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes) {
         seen.push(name);
         out.push_str(&format!(
             "  {name}: {}, input {}, at [rbp+{}]\n",
-            ty.describe(),
+            ty.describe(View::MAIN),
             k + 1,
             16 + 8 * (count - k - 1)
         ));
@@ -82,7 +82,7 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes) {
             seen.push(name);
             out.push_str(&format!(
                 "  {name}: {}, created on line {line}, at {}\n",
-                ty.describe(),
+                ty.describe(View::MAIN),
                 slot_of(notes, name)
             ));
         }
@@ -91,13 +91,13 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes) {
     // but differ in type, and then each type is named.
     let mut loops: Vec<(&str, String)> = Vec::new();
     for var in &info.loops {
-        let pair = (var.name.as_str(), var.ty.describe());
+        let pair = (var.name.as_str(), var.ty.describe(View::MAIN));
         if !seen.contains(&pair.0) && !loops.contains(&pair) {
             loops.push(pair);
             out.push_str(&format!(
                 "  {}: {}, loop variable on line {}, at {}\n",
                 var.name,
-                var.ty.describe(),
+                var.ty.describe(View::MAIN),
                 var.line,
                 slot_of(notes, &var.name)
             ));

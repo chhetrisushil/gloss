@@ -1,17 +1,35 @@
 use super::Ty;
+use crate::program::shown;
+
+/// The file a message is written in, which decides how a record or table of another file
+/// reads: types reach a reader only through `describe` and `described`, which take it.
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    /// The path of the file, `None` for the main file.
+    pub here: Option<&'a str>,
+    pub main: &'a str,
+}
+
+impl View<'_> {
+    /// A message in the main file.
+    pub const MAIN: View<'static> = View {
+        here: None,
+        main: "",
+    };
+}
 
 impl Ty {
     /// How the type reads in messages.
-    pub fn describe(&self) -> String {
+    pub fn describe(&self, v: View) -> String {
         match self {
             Ty::Number => "number".into(),
             Ty::Text => "text".into(),
             Ty::Truth => "truth".into(),
-            Ty::Record(name) => name.clone(),
-            Ty::List(item) => format!("list of {}", item.describe()),
-            Ty::Table { table, .. } => format!("table {table}"),
+            Ty::Record(key) => shown(key, v.here, v.main),
+            Ty::List(item) => format!("list of {}", item.describe(v)),
+            Ty::Table { table, .. } => format!("table {}", shown(table, v.here, v.main)),
             Ty::NoValue | Ty::NothingLit => "nothing".into(),
-            Ty::Maybe(inner) => format!("{} or nothing", inner.describe()),
+            Ty::Maybe(inner) => format!("{} or nothing", inner.describe(v)),
             Ty::Error => "an error".into(),
         }
     }
@@ -36,11 +54,11 @@ impl Ty {
     }
 
     /// The type with its article, as in "n is a number".
-    pub fn described(&self) -> String {
+    pub fn described(&self, v: View) -> String {
         match self {
-            Ty::Number | Ty::Truth | Ty::List(_) => format!("a {}", self.describe()),
-            Ty::Table { .. } => format!("the {}", self.describe()),
-            _ => self.describe(),
+            Ty::Number | Ty::Truth | Ty::List(_) => format!("a {}", self.describe(v)),
+            Ty::Table { .. } => format!("the {}", self.describe(v)),
+            _ => self.describe(v),
         }
     }
 }
@@ -66,20 +84,20 @@ mod tests {
     #[test]
     fn describes_and_itemises() {
         let list = Ty::List(Box::new(Ty::Number));
-        assert_eq!(list.describe(), "list of number");
+        assert_eq!(list.describe(View::MAIN), "list of number");
         let table = Ty::Table {
             table: "es".into(),
             record: "E".into(),
         };
-        assert_eq!(table.describe(), "table es");
-        assert_eq!(Ty::NoValue.describe(), "nothing");
+        assert_eq!(table.describe(View::MAIN), "table es");
+        assert_eq!(Ty::NoValue.describe(View::MAIN), "nothing");
         assert_eq!(list.item(), Some(Ty::Number));
         assert_eq!(table.item(), Some(Ty::Record("E".into())));
         assert_eq!(Ty::Text.item(), None);
-        assert_eq!(Ty::Number.described(), "a number");
-        assert_eq!(Ty::Text.described(), "text");
-        assert_eq!(list.described(), "a list of number");
-        assert_eq!(table.described(), "the table es");
+        assert_eq!(Ty::Number.described(View::MAIN), "a number");
+        assert_eq!(Ty::Text.described(View::MAIN), "text");
+        assert_eq!(list.described(View::MAIN), "a list of number");
+        assert_eq!(table.described(View::MAIN), "the table es");
     }
 
     #[test]
@@ -110,11 +128,11 @@ mod tests {
     #[test]
     fn maybe_describes_and_has_no_item() {
         let cell = Ty::Maybe(Box::new(Ty::Record("Cell".into())));
-        assert_eq!(cell.describe(), "Cell or nothing");
-        assert_eq!(cell.described(), "Cell or nothing");
+        assert_eq!(cell.describe(View::MAIN), "Cell or nothing");
+        assert_eq!(cell.described(View::MAIN), "Cell or nothing");
         assert_eq!(cell.item(), None);
         let grid = Ty::List(Box::new(Ty::List(Box::new(Ty::Number))));
-        assert_eq!(grid.describe(), "list of list of number");
+        assert_eq!(grid.describe(View::MAIN), "list of list of number");
         assert_eq!(cell.clone().norm(), cell);
     }
 }

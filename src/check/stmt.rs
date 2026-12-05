@@ -199,7 +199,7 @@ impl Walk<'_, '_> {
                     let msg = format!(
                         "{} is {}, so it has no field {field}",
                         target_text(of),
-                        other.described()
+                        other.described(self.ctx.view())
                     );
                     self.report(line, msg, None)
                 }
@@ -210,7 +210,7 @@ impl Walk<'_, '_> {
                     let msg = format!(
                         "The position in item must be a number; {} is {}",
                         print::expr(position),
-                        p.described()
+                        p.described(self.ctx.view())
                     );
                     self.report(line, msg, None);
                 }
@@ -220,7 +220,7 @@ impl Walk<'_, '_> {
                         let msg = format!(
                             "item works on lists and tables; {} is {}",
                             target_text(of),
-                            t.described()
+                            t.described(self.ctx.view())
                         );
                         self.report(line, msg, None)
                     }),
@@ -260,7 +260,7 @@ impl Walk<'_, '_> {
             let msg = format!(
                 "{verb} works on numbers; {} is {}",
                 print::expr(value),
-                v.described()
+                v.described(self.ctx.view())
             );
             self.report(line, msg, None);
         }
@@ -279,7 +279,10 @@ impl Walk<'_, '_> {
                 );
             }
             _ => {
-                let msg = format!("{verb} works on numbers; {name} is {}", t.described());
+                let msg = format!(
+                    "{verb} works on numbers; {name} is {}",
+                    t.described(self.ctx.view())
+                );
                 self.report(line, msg, None);
             }
         }
@@ -305,8 +308,10 @@ impl Walk<'_, '_> {
                         let have = self.vars.get(name).cloned();
                         let plain = |t: &Ty| !matches!(t, Ty::Maybe(_) | Ty::Error);
                         if let Some(have) = have.filter(plain) {
-                            let msg =
-                                format!("{name} is {}, so it cannot be nothing", have.described());
+                            let msg = format!(
+                                "{name} is {}, so it cannot be nothing",
+                                have.described(self.ctx.view())
+                            );
                             return self.error(stmt.line, msg);
                         }
                     }
@@ -317,7 +322,7 @@ impl Walk<'_, '_> {
                     if let Some(msg) = check {
                         return self.error(stmt.line, msg);
                     }
-                    let action = format!("be set to {}", ty.described());
+                    let action = format!("be set to {}", ty.described(self.ctx.view()));
                     if let Some(have) = have {
                         self.ctx.mark_boxed(value, &ty, &have);
                     }
@@ -331,12 +336,12 @@ impl Walk<'_, '_> {
                         }
                         let cannot = match ty {
                             Ty::NothingLit => "be nothing".to_string(),
-                            _ => format!("be set to {}", ty.described()),
+                            _ => format!("be set to {}", ty.described(self.ctx.view())),
                         };
                         let msg = format!(
                             "{} is {}, so it cannot {cannot}",
                             target_text(target),
-                            have.described()
+                            have.described(self.ctx.view())
                         );
                         self.error(stmt.line, msg);
                     }
@@ -429,7 +434,10 @@ impl Walk<'_, '_> {
                 };
                 let t = self.target_ty(stmt.line, &Target::Var(name.clone()));
                 if !matches!(t, Ty::Table { .. } | Ty::Error) {
-                    let msg = format!("{verb} works on tables; {name} is {}", t.described());
+                    let msg = format!(
+                        "{verb} works on tables; {name} is {}",
+                        t.described(self.ctx.view())
+                    );
                     self.error(stmt.line, msg);
                 }
             }
@@ -439,7 +447,10 @@ impl Walk<'_, '_> {
                     if t != Ty::Error {
                         let what =
                             format!("for each … in walks a list or table; {}", print::expr(list));
-                        self.error(stmt.line, format!("{what} is {}", t.described()));
+                        self.error(
+                            stmt.line,
+                            format!("{what} is {}", t.described(self.ctx.view())),
+                        );
                     }
                     Ty::Error
                 });
@@ -504,7 +515,11 @@ impl Walk<'_, '_> {
     fn require(&mut self, line: Line, e: &Expr, want: &Ty, lead: &str) {
         let t = self.value(e);
         if t != *want && t != Ty::Error {
-            let msg = format!("{lead}; {} is {}", print::expr(e), t.described());
+            let msg = format!(
+                "{lead}; {} is {}",
+                print::expr(e),
+                t.described(self.ctx.view())
+            );
             self.error(line, msg);
         }
     }
@@ -574,7 +589,7 @@ impl Walk<'_, '_> {
             if t != Ty::Error {
                 let msg = format!(
                     "append works on lists and tables; {list} is {}",
-                    t.described()
+                    t.described(self.ctx.view())
                 );
                 self.error(line, msg);
             }
@@ -585,9 +600,9 @@ impl Walk<'_, '_> {
         } else if v != Ty::Error && !fits(&v, &item) {
             let msg = format!(
                 "{list} holds {}; {} is {}",
-                item.describe(),
+                item.describe(self.ctx.view()),
                 print::expr(value),
-                v.described()
+                v.described(self.ctx.view())
             );
             self.error(line, msg);
         }
@@ -619,10 +634,10 @@ impl Walk<'_, '_> {
         if self.loop_vars.iter().any(|v| v == name) {
             return;
         }
-        let origin = format!("line {at} made it {}", have.described());
+        let origin = format!("line {at} made it {}", have.described(self.ctx.view()));
         let msg = format!(
             "{name} is {}, so it cannot {action} ({origin})",
-            have.described()
+            have.described(self.ctx.view())
         );
         self.error(line, msg);
     }

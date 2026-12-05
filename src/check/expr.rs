@@ -272,7 +272,7 @@ fn binary_type(ctx: &mut Ctx, e: &Expr, op: ArithOp, l: (&Expr, Ty), r: (&Expr, 
             let msg = format!(
                 "{sym} needs numbers on both sides; {} is {}",
                 print::expr(operand),
-                t.described()
+                t.described(ctx.view())
             );
             report(ctx, e, msg, None);
             bad = true;
@@ -303,7 +303,7 @@ fn convert_type(ctx: &mut Ctx, e: &Expr, to: Conversion, value: &Expr, t: Ty) ->
             Ty::Number,
             Some(format!(
                 "as number converts text; {shown} is {}",
-                t.described()
+                t.described(ctx.view())
             )),
         ),
         (Conversion::ToText, Ty::Number | Ty::Truth) => (Ty::Text, None),
@@ -312,7 +312,7 @@ fn convert_type(ctx: &mut Ctx, e: &Expr, to: Conversion, value: &Expr, t: Ty) ->
             Ty::Text,
             Some(format!(
                 "Only numbers and truths can be converted to text; {shown} is {}",
-                t.described()
+                t.described(ctx.view())
             )),
         ),
         (Conversion::ToTextPlaces(_), Ty::Number) => (Ty::Text, None),
@@ -320,7 +320,7 @@ fn convert_type(ctx: &mut Ctx, e: &Expr, to: Conversion, value: &Expr, t: Ty) ->
             Ty::Text,
             Some(format!(
                 "with places works on numbers; {shown} is {}",
-                t.described()
+                t.described(ctx.view())
             )),
         ),
     };
@@ -338,7 +338,7 @@ fn number_only(ctx: &mut Ctx, e: &Expr, what: &str, operand: &Expr, t: Ty) -> Ty
             let msg = format!(
                 "{what} works on numbers; {} is {}",
                 print::expr(operand),
-                other.described()
+                other.described(ctx.view())
             );
             report(ctx, e, msg, None)
         }
@@ -417,7 +417,7 @@ fn field_type(ctx: &mut Ctx, e: &Expr, field: &str, of: &Expr, t: Ty) -> Ty {
             let msg = format!(
                 "{} is {}, so it has no field {field}",
                 print::expr(of),
-                other.described()
+                other.described(ctx.view())
             );
             report(ctx, e, msg, None)
         }
@@ -447,7 +447,7 @@ fn fact_type(ctx: &mut Ctx, e: &Expr, fact: Fact, of: &Expr, t: Ty) -> Ty {
             let msg = format!(
                 "{word} of works on lists and tables; {} is {}",
                 print::expr(of),
-                t.described()
+                t.described(ctx.view())
             );
             report(ctx, e, msg, None)
         }
@@ -462,7 +462,7 @@ fn item_of_type(ctx: &mut Ctx, e: &Expr, pos: (&Expr, Ty), of: (&Expr, Ty)) -> T
         let msg = format!(
             "The position in item must be a number; {} is {}",
             print::expr(pos_e),
-            pos_t.described()
+            pos_t.described(ctx.view())
         );
         report(ctx, e, msg, None);
         bad = true;
@@ -475,7 +475,7 @@ fn item_of_type(ctx: &mut Ctx, e: &Expr, pos: (&Expr, Ty), of: (&Expr, Ty)) -> T
                 let msg = format!(
                     "item works on lists and tables; {} is {}",
                     print::expr(of_e),
-                    of_t.described()
+                    of_t.described(ctx.view())
                 );
                 report(ctx, e, msg, None);
             }
