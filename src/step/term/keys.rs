@@ -2,7 +2,10 @@
 //!
 //! Rule: one pass over the bytes. A `CSI` (`ESC [ params final`) or `SS3`
 //! (`ESC O x`) sequence is consumed whole; only plain `C` and `D` finals are
-//! arrows, the rest give nothing. `ESC` plus any other byte (an Alt chord) is
+//! arrows, the rest give nothing. The final byte must be 0x40-0x7e (parameters
+//! and intermediates are 0x20-0x3f): any other byte ends the sequence unread
+//! and is decoded afresh, so a malformed sequence cannot swallow a Ctrl-C or
+//! Enter. `ESC` plus a printable byte (an Alt chord) is
 //! consumed as one unknown key and gives nothing; `ESC ESC` is `Esc` followed by
 //! whatever the second `ESC` starts. A lone `ESC` at the end of a read is `Esc`.
 //! A sequence cut off by the end of the bytes is dropped (a lost key, never a
@@ -41,8 +44,10 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
                     while end < bytes.len() && (0x20..=0x3f).contains(&bytes[end]) {
                         end += 1;
                     }
-                    // No final byte: truncated, dropped.
-                    if let Some(&fin) = bytes.get(end) {
+                    // The final byte is 0x40-0x7e. Any other byte (a control
+                    // byte, a UTF-8 byte) or the end of the bytes stops the
+                    // sequence: it is dropped, and that byte is decoded afresh.
+                    if let Some(&fin) = bytes.get(end).filter(|b| (0x40..=0x7e).contains(*b)) {
                         if end == start {
                             match fin {
                                 b'C' => keys.push(Key::Right),
@@ -55,14 +60,23 @@ pub fn decode(bytes: &[u8]) -> Vec<Key> {
                     i = end;
                 }
                 Some(b'O') => {
-                    match bytes.get(i + 1) {
-                        Some(b'C') => keys.push(Key::Right),
-                        Some(b'D') => keys.push(Key::Left),
+                    i += 1;
+                    match bytes.get(i) {
+                        Some(&fin) if (0x40..=0x7e).contains(&fin) => {
+                            match fin {
+                                b'C' => keys.push(Key::Right),
+                                b'D' => keys.push(Key::Left),
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                        // Not a final byte: the sequence is dropped, the byte decoded afresh.
                         _ => {}
                     }
-                    i = (i + 2).min(bytes.len());
                 }
-                Some(_) => i += 1,
+                // An Alt chord: ESC and one printable byte. Any other byte is decoded afresh.
+                Some(0x20..=0x7e) => i += 1,
+                Some(_) => {}
             },
             // Other control bytes and every byte of a UTF-8 character give nothing.
             _ => {}
@@ -122,6 +136,46 @@ mod tests {
     fn non_ascii_and_unknown_bytes_give_nothing() {
         assert_eq!(decode("é→😀x".as_bytes()), [Key::Char('x')]);
         assert_eq!(decode(&[0x00, 0x01, 0xff]), []);
+    }
+
+    #[test]
+    fn a_malformed_sequence_does_not_swallow_the_next_key() {
+        assert_eq!(decode(b"\x1b[1\x03"), [Key::Interrupt]);
+        assert_eq!(decode(b"\x1b[\r"), [Key::Enter]);
+        assert_eq!(decode(b"\x1b[1;\rn"), [Key::Enter, Key::Char('n')]);
+        assert_eq!(decode(b"\x1bO\x03"), [Key::Interrupt]);
+        assert_eq!(decode(b"\x1bO\r"), [Key::Enter]);
+        assert_eq!(decode(b"\x1b\x03"), [Key::Interrupt]);
+        assert_eq!(decode(b"\x1b\r"), [Key::Enter]);
+        assert_eq!(decode("\x1b[\u{e9}n".as_bytes()), [Key::Char('n')]);
+    }
+
+    #[test]
+    fn space_and_tilde_are_characters() {
+        assert_eq!(decode(b" ~"), [Key::Char(' '), Key::Char('~')]);
+        assert_eq!(decode(b"\x1b "), []);
+        assert_eq!(decode(b"\x1b~n"), [Key::Char('n')]);
+    }
+
+    #[test]
+    fn csi_intermediate_bytes_belong_to_the_sequence() {
+        assert_eq!(decode(b"\x1b[ q"), []);
+        assert_eq!(decode(b"\x1b[ qn"), [Key::Char('n')]);
+        assert_eq!(decode(b"\x1b[1 q"), []);
+        assert_eq!(decode(b"\x1b[/Cn"), [Key::Char('n')]);
+    }
+
+    #[test]
+    fn capitals_are_not_their_lowercase() {
+        assert_eq!(
+            decode(b"GHJKLghjkl"),
+            "GHJKLghjkl".chars().map(Key::Char).collect::<Vec<_>>()
+        );
+        assert_ne!(decode(b"G"), decode(b"g"));
+        assert_ne!(decode(b"H"), decode(b"h"));
+        assert_ne!(decode(b"J"), decode(b"j"));
+        assert_ne!(decode(b"K"), decode(b"k"));
+        assert_ne!(decode(b"L"), decode(b"l"));
     }
 
     #[test]

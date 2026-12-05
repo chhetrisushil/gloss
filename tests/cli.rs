@@ -1262,6 +1262,11 @@ fn a_locale_that_is_not_utf_8_is_refused_by_the_variable_in_use() {
         )
     };
     assert_eq!(refusal(&[("LANG", "C")]), said("LANG", "C"));
+    assert_eq!(refusal(&[("LANG", "xutf8")]), said("LANG", "xutf8"));
+    assert_eq!(
+        refusal(&[("LANG", "en_US.xutf-8")]),
+        said("LANG", "en_US.xutf-8")
+    );
     assert_eq!(
         refusal(&[("LC_ALL", "POSIX"), ("LANG", "en_US.UTF-8")]),
         said("LC_ALL", "POSIX")
@@ -1274,11 +1279,32 @@ fn a_locale_that_is_not_utf_8_is_refused_by_the_variable_in_use() {
         &[][..],
         &[("LANG", "en_US.UTF-8")],
         &[("LANG", "de_DE.utf8")],
+        &[("LANG", "UTF-8")],
+        &[("LANG", "en_US.UTF-8@euro")],
         &[("LC_ALL", "C.UTF-8"), ("LANG", "C")],
         &[("LC_ALL", ""), ("LANG", "en_GB.UTF-8")],
     ] {
         assert_eq!(refusal(ok).0, 0, "{ok:?}");
     }
+}
+
+#[test]
+fn the_locale_check_comes_after_the_trace_and_terminal_checks() {
+    let bad = [("LANG", "C")];
+    let p = temp_named("termlocale1", "x.gloss", ONE_SHOW);
+    let (code, out, err) = step_terminal_in(&p, &mut keys(&[]), &bad);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (3, "", "x.trace not found; run gloss trace x.gloss first\n")
+    );
+    let p = stepped("termlocale2", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let mut term = keys(&[]);
+    term.tty = false;
+    let (code, out, err) = step_terminal_in(&p, &mut term, &bad);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (3, "", "gloss step --view terminal needs a terminal\n")
+    );
 }
 
 fn step_terminal_binary(p: &TempFile) -> (i32, String, String) {
