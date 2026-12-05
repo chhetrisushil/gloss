@@ -1,6 +1,7 @@
 //! A program in several files: how names are keyed and shown.
 
 pub mod folder;
+pub mod load;
 pub mod path;
 
 /// The key of `name` in the file at `path`; `None` is the main file, whose keys are bare names.
