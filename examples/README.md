@@ -18,6 +18,7 @@ Small Gloss programs that compile to x86-64 Linux executables with today's compi
 | [expenses.gloss](expenses.gloss) | A table: `clear`, `append`, `save` to `expenses.csv`, then `load` it back and show it; approved by `expenses.allow`; has tests |
 | [report.gloss](report.gloss) | A read-only table loaded from the committed `report.csv`, with totals and a `paid` truth column; has tests |
 | [inventory.gloss](inventory.gloss) | A table that is loaded, changed through its loop variable (a sale lowers `stock`), appended to and saved back to `inventory.csv`; approved by `inventory.allow`; running it rewrites `inventory.csv`, so run it from a copy; has tests |
+| [expenses_split/main.gloss](expenses_split/main.gloss) | A program in five files (`data.gloss`, `reports.gloss`, `billing/reports.gloss`, `models.gloss`): every reference to another file is written with `of` and the file, for features, records and a table of another file's record; has tests in several files; build it from its own folder, and run it in a folder holding `main.files/expenses.csv` |
 
 Programs that use files are approved by the `<name>.allow` beside them, and find their files in the folder they are run from; `tests/examples.rs` runs every example in a temporary copy of this folder, so `expenses.gloss` never leaves an `expenses.csv` or changes `inventory.csv` here.
 

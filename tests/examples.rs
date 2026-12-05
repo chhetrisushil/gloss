@@ -9,7 +9,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use run_support::{DEADLINE, TempDir, run_case, skip};
+use run_support::{DEADLINE, TempDir, copy_tree, run_case, skip};
+
+/// The `.gloss` files of `examples/expenses_split/`, so a lost file fails its test.
+const MIN_SPLIT_FILES: usize = 5;
 
 /// Raised by every change that adds examples, so a lost file fails the sweep.
 const MIN_EXAMPLES: usize = 14;
@@ -85,6 +88,76 @@ fn every_example_builds_runs_and_shows_its_output() {
         snapshot() == before,
         "running the examples changed the committed examples/ folder"
     );
+}
+
+#[test]
+fn the_folder_example_builds_runs_tests_and_is_formatted() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/expenses_split");
+    let files = gloss_files(&source);
+    assert!(files.len() >= MIN_SPLIT_FILES, "too few files: {files:?}");
+    let dir = TempDir::new("expenses-split");
+    let copy = dir.0.join("program");
+    copy_tree(&source, &copy);
+    let main = copy.join("main.gloss");
+    let built = gloss(&["build"], &main);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let allowed = std::fs::read(source.join("main.allow")).expect("a committed main.allow");
+    assert_eq!(std::fs::read(copy.join("main.allow")).unwrap(), allowed);
+    // The program runs in a folder seeded with `main.files`, beside the executable.
+    let work = dir.0.join("work");
+    copy_tree(&source.join("main.files"), &work);
+    let want = std::fs::read(source.join("main.out")).expect("a committed main.out");
+    assert!(!want.is_empty());
+    let ran = run_case(&copy.join("main"), b"", DEADLINE, &work, &[], None);
+    if let Some(ran) = ran {
+        assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+    } else {
+        skip();
+    }
+    // The tests of every file, through the test build as in `every_example_with_tests_passes_them`.
+    let text = std::fs::read_to_string(source.join("main.gloss")).unwrap();
+    let folder = gloss::program::folder::StdFolder::new(&source);
+    let checked = gloss::check_files("main.gloss", &text, &folder)
+        .1
+        .expect("the folder example checks clean");
+    let bytes = checked.test_executable().expect("builds as tests");
+    let exe = dir.0.join("tests");
+    std::fs::write(&exe, bytes).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let empty = dir.0.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let want = std::fs::read(source.join("main.tests.out")).expect("a committed main.tests.out");
+    match run_case(&exe, b"", DEADLINE, &empty, &[], None) {
+        Some(ran) => assert_eq!(ran.unwrap(), (0, want, Vec::new())),
+        None => skip(),
+    }
+    // Every file is already in the layout `gloss format` writes.
+    for file in files {
+        let rel = file.strip_prefix(&source).unwrap();
+        let target = copy.join(rel);
+        let formatted = gloss(&["format"], &target);
+        assert_eq!(formatted.status.code(), Some(0), "{rel:?}: {formatted:?}");
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            std::fs::read(&file).unwrap(),
+            "{rel:?} is not formatted"
+        );
+    }
+}
+
+/// Every `.gloss` file under `dir`, sorted.
+fn gloss_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(gloss_files(&path));
+        } else if path.extension().is_some_and(|x| x == "gloss") {
+            found.push(path);
+        }
+    }
+    found.sort();
+    found
 }
 
 #[test]

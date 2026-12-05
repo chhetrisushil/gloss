@@ -1,0 +1,10 @@
+pass  the table of data.gloss starts empty
+pass  an expense added through data.gloss is counted
+
+reports.gloss:
+pass  the food total adds the food expenses
+
+models.gloss:
+pass  an expense is described by its name
+
+4 passed, 0 failed
