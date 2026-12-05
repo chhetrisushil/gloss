@@ -3,6 +3,28 @@ use crate::diag::Diagnostic;
 use crate::number::{Number, NumberError, OUT_OF_RANGE};
 use crate::source::Source;
 
+const BAD_FILE: &str = "PATH is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss";
+
+fn is_path(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// When a file name starts at `start`, the end of it, `.gloss` included.
+fn file_end(text: &str, start: usize) -> Option<usize> {
+    let rest = &text[start..];
+    let run = rest
+        .find(|c: char| !(is_path(c) || c == '/'))
+        .unwrap_or(rest.len());
+    if run == 0 {
+        return None;
+    }
+    let after = rest[run..].strip_prefix(".gloss")?;
+    match after.chars().next() {
+        None | Some(' ') | Some(',') | Some(')') => Some(start + run + ".gloss".len()),
+        _ => None,
+    }
+}
+
 /// Scans one line of text into tokens. Indentation, notes and continuation
 /// are the caller's concern; every token has `blank_before: false`.
 pub fn scan_line(src: &Source, line: u32, text: &str) -> Result<Vec<Token>, Diagnostic> {
@@ -14,6 +36,24 @@ pub fn scan_line(src: &Source, line: u32, text: &str) -> Result<Vec<Token>, Diag
         let start = i;
         i += c.len_utf8();
         let mut digit = None;
+        if let Some(end) = file_end(text, start) {
+            let path = &text[start..end];
+            let stem = &path[..path.len() - ".gloss".len()];
+            let ok = stem
+                .split('/')
+                .all(|p| !p.is_empty() && p.chars().all(is_path));
+            if !ok {
+                return Err(err(BAD_FILE.into()));
+            }
+            out.push(Token {
+                tok: Tok::File(path.into()),
+                line,
+                blank_before: false,
+                digit,
+            });
+            i = end;
+            continue;
+        }
         let tok = match c {
             ' ' => continue,
             '\t' => return Err(err("Tabs are not allowed; use spaces".into())),
@@ -121,6 +161,99 @@ mod tests {
     }
     fn problem(text: &str) -> String {
         scan_line(&Source::new(text), 1, text).unwrap_err().problem
+    }
+
+    fn file(p: &str) -> Tok {
+        Tok::File(p.into())
+    }
+
+    #[test]
+    fn a_path_ending_in_gloss_is_one_file_token() {
+        for p in [
+            "reports.gloss",
+            "billing/reports.gloss",
+            "a-b_2.gloss",
+            "2024.gloss",
+        ] {
+            assert_eq!(
+                scan(&format!("run x of {p}")),
+                vec![
+                    Tok::Kw(Kw::Run),
+                    Tok::Name("x".into()),
+                    Tok::Kw(Kw::Of),
+                    file(p)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_token_ends_at_a_comma_or_the_line_end() {
+        assert_eq!(
+            scan("show a of r.gloss, 2"),
+            vec![
+                Tok::Kw(Kw::Show),
+                Tok::Name("a".into()),
+                Tok::Kw(Kw::Of),
+                file("r.gloss"),
+                Tok::Sym(Sym::Comma),
+                Tok::Number(Number(20_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_token_ends_at_a_closing_bracket() {
+        assert_eq!(
+            scan("show (total of reports.gloss) + 1"),
+            vec![
+                Tok::Kw(Kw::Show),
+                Tok::Sym(Sym::LParen),
+                Tok::Name("total".into()),
+                Tok::Kw(Kw::Of),
+                file("reports.gloss"),
+                Tok::Sym(Sym::RParen),
+                Tok::Sym(Sym::Plus),
+                Tok::Number(Number(10_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn division_and_numbers_lex_as_before() {
+        assert_eq!(
+            scan("x/y"),
+            vec![
+                Tok::Name("x".into()),
+                Tok::Sym(Sym::Slash),
+                Tok::Name("y".into())
+            ]
+        );
+        assert_eq!(scan("a / b").len(), 3);
+        assert_eq!(scan("a-b").len(), 3);
+        assert_eq!(scan("1.5"), vec![Tok::Number(Number(15_000))]);
+        assert_eq!(scan("12.25"), vec![Tok::Number(Number(122_500))]);
+        assert_eq!(
+            scan("amount of e"),
+            vec![
+                Tok::Name("amount".into()),
+                Tok::Kw(Kw::Of),
+                Tok::Name("e".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bad_file_name_is_an_error() {
+        for t in ["of a//b.gloss", "of /x.gloss", "of a/.gloss"] {
+            assert_eq!(problem(t), BAD_FILE, "{t}");
+        }
+        assert_eq!(problem("of .gloss"), ". is not part of Gloss");
+    }
+
+    #[test]
+    fn use_is_a_keyword() {
+        assert_eq!(scan("use"), vec![Tok::Kw(Kw::Use)]);
     }
 
     #[test]

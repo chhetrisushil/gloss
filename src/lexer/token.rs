@@ -8,7 +8,7 @@ macro_rules! keywords {
         pub enum Kw { $($v),* }
 
         impl Kw {
-            pub const ALL: [Kw; 64] = [$(Kw::$v),*];
+            pub const ALL: [Kw; 65] = [$(Kw::$v),*];
 
             /// Matches lowercase words only.
             pub fn from_word(s: &str) -> Option<Kw> {
@@ -34,7 +34,7 @@ keywords! {
     Record => "record", Remainder => "remainder", Repeat => "repeat", Run => "run",
     Save => "save", Set => "set", Show => "show", Shown => "shown", Skip => "skip",
     Stop => "stop", Subtract => "subtract", Table => "table", Test => "test", Text => "text",
-    Than => "than", To => "to", Truth => "truth", While => "while", Whole => "whole",
+    Than => "than", To => "to", Truth => "truth", Use => "use", While => "while", Whole => "whole",
     With => "with", Yes => "yes",
 }
 
@@ -79,6 +79,7 @@ pub enum Tok {
     RecordName(String),
     Number(Number),
     Text(String),
+    File(String),
     Sym(Sym),
     Newline,
     Indent,
@@ -91,7 +92,7 @@ impl fmt::Display for Tok {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Tok::Kw(k) => f.write_str(k.as_str()),
-            Tok::Name(s) | Tok::RecordName(s) => f.write_str(s),
+            Tok::Name(s) | Tok::RecordName(s) | Tok::File(s) => f.write_str(s),
             Tok::Number(n) => f.write_str(&n.show()),
             Tok::Text(s) => write!(f, "\"{}\"", s.replace('"', "\"\"")),
             Tok::Sym(s) => f.write_str(s.as_str()),
