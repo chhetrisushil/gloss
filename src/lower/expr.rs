@@ -201,11 +201,9 @@ impl Lowerer<'_> {
                 Ok(())
             }
             _ => self.truth(e).unwrap_or_else(|| {
-                Err(Diagnostic::error(
-                    self.cx.src(),
-                    e.line,
-                    "this compiler cannot build this expression yet",
-                ))
+                Err(self
+                    .cx
+                    .error(e.line, "this compiler cannot build this expression yet"))
             }),
         }
     }
@@ -260,11 +258,9 @@ impl Lowerer<'_> {
                 Ok(())
             }
             Some(NameKind::FeatureCall) => self.feature_call(name, None, &[]),
-            _ => Err(Diagnostic::error(
-                self.cx.src(),
-                e.line,
-                "this compiler cannot build this expression yet",
-            )),
+            _ => Err(self
+                .cx
+                .error(e.line, "this compiler cannot build this expression yet")),
         }
     }
 

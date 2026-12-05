@@ -177,8 +177,7 @@ impl<'a> Lowerer<'a> {
     /// the table's, and the loaded flag set; a failure ends the program before that.
     pub fn read_table(&mut self, index: usize) -> Result<(), Diagnostic> {
         let (table, record) = self.table_decl(index);
-        check_table_path(&table.path)
-            .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
+        check_table_path(&table.path).map_err(|message| self.cx.error(self.line, &message))?;
         let pretend = self.mode == Mode::Test;
         if pretend {
             self.emit(Inst::Const(Reg::A, index as i64));
@@ -210,8 +209,7 @@ impl<'a> Lowerer<'a> {
     pub fn save_table(&mut self, index: usize, file: Option<&str>) -> Result<(), Diagnostic> {
         let (table, record) = self.table_decl(index);
         if self.mode == Mode::Test {
-            check_table_path(&table.path)
-                .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
+            check_table_path(&table.path).map_err(|message| self.cx.error(self.line, &message))?;
             self.emit(Inst::Const(Reg::A, index as i64));
             self.emit(Inst::Push(Reg::A));
             self.load_table(index);
@@ -224,8 +222,8 @@ impl<'a> Lowerer<'a> {
             self.call("pretend_save");
             return Ok(());
         }
-        let names = save_names(&table.path)
-            .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
+        let names =
+            save_names(&table.path).map_err(|message| self.cx.error(self.line, &message))?;
         let written = super::fail::written_name(&table.name, file);
         let unloaded = self.fail_label(
             8,

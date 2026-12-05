@@ -103,6 +103,16 @@ impl<'a> Context<'a> {
         &self.units[self.unit].src
     }
 
+    /// An error at `line` of the file being lowered, tagged with that file when it is not the
+    /// main one, so its source line is not taken for the main file's.
+    pub fn error(&self, line: u32, message: &str) -> Diagnostic {
+        let d = Diagnostic::error(self.src(), line, message);
+        match &self.units[self.unit].path {
+            Some(path) => d.in_file(self.unit as u32, path),
+            None => d,
+        }
+    }
+
     /// The same program, lowering file `unit`.
     pub fn in_unit(self, unit: usize) -> Self {
         Context { unit, ..self }
@@ -246,7 +256,7 @@ impl Lowerer<'_> {
     pub fn pack(&self, line: u32) -> i64 {
         debug_assert!(line <= 0xF_FFFF, "line {line} does not fit in 20 bits");
         debug_assert!(
-            self.cx.unit < 1 << 40,
+            (self.cx.unit as u64) < 1 << 43,
             "unit {} does not fit above the line",
             self.cx.unit
         );
