@@ -3,7 +3,7 @@
 // tests/run_sweep.inc for the case-reading helpers (`case_lines`, `read_tree`, ...).
 
 /// Raised by every task that adds cases.
-const MIN_MULTI_CASES: usize = 3;
+const MIN_MULTI_CASES: usize = 5;
 
 /// The files a case folder may hold at its top level besides the program's own files.
 const CASE_FILES: [&str; 9] = [
@@ -44,7 +44,6 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
                     "main.out",
                     "main.in",
                     "main.args",
-                    "main.links",
                     "main.allow",
                     "main.tests.out",
                     "main.files",
@@ -58,7 +57,8 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
         }
         for name in ignored {
             if case.join(name).exists() {
-                problems.push(format!("{} is ignored by a case with status 3", name));
+                let at = case.join(name);
+                problems.push(format!("{} is ignored by a case with status 3", at.display()));
             }
         }
         for item in std::fs::read_dir(&case).map_err(|e| e.to_string())? {
@@ -92,5 +92,29 @@ fn case_status(case: &Path) -> i32 {
 
 /// The exit status `gloss test` gives for its output: 1 when a test failed, else 0.
 fn tests_status(out: &[u8]) -> i32 {
-    i32::from(!String::from_utf8_lossy(out).contains(", 0 failed\n"))
+    i32::from(!String::from_utf8_lossy(out).ends_with(", 0 failed\n"))
+}
+
+/// The folder a case that does not build (status 3) is loaded from. Loading follows links, so
+/// a case with a `main.links` is loaded from a copy of its folder with the links made in it
+/// (unix only); the caller removes the copy. Any other case is loaded from its own folder.
+fn linked_copy(case: &Path) -> Option<PathBuf> {
+    let links = case_lines(case, "links");
+    if links.is_empty() || case_status(case) != 3 {
+        return None;
+    }
+    let name = case.parent().unwrap().file_name().unwrap().to_str().unwrap();
+    let copy = std::env::temp_dir().join(format!("gloss-links-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&copy);
+    for (path, bytes) in read_tree(case.parent().unwrap()) {
+        let to = copy.join(&path);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, bytes).unwrap();
+    }
+    for link in links {
+        let (from, to) = link.split_once(" -> ").expect("a `link -> target` line");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, copy.join(from)).unwrap();
+    }
+    Some(copy)
 }

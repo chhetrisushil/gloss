@@ -76,16 +76,23 @@ fn a_case_that_does_not_build_needs_its_messages_and_nothing_a_run_uses() {
     for ignored in ["main.out", "main.in", "main.allow", "main.tests.out"] {
         std::fs::write(case.join(ignored), "").unwrap();
         let err = multi_sweep(&dir.0).unwrap_err();
-        assert!(err.contains(ignored), "{err}");
+        let at = case.join(ignored).display().to_string();
+        assert!(err.contains(&format!("{at} is ignored")), "{err}");
         std::fs::remove_file(case.join(ignored)).unwrap();
     }
+    std::fs::write(case.join("main.links"), "").unwrap();
+    assert_eq!(multi_sweep(&dir.0).unwrap().len(), 1);
 }
 
 /// The checked program of a case, or the compile messages the way `gloss build` prints them.
 fn build(case: &Path) -> Result<gloss::Checked, String> {
     let text = std::fs::read_to_string(case).unwrap();
-    let folder = StdFolder::new(case.parent().unwrap());
+    let copy = linked_copy(case);
+    let folder = StdFolder::new(copy.as_deref().unwrap_or(case.parent().unwrap()));
     let (diagnostics, checked) = gloss::check_files("main.gloss", &text, &folder);
+    if let Some(copy) = copy {
+        let _ = std::fs::remove_dir_all(copy);
+    }
     let Some(checked) = checked else {
         return Err(diagnostics
             .iter()
@@ -195,4 +202,8 @@ fn every_multi_case_builds_and_runs() {
 fn the_tests_status_follows_the_summary() {
     assert_eq!(tests_status(b"pass  a\n\n1 passed, 0 failed\n"), 0);
     assert_eq!(tests_status(b"fail  a\n\n0 passed, 1 failed\n"), 1);
+    assert_eq!(
+        tests_status(b"pass  a, 0 failed\n\n0 passed, 1 failed\n"),
+        1
+    );
 }

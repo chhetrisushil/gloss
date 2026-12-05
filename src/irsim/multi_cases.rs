@@ -23,8 +23,12 @@ fn run_multi_case(case: &Path) -> Result<(), String> {
     let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
     let status = case_status(case);
     let text = std::fs::read_to_string(case).unwrap();
-    let folder = StdFolder::new(case.parent().unwrap());
+    let copy = linked_copy(case);
+    let folder = StdFolder::new(copy.as_deref().unwrap_or(case.parent().unwrap()));
     let (diagnostics, checked) = crate::check_files("main.gloss", &text, &folder);
+    if let Some(copy) = copy {
+        let _ = std::fs::remove_dir_all(copy);
+    }
     let Some(checked) = checked else {
         let messages: String = diagnostics
             .iter()
@@ -96,7 +100,8 @@ fn every_multi_case_gives_the_expected_output_in_irsim() {
 #[test]
 fn a_wrong_expected_output_is_reported() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");
-    let case = multi_sweep(&dir).unwrap().remove(0);
+    let cases = multi_sweep(&dir).unwrap();
+    let case = cases.iter().find(|c| case_status(c) == 0).unwrap();
     let copy = std::env::temp_dir().join(format!("gloss-multi-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&copy);
     std::fs::create_dir_all(&copy).unwrap();

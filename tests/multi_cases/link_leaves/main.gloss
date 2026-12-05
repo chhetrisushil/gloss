@@ -1,0 +1,4 @@
+use "outside.gloss"
+
+feature start
+  show "never built"
