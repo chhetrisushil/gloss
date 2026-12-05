@@ -24,6 +24,17 @@ pub struct Loaded {
     pub units: Vec<Unit>,
 }
 
+/// The file `of P` names when written in file `from` of `units`, whose main file is called
+/// `main`, with no message: `None` when `P` is that file itself or `from` has no `use` of it.
+pub fn unit_used(units: &[Unit], main: &str, from: usize, p: &str) -> Option<usize> {
+    let own = units[from].path.as_deref().unwrap_or(main);
+    if p == own || !units[from].program.uses.iter().any(|u| u.path == p) {
+        return None;
+    }
+    let named = |u: &Unit| u.path.as_deref().unwrap_or(main) == p;
+    units.iter().position(named)
+}
+
 const MAX_FILES: usize = 1000;
 const MAX_LINES: usize = 1_048_575;
 
