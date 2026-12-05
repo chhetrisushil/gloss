@@ -185,50 +185,9 @@ const SIZE_REPORT_STEPS: usize = 100_000;
 /// run here) and write `NAME.step.html` beside the source. Every refusal is status 3, and
 /// none leaves a page behind, because the page is written last.
 fn step_web(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    let checked = match checked_or_status(text, err) {
-        Ok(checked) => checked,
+    let (checked, timeline) = match load_timeline(path, name, text, err) {
+        Ok(loaded) => loaded,
         Err(status) => return status,
-    };
-    let trace_name = format!("{}.trace", name.strip_suffix(".gloss").unwrap_or(name));
-    let trace_path = Path::new(path).with_extension("trace");
-    let trace_meta = match std::fs::metadata(&trace_path) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let _ = writeln!(err, "{trace_name} not found; run gloss trace {name} first");
-            return 3;
-        }
-        Err(e) => {
-            let _ = writeln!(err, "{trace_name} cannot be read: {e}");
-            return 3;
-        }
-    };
-    // P16: strictly older is stale; equal times pass. A modified time that cannot be read
-    // (on either file) skips the check, and the trace is accepted (R24). Every refusal
-    // leaves an existing page untouched: the page is only replaced by a successful write.
-    let modified = |m: &std::fs::Metadata| m.modified().ok();
-    let source_time = std::fs::metadata(path).ok().and_then(|m| modified(&m));
-    if let (Some(trace), Some(source)) = (modified(&trace_meta), source_time) {
-        if trace < source {
-            let _ = writeln!(
-                err,
-                "{trace_name} is older than {name}; run gloss trace {name} again"
-            );
-            return 3;
-        }
-    }
-    let trace = match std::fs::read_to_string(&trace_path) {
-        Ok(trace) => trace,
-        Err(e) => {
-            let _ = writeln!(err, "{trace_name} cannot be read: {e}");
-            return 3;
-        }
-    };
-    let timeline = match checked.timeline(&trace) {
-        Ok(timeline) => timeline,
-        Err(e) => {
-            let _ = writeln!(err, "{}", step_refusal(&e, name, &trace_name));
-            return 3;
-        }
     };
     let page = checked.step_page(name, &timeline);
     let page_name = format!("{}.step.html", name.strip_suffix(".gloss").unwrap_or(name));
@@ -248,6 +207,59 @@ fn step_web(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut d
         let _ = writeln!(out, "the page is {} bytes", page.len());
     }
     0
+}
+
+/// The program checked and `NAME.trace` replayed against it, for both step views (P23).
+/// Every refusal (a program that does not check, a trace that is missing, stale, unreadable
+/// or does not fit) is printed on `err` and is status 3.
+fn load_timeline(
+    path: &str,
+    name: &str,
+    text: &str,
+    err: &mut dyn Write,
+) -> Result<(crate::Checked, crate::step::Timeline), i32> {
+    let checked = checked_or_status(text, err)?;
+    let trace_name = format!("{}.trace", name.strip_suffix(".gloss").unwrap_or(name));
+    let trace_path = Path::new(path).with_extension("trace");
+    let trace_meta = match std::fs::metadata(&trace_path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = writeln!(err, "{trace_name} not found; run gloss trace {name} first");
+            return Err(3);
+        }
+        Err(e) => {
+            let _ = writeln!(err, "{trace_name} cannot be read: {e}");
+            return Err(3);
+        }
+    };
+    // P16: strictly older is stale; equal times pass. A modified time that cannot be read
+    // (on either file) skips the check, and the trace is accepted (R24). Every refusal
+    // leaves an existing page untouched: the page is only replaced by a successful write.
+    let modified = |m: &std::fs::Metadata| m.modified().ok();
+    let source_time = std::fs::metadata(path).ok().and_then(|m| modified(&m));
+    if let (Some(trace), Some(source)) = (modified(&trace_meta), source_time) {
+        if trace < source {
+            let _ = writeln!(
+                err,
+                "{trace_name} is older than {name}; run gloss trace {name} again"
+            );
+            return Err(3);
+        }
+    }
+    let trace = match std::fs::read_to_string(&trace_path) {
+        Ok(trace) => trace,
+        Err(e) => {
+            let _ = writeln!(err, "{trace_name} cannot be read: {e}");
+            return Err(3);
+        }
+    };
+    match checked.timeline(&trace) {
+        Ok(timeline) => Ok((checked, timeline)),
+        Err(e) => {
+            let _ = writeln!(err, "{}", step_refusal(&e, name, &trace_name));
+            Err(3)
+        }
+    }
 }
 
 /// The refusal for a trace that does not replay (P9).
@@ -701,6 +713,45 @@ mod tests {
         let e = write_atomically(&dir.join("t.allow"), b"new", Some(0o644)).unwrap_err();
         assert_eq!(e.to_string(), "no free temporary file name");
         assert!(!dir.join("t.allow").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_timeline_refuses_in_the_web_views_words() {
+        let dir = folder("timeline");
+        let path = dir.join("x.gloss");
+        let text = "feature start\n  show \"hi\"\n";
+        std::fs::write(&path, text).unwrap();
+        let path = path.to_str().unwrap();
+        let refusal = |path: &str| {
+            let mut err = Vec::new();
+            let got = load_timeline(path, "x.gloss", text, &mut err);
+            (got.err(), String::from_utf8(err).unwrap())
+        };
+        assert_eq!(
+            refusal(path),
+            (
+                Some(3),
+                "x.trace not found; run gloss trace x.gloss first\n".to_string()
+            )
+        );
+        let trace = dir.join("x.trace");
+        std::fs::write(&trace, "{\"line\":2,\"event\":\"show\",\"text\":\"hi\"}\n").unwrap();
+        let at = |secs: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        for (file, secs) in [
+            (&dir.join("x.gloss"), 1_700_000_010),
+            (&trace, 1_700_000_009),
+        ] {
+            let f = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+            f.set_modified(at(secs)).unwrap();
+        }
+        assert_eq!(
+            refusal(path),
+            (
+                Some(3),
+                "x.trace is older than x.gloss; run gloss trace x.gloss again\n".to_string()
+            )
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
