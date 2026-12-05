@@ -1215,3 +1215,118 @@ fn the_trace_refusals_come_before_the_terminal_check() {
     );
     assert!(term.log.is_empty());
 }
+
+#[test]
+fn no_color_is_passed_to_the_screen() {
+    let p = stepped("termcolour", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let shown = |vars: &[(&str, &str)]| {
+        let mut term = keys(&["q"]);
+        assert_eq!(step_terminal_in(&p, &mut term, vars).0, 0);
+        String::from_utf8_lossy(&term.written).into_owned()
+    };
+    assert!(shown(&[]).contains("\x1b[1;36m"));
+    assert!(shown(&[("NO_COLOR", "")]).contains("\x1b[1;36m"));
+    assert!(!shown(&[("NO_COLOR", "1")]).contains("\x1b[1;36m"));
+}
+
+#[test]
+fn a_failed_stty_is_a_refusal() {
+    let p = stepped("termstty", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let mut term = keys(&[]);
+    term.fail_save = true;
+    let (code, out, err) = step_terminal_in(&p, &mut term, &[]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (
+            3,
+            "",
+            "gloss step --view terminal cannot use the terminal (fake failure)\n"
+        )
+    );
+}
+
+#[test]
+fn a_locale_that_is_not_utf_8_is_refused_by_the_variable_in_use() {
+    let p = stepped("termlocale", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    let refusal = |vars: &[(&str, &str)]| {
+        let mut term = keys(&["q"]);
+        let (code, out, err) = step_terminal_in(&p, &mut term, vars);
+        assert!(out.is_empty());
+        (code, err, term.log.is_empty())
+    };
+    let said = |var: &str, value: &str| {
+        (
+            3,
+            format!("gloss step --view terminal needs a UTF-8 terminal ({var} is {value})\n"),
+            true,
+        )
+    };
+    assert_eq!(refusal(&[("LANG", "C")]), said("LANG", "C"));
+    assert_eq!(
+        refusal(&[("LC_ALL", "POSIX"), ("LANG", "en_US.UTF-8")]),
+        said("LC_ALL", "POSIX")
+    );
+    assert_eq!(
+        refusal(&[("LC_ALL", ""), ("LC_CTYPE", "C"), ("LANG", "en_US.UTF-8")]),
+        said("LC_CTYPE", "C")
+    );
+    for ok in [
+        &[][..],
+        &[("LANG", "en_US.UTF-8")],
+        &[("LANG", "de_DE.utf8")],
+        &[("LC_ALL", "C.UTF-8"), ("LANG", "C")],
+        &[("LC_ALL", ""), ("LANG", "en_GB.UTF-8")],
+    ] {
+        assert_eq!(refusal(ok).0, 0, "{ok:?}");
+    }
+}
+
+fn step_terminal_binary(p: &TempFile) -> (i32, String, String) {
+    gloss(&["step", p.to_str().unwrap(), "--view", "terminal"])
+}
+
+#[test]
+fn step_terminal_without_a_terminal_says_so() {
+    let p = stepped("termbin", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    assert_eq!(
+        step_terminal_binary(&p),
+        (
+            3,
+            "".into(),
+            "gloss step --view terminal needs a terminal\n".into()
+        )
+    );
+}
+
+#[test]
+fn step_terminal_still_refuses_a_missing_trace_first() {
+    let p = temp_named("termbin2", "x.gloss", ONE_SHOW);
+    assert_eq!(
+        step_terminal_binary(&p),
+        (
+            3,
+            "".into(),
+            "x.trace not found; run gloss trace x.gloss first\n".into()
+        )
+    );
+}
+
+#[test]
+fn step_terminal_with_a_compile_error_prints_it() {
+    let p = temp_named("termbin3", "x.gloss", "feature start\n  show nope\n");
+    let (code, out, err) = step_terminal_binary(&p);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(
+        !err.is_empty() && !err.contains("needs a terminal"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_not_built_yet_line_is_gone() {
+    let p = stepped("termbin4", ONE_SHOW, SHOW_EVENT.as_bytes(), 10, 10);
+    for view in ["terminal", "web"] {
+        let (_, _, err) = gloss(&["step", p.to_str().unwrap(), "--view", view]);
+        assert!(!err.contains("not built yet"), "{err}");
+    }
+}
