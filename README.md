@@ -56,6 +56,7 @@ Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). Th
 | 8b | Counted, shared and freed memory: values are shared until a change and freed when unused | Done |
 | 9a | `gloss step --view web`: the trace replayed in one web page, forwards and backwards | Done |
 | 9b | `gloss step --view terminal`: the same steps in the terminal | Done |
+| 10a | Programs in several files (spec §16): `use`, `of FILE`, checking across files, `build`, `test`, `format`, `explain` | Done |
 
 ## Getting started
 
@@ -149,6 +150,33 @@ Built expenses
 - `gloss build expenses.gloss --allow expenses.csv` approves a file without the question, once per file. `--allow` comes after the source file. Use it where there is no terminal. A file the program does not declare is a compile error (status 3).
 - With no terminal and no approval, the build prints `Not approved: ...`, writes no executable and exits with status **4**.
 - `./expenses --permissions` prints the same list from the built executable and exits 0.
+
+## Programs in several files
+
+A program can be split across files. The file you give to `gloss build` is the main file; it names the others with `use` lines, after any leading notes and before everything else:
+
+```gloss
+use "data.gloss"
+use "reports.gloss"
+use "billing/reports.gloss"
+
+feature start
+  load expenses of data.gloss
+  run print_report of reports.gloss
+  run print_invoice of billing/reports.gloss
+  show "Food this month: ", (monthly_total of reports.gloss with "food")
+```
+
+- **Paths.** A `use` path is written from the main file's folder, in quotes: parts of letters, digits, `_` and `-` joined by `/`, ending in `.gloss`. `..`, a leading `/`, a spelling that differs from the file's name on disk (case included) and a link that leaves the folder are errors.
+- **`of FILE`.** Anything from another file says so: `run print_report of reports.gloss`, `load expenses of data.gloss`, `Expense of models.gloss with name "Lunch", amount 120`, `count of expenses of data.gloss`. A name with no file is in the current file. A reference ends at a space, a comma, `)` or the end of the line. A file may only name files it uses itself; `use` does not carry through.
+- **Cycles.** Files may use each other; each file is read once. A used file may name the main file; no file may use itself. A program has at most 1000 files.
+- **Names and tables.** Names need only be unique within a file. A table is one table for the whole program, and two tables may not name the same CSV. The permission list and the `.allow` file cover every file's tables. Only the main file may contain `feature start`.
+- **Messages.** A message about another file starts with its path: `reports.gloss line 12: ...`, and a run-time failure reads `reports.gloss line 12: failure 1: ...`.
+- **Tests.** `gloss test` runs every file's tests; before a used file's tests it prints its path and a colon, such as `reports.gloss:`.
+- **Explain and format.** `gloss explain` writes one listing with the file's path on headers and lines outside the main file. `gloss format FILE` formats that one file and never opens the others.
+- **Not yet.** `gloss trace`, `gloss flowchart` and `gloss step` refuse a program of several files (`gloss trace does not handle programs in several files yet`, status 3) until milestone 10b, which also adds the program overview chart.
+
+`examples/expenses_split/` is a working program in five files.
 
 ## Tests
 
@@ -328,13 +356,13 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
 | Command | What it does | Available |
 |---|---|---|
 | `gloss build FILE [--allow F]...` | Checks the program, then writes the executable beside the source and prints `Built NAME`. Prints errors and warnings to standard error. | Now |
-| `gloss format FILE` | Rewrites the file into the one accepted form. A file that does not parse is left untouched. | Now |
-| `gloss test FILE` | Runs every test block and prints each title with `pass` or `fail`. x86-64 Linux only. | Now |
-| `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. x86-64 Linux only. | Now |
-| `gloss explain FILE` | Prints each source line beside the machine instructions it became, then the runtime routines. Works on any host. | Now |
-| `gloss flowchart FILE` | Writes one SVG flowchart per feature beside the source and prints `Wrote NAME.FEATURE.svg` for each. Works on any host. | Now |
-| `gloss step FILE --view terminal` | Shows the same steps in the terminal, with keys to step, jump and play. Needs a terminal; works on any host. | Now |
-| `gloss step FILE --view web` | Replays `NAME.trace` in a page, `NAME.step.html`, that steps forwards and backwards, and prints `Wrote NAME.step.html`, the step count and, above 100 000 steps, `the page is B bytes`. Runs nothing; works on any host. | Now |
+| `gloss format FILE` | Rewrites the file into the one accepted form. A file that does not parse is left untouched. Formats only that file, never the files it uses. | Now |
+| `gloss test FILE` | Runs every test block, in the file and every file it uses, and prints each title with `pass` or `fail`, with a heading for each used file. x86-64 Linux only. | Now |
+| `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. x86-64 Linux only. Refuses a program of several files until M10b. | Now |
+| `gloss explain FILE` | Prints each source line beside the machine instructions it became, then the runtime routines; one listing for a program of several files. Works on any host. | Now |
+| `gloss flowchart FILE` | Writes one SVG flowchart per feature beside the source and prints `Wrote NAME.FEATURE.svg` for each. Works on any host. Refuses a program of several files until M10b. | Now |
+| `gloss step FILE --view terminal` | Shows the same steps in the terminal, with keys to step, jump and play. Needs a terminal; works on any host. Refuses a program of several files until M10b. | Now |
+| `gloss step FILE --view web` | Replays `NAME.trace` in a page, `NAME.step.html`, that steps forwards and backwards, and prints `Wrote NAME.step.html`, the step count and, above 100 000 steps, `the page is B bytes`. Runs nothing; works on any host. Refuses a program of several files until M10b. | Now |
 
 Exit status is **0** on success, **1** when a test failed, **2** on a run-time failure (also from `gloss trace`), **3** on a compile error, wrong usage, a test or trace run that could not be started or written, an Explain listing that could not be written (`cannot write the explanation`), a flowchart file that could not be written, or a `gloss step` refusal (a missing or unknown view, a terminal view that cannot run, or a trace that is missing, older than the source, unreadable or does not fit, or a page that could not be written), **4** when file access was not approved, **101** for an internal error in the terminal view, and **129**, **130** or **143** when it is ended by `SIGHUP`, `SIGINT` or `SIGTERM`. Warnings alone do not fail a build. The full set of statuses (including failed tests and run-time failures) is in section 11 of the spec.
 
