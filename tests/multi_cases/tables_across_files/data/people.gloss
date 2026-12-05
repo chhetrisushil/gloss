@@ -1,0 +1,24 @@
+record Person
+  name as text
+  age as number
+
+table people of Person in "people.csv"
+
+feature oldest
+  load people
+  set best to item 1 of people
+  for each p in people
+    if age of p is greater than age of best
+      set best to p
+  give name of best
+
+feature enroll
+  needs who as text, years as number
+  load people
+  append Person with name who, age years to people
+  give count of people
+
+feature keep
+  load people
+  save people
+  give count of people

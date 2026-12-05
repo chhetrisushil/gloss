@@ -1,0 +1,11 @@
+use "data/people.gloss"
+
+feature start
+  set before to oldest of data/people.gloss
+  show before
+  set n to enroll of data/people.gloss with "Cy", 70
+  show n
+  set after to oldest of data/people.gloss
+  show after
+  set kept to keep of data/people.gloss
+  show kept
