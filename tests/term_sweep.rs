@@ -32,7 +32,11 @@ fn check(g: &Grid, (w, h): (usize, usize), pos: usize, n: usize) -> Result<(), S
         return Err(format!("status line {:?} lacks {head:?}", rows[0]));
     }
     let p = panels(w, h, false);
-    let tops = [p.source.row, p.calls.row, p.condition.row];
+    let rects: Vec<_> = [Some(p.source), Some(p.calls), Some(p.condition), p.chart]
+        .into_iter()
+        .chain([p.values, p.output])
+        .flatten()
+        .collect();
     for row in 0..h {
         for col in 0..w {
             let c = g.cell(col, row);
@@ -41,9 +45,10 @@ fn check(g: &Grid, (w, h): (usize, usize), pos: usize, n: usize) -> Result<(), S
             }
             if c.style == Style::Heading {
                 let status = row == 0 && col < format!("step {pos} of {n}").len();
-                let title = tops.contains(&row) || p.chart.is_some_and(|r| r.row == row);
-                let right = [p.values, p.output].iter().flatten().any(|r| r.row == row);
-                if !(status || title || right) {
+                let title = rects
+                    .iter()
+                    .any(|r| r.row == row && col >= r.col + 2 && col + 2 < r.col + r.w);
+                if !(status || title) {
                     return Err(format!("Heading outside a title at {col},{row}"));
                 }
             }
@@ -133,6 +138,10 @@ fn sweep_case(program: &std::path::Path) -> Result<usize, String> {
                 .map_err(|e| format!("goto {size:?} p{p}: {e}"))?;
         }
     }
+    // Every position forwards and every one but the last back, at every size.
+    if seen != SIZES.len() * (2 * n + 1) {
+        return Err(format!("drew {seen} screens for {n} steps"));
+    }
     Ok(seen)
 }
 
@@ -199,8 +208,15 @@ fn the_key_script_runs_on_every_case() {
 
 #[test]
 fn hostile_text_never_reaches_the_terminal() {
-    let evil = "\u{1b}[2J\u{202e}evil\u{7}\u{85}\u{9b}31m\u{200b}";
-    let json = "\\u001b[2J\\u202eevil\\u0007\\u0085\\u009b31m\\u200b";
+    // One of every R8 class: C0 (ESC, BEL, CR, LF, tab), DEL, C1, line and paragraph
+    // separators, every bidi control, zero-width and format characters, a tag character.
+    let classes = "\u{1b}[2J\u{7}\r\n\t\u{7f}\u{85}\u{9b}\u{2028}\u{2029}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}\u{200e}\u{200f}\u{61c}\u{200b}\u{200c}\u{200d}\u{2060}\u{feff}\u{ad}\u{e0041}";
+    // The program text cannot hold a line break; the trace (JSON `\u` escapes) holds all.
+    let evil: String = classes.chars().filter(|c| !"\r\n\t".contains(*c)).collect();
+    let json: String = classes
+        .encode_utf16()
+        .map(|u| format!("\\u{u:04x}"))
+        .collect();
     let program = format!(
         "feature start\n  ask \"{evil}\" into who\n  set who to \"{evil}\"\n  show \"{evil}\"\n"
     );
@@ -212,27 +228,56 @@ fn hostile_text_never_reaches_the_terminal() {
     );
     let (checked, t) = timeline_text(&program, &trace).unwrap();
     let n = t.steps.len();
-    let mut v = Viewer::new(t, checked.text_charts());
-    let mut seen = String::new();
-    for size in SIZES {
+    drop(t);
+    // The narrow screen shows the chart; with Tab it shows the values and output instead.
+    let views = [
+        (80, 24, true),
+        (80, 24, false),
+        (120, 40, false),
+        (200, 50, false),
+    ];
+    let mut shown = 0;
+    for (w, h, tab) in views {
+        let (_, t) = timeline_text(&program, &trace).unwrap();
+        let mut v = Viewer::new(t, checked.text_charts());
         for p in 0..=n {
             v.goto(p).unwrap();
-            let g = v.screen(size.0, size.1);
-            for bad in [
-                '\u{1b}', '\u{202e}', '\u{7}', '\u{85}', '\u{9b}', '\u{200b}',
-            ] {
-                assert!(!g.text().contains(bad), "{bad:?} reached the screen");
+            if tab && p == 0 {
+                v.key(Key::Tab).unwrap();
             }
+            let g = v.screen(w, h);
+            let text = g.text();
             for colour in [true, false] {
-                only_known_escapes(&g.ansi(colour)).unwrap();
+                let bytes = g.ansi(colour);
+                only_known_escapes(&bytes).unwrap();
+                let out = String::from_utf8(bytes).unwrap();
+                assert!(!out.contains("\u{1b}[2J"), "a clear reached the output");
+                for bad in classes.chars().filter(|c| !"\u{1b}[2J".contains(*c)) {
+                    let tabbed = bad == '\t';
+                    assert!(tabbed || !out.contains(bad), "{bad:?} reached the output");
+                    assert!(
+                        tabbed || bad == '\n' || !text.contains(bad),
+                        "{bad:?} reached the screen"
+                    );
+                }
             }
-            seen.push_str(&g.text());
+            // The cleaned text itself is on the screen (values and output when they show).
+            let right = text.lines().any(|l| {
+                l.chars()
+                    .skip(w / 2)
+                    .collect::<String>()
+                    .contains("\u{b7}[2J\u{b7}")
+            });
+            if p == n && (tab || w >= 120) {
+                assert!(
+                    right,
+                    "{w}x{h}: the cleaned text is not in the right column"
+                );
+                shown += 1;
+            }
         }
     }
-    assert!(
-        seen.contains("\u{b7}[2J\u{b7}evil"),
-        "the cleaned text is shown"
-    );
+    assert_eq!(shown, 3);
     let (checked, t) = timeline_text(&program, &trace).unwrap();
     script(&checked, t, true).unwrap();
 }
