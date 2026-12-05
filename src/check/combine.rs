@@ -26,9 +26,9 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
             format!(
                 "{word} compares two values of the same type; {} is {} and {} is {}",
                 print::expr(l.0),
-                l.1.described(),
+                l.1.described(ctx.view()),
                 print::expr(r.0),
-                r.1.described()
+                r.1.described(ctx.view())
             )
         })
     } else {
@@ -39,7 +39,7 @@ pub fn compare_type(ctx: &mut Ctx, e: &Expr, op: CompareOp, l: (&Expr, Ty), r: (
                 format!(
                     "{word} compares numbers; {} is {}",
                     print::expr(x),
-                    t.described()
+                    t.described(ctx.view())
                 )
             })
     };
@@ -61,7 +61,7 @@ fn nothing_problem(ctx: &Ctx, l: &(&Expr, Ty), r: &(&Expr, Ty)) -> Option<String
         format!(
             "{} is {}, so it is never nothing",
             print::expr(other.0),
-            other.1.described()
+            other.1.described(ctx.view())
         )
     })
 }
@@ -79,7 +79,7 @@ pub fn is_number_type(ctx: &mut Ctx, e: &Expr, value: &Expr, negated: bool, t: T
             let what = if other == Ty::Number {
                 format!("{} is already a number", print::expr(value))
             } else {
-                format!("{} is {}", print::expr(value), other.described())
+                format!("{} is {}", print::expr(value), other.described(ctx.view()))
             };
             report(ctx, e, format!("{word} checks text; {what}"), None)
         }
@@ -93,7 +93,7 @@ pub fn condition_type(ctx: &mut Ctx, e: &Expr, word: &str, parts: &[(&Expr, Ty)]
     }
     match parts.iter().find(|(_, t)| *t != Ty::Truth) {
         Some((x, t)) => {
-            let msg = format!("{word}; {} is {}", print::expr(x), t.described());
+            let msg = format!("{word}; {} is {}", print::expr(x), t.described(ctx.view()));
             report(ctx, e, msg, None)
         }
         None => Ty::Truth,
@@ -182,7 +182,7 @@ pub fn call_type(
                 let name = &input.name;
                 format!(
                     "The input {name} of {feature} is {}, so it cannot be nothing",
-                    want.described()
+                    want.described(ctx.view())
                 )
             } else if let Some(check) = narrow::unchecked(arg, got, &want, vars) {
                 check
@@ -190,9 +190,9 @@ pub fn call_type(
                 format!(
                     "The input {} of {feature} is {}; {} is {}",
                     input.name,
-                    want.described(),
+                    want.described(ctx.view()),
                     print::expr(arg),
-                    got.described()
+                    got.described(ctx.view())
                 )
             };
             report_at(ctx, line, msg, None);
@@ -240,16 +240,16 @@ pub fn record_type(
         let want = ty_of(&f.ty);
         if *got != Ty::Error && !fits(got, &want) {
             let msg = if *got == Ty::NothingLit {
-                let want = want.described();
+                let want = want.described(ctx.view());
                 format!("The field {field} of {record} is {want}, so it cannot be nothing")
             } else if let Some(check) = narrow::unchecked(arg, got, &want, vars) {
                 check
             } else {
                 format!(
                     "The field {field} of {record} is {}; {} is {}",
-                    want.described(),
+                    want.described(ctx.view()),
                     print::expr(arg),
-                    got.described()
+                    got.described(ctx.view())
                 )
             };
             report(ctx, e, msg, None);
@@ -312,16 +312,16 @@ pub fn list_type(
             format!(
                 "A list holds numbers, text, truths, lists or records; {} is {}",
                 print::expr(x),
-                t.described()
+                t.described(ctx.view())
             )
         })
     } else if let Some((x, t)) = known.iter().find(|(_, t)| *t != first.1) {
         format!(
             "Every item of a list has the same type; {} is {} and {} is {}",
             print::expr(first.0),
-            first.1.described(),
+            first.1.described(ctx.view()),
             print::expr(x),
-            t.described()
+            t.described(ctx.view())
         )
     } else if known.len() < items.len() {
         return Ty::Error;

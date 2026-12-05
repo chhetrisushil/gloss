@@ -13,6 +13,7 @@ pub mod similar;
 pub mod stmt;
 mod types;
 pub mod uses;
+pub use types::View;
 mod walking;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -204,6 +205,14 @@ impl<'a> Ctx<'a> {
     /// A key as a message in the current file shows it: `NAME of PATH` in another file.
     pub fn shown(&self, key: &str) -> String {
         shown(key, self.path(), self.main_name)
+    }
+
+    /// The file messages are written in, for showing a type with `describe` or `described`.
+    pub fn view(&self) -> View<'a> {
+        View {
+            here: self.path(),
+            main: self.main_name,
+        }
     }
 
     /// The first feature declared with this name.

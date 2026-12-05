@@ -189,6 +189,7 @@ fn reaches_itself(ctx: &Ctx, name: &str) -> bool {
 
 /// Checks the gives of one feature: `start` has none, they agree, and every path reaches one.
 pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
+    let view = ctx.view();
     let mut error = |line, msg: String| {
         let d = ctx.error(line, msg);
         ctx.diags.push(d);
@@ -217,8 +218,8 @@ pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
             let msg = format!(
                 "Every give in {} must give the same type: line {first} gives {}, this line gives {}",
                 f.name,
-                want.described(),
-                got.described()
+                want.described(view),
+                got.described(view)
             );
             error(*line, msg);
         }
@@ -261,7 +262,7 @@ pub fn check_run(ctx: &mut Ctx, line: Line, feature: &str, inputs: &[Expr], ty: 
     };
     let msg = format!(
         "{feature} gives {}; use it, as in set result to {call}",
-        ty.described()
+        ty.described(ctx.view())
     );
     let d = ctx.error(line, msg);
     ctx.diags.push(d);
@@ -414,7 +415,9 @@ mod tests {
         let info = crate::check::check(&program, &src)
             .types
             .expect("checks clean");
-        info.features[feature].result.described()
+        info.features[feature]
+            .result
+            .described(crate::check::View::MAIN)
     }
 
     const FIND: &str = "record Student\n  name as text\n  marks as number\nfeature find\n  needs students as list of Student, wanted as text\n  for each s in students\n    if name of s is wanted\n      give s\n  give nothing\nfeature start\n  set students to list of (Student with name \"Asha\", marks 82)\n  set hit to find with students, \"Ravi\"\n  show hit\n";
