@@ -277,7 +277,7 @@ fn check_unit_bodies(ctx: &mut Ctx, results: &BTreeMap<String, Ty>, info: &mut T
     let known = flow::Known::of_program(program);
     for f in program.features() {
         let kept = ctx.diags.len();
-        let inputs = features::inputs_of(f);
+        let inputs = features::inputs_of(ctx, f);
         let checked = stmt::check_body(ctx, results, &inputs, &f.body, false, &mut info.expr_types);
         features::check_result(ctx, f, &checked, kept);
         features::check_gives(ctx, f, &checked);
@@ -460,6 +460,23 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(got[0].starts_with("line 6:"), "{got:?}");
         assert!(got[0].contains("needs numbers on both sides"), "{got:?}");
+    }
+
+    #[test]
+    fn a_record_of_another_file_reads_fields() {
+        let b = "record Expense\n  amount as number\n  tag as text\nfeature make\n  give Expense with amount 2, tag \"t\"\n";
+        let main = "use \"b.gloss\"\nfeature start\n  set e to make of b.gloss\n  show amount of e + 1, tag of e\n  set amount of e to 5\n";
+        assert_eq!(lines(main, &[("b.gloss", b)]), [] as [&str; 0]);
+        let main = "use \"b.gloss\"\nfeature start\n  set e to make of b.gloss\n  show price of e\n  set price of e to 1\n  show amount of e + tag of e\n";
+        let got = lines(main, &[("b.gloss", b)]);
+        assert_eq!(
+            got[..2],
+            [
+                "line 4: show price of e. Expense of b.gloss has no field price.",
+                "line 5: set price of e to 1. Expense of b.gloss has no field price."
+            ]
+        );
+        assert_eq!(got.len(), 3, "{got:?}");
     }
 
     #[test]

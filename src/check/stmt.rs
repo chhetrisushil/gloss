@@ -176,7 +176,7 @@ impl Walk<'_, '_> {
                     return t.clone();
                 }
                 if let Some(t) = program.tables().find(|t| &t.name == name) {
-                    let (table, record) = (t.name.clone(), t.record.clone());
+                    let (table, record) = (t.name.clone(), self.ctx.table_record(t));
                     return Ty::Table { table, record };
                 }
                 let names = self.vars.keys().map(String::as_str);
@@ -186,13 +186,15 @@ impl Walk<'_, '_> {
             }
             Target::Field { field, of } => match self.holder(line, of) {
                 Ty::Record(rec) => {
-                    let decl = program.records().find(|r| r.name == rec);
-                    let fields: Vec<_> = decl.into_iter().flat_map(|r| r.fields()).collect();
+                    let decl = self.ctx.record_by_key(&rec);
+                    let unit = decl.map_or(self.ctx.current, |(u, _)| u);
+                    let fields: Vec<_> = decl.into_iter().flat_map(|(_, r)| r.fields()).collect();
                     if let Some(f) = fields.iter().find(|f| &f.name == field) {
-                        return expr::ty_of(&f.ty);
+                        return self.ctx.ty_in(unit, &f.ty);
                     }
                     let near = similar::nearest(field, fields.iter().map(|f| f.name.as_str()));
-                    self.report(line, format!("{rec} has no field {field}"), near)
+                    let msg = format!("{} has no field {field}", self.ctx.shown(&rec));
+                    self.report(line, msg, near)
                 }
                 Ty::Error => Ty::Error,
                 other => {

@@ -378,7 +378,7 @@ fn name_type(ctx: &mut Ctx, env: &Env, e: &Expr, name: &str) -> Ty {
         ctx.names.insert(e.id, NameKind::Table);
         return Ty::Table {
             table: t.name.clone(),
-            record: t.record.clone(),
+            record: ctx.table_record(t),
         };
     }
     if let Some(f) = ctx.feature(name) {
@@ -398,20 +398,16 @@ fn field_type(ctx: &mut Ctx, e: &Expr, field: &str, of: &Expr, t: Ty) -> Ty {
     match &t {
         Ty::Error => Ty::Error,
         Ty::Record(rec) => {
-            let Some(decl) = ctx.program.records().find(|r| &r.name == rec) else {
+            let Some((unit, decl)) = ctx.record_by_key(rec) else {
                 return Ty::Error;
             };
             if let Some(f) = decl.fields().find(|f| f.name == field) {
-                return ty_of(&f.ty);
+                return ctx.ty_in(unit, &f.ty);
             }
             let near =
                 similar::nearest(field, decl.fields().map(|f| f.name.as_str())).map(str::to_string);
-            report(
-                ctx,
-                e,
-                format!("{rec} has no field {field}"),
-                near.as_deref(),
-            )
+            let msg = format!("{} has no field {field}", ctx.shown(rec));
+            report(ctx, e, msg, near.as_deref())
         }
         other => {
             let msg = format!(
