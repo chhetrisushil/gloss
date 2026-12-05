@@ -1,0 +1,10 @@
+use "lib.gloss"
+
+feature start
+  run helper of main.gloss
+  run helper of other.gloss
+  run helpr of lib.gloss
+  set a to Itm of lib.gloss with name "a"
+  set b to count of itemz of lib.gloss
+  load itemz of lib.gloss
+  show a, b

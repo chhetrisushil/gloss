@@ -1,0 +1,6 @@
+line 4: run helper of main.gloss. main.gloss is this file; leave out "of main.gloss".
+line 5: run helper of other.gloss. other.gloss is not used by this file; add use "other.gloss" at the top.
+line 6: run helpr of lib.gloss. There is no feature named helpr in lib.gloss. Did you mean helper?
+line 7: set a to Itm of lib.gloss with name "a". There is no record named Itm in lib.gloss. Did you mean Item?
+line 8: set b to count of itemz of lib.gloss. There is no feature or table named itemz in lib.gloss. Did you mean items?
+line 9: load itemz of lib.gloss. There is no table named itemz in lib.gloss. Did you mean items?
