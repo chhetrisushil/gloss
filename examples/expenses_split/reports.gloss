@@ -1,0 +1,29 @@
+use "data.gloss"
+use "models.gloss"
+
+feature monthly_total
+  needs kind as text
+  set sum to 0
+  for each expense in expenses of data.gloss
+    if category of expense is kind
+      add amount of expense to sum
+  give sum
+
+feature title
+  give "Expenses"
+
+feature print_report
+  show title, ": ", count of expenses of data.gloss
+  for each expense in expenses of data.gloss
+    set label to describe of models.gloss with expense
+    show label, ": ", amount of expense
+
+test "the food total adds the food expenses"
+  clear expenses of data.gloss
+  set n to add_expense of data.gloss with "Lunch", 12.5, "food"
+  expect n is 1
+  set n to add_expense of data.gloss with "Bus", 3, "travel"
+  expect n is 2
+  set n to add_expense of data.gloss with "Dinner", 30, "food"
+  expect n is 3
+  expect monthly_total with "food" is 42.5

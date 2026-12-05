@@ -1,0 +1,8 @@
+use "models.gloss"
+
+feature print_invoice
+  needs items as list of Expense of models.gloss
+  set total to 0
+  for each line in items
+    add amount of line to total
+  show "Invoice for ", count of items, " items: ", total
