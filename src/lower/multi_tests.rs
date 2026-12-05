@@ -2,7 +2,7 @@
 
 use crate::Checked;
 use crate::ir::Module;
-use crate::irsim::run;
+use crate::irsim::{Faults, Files, run_with};
 use crate::program::folder::MemFolder;
 
 fn built(main: &str, used: &[(&str, &str)]) -> (Checked, Module) {
@@ -13,10 +13,65 @@ fn built(main: &str, used: &[(&str, &str)]) -> (Checked, Module) {
 }
 
 fn output(main: &str, used: &[(&str, &str)]) -> String {
+    output_with(main, used, &[])
+}
+
+/// Like `output`, with the files `seeded` (name and bytes) in the working folder.
+fn output_with(main: &str, used: &[(&str, &str)], seeded: &[(&str, &[u8])]) -> String {
     let (_, m) = built(main, used);
-    let o = run(&m, "_start", b"");
+    let (faults, mut files) = (Faults::default(), Files::default());
+    for (name, bytes) in seeded {
+        files.files.insert(name.to_string(), bytes.to_vec());
+    }
+    let o = run_with(&m, "_start", b"", &[], faults, &mut files);
     assert_eq!(o.stderr, Vec::<u8>::new(), "stderr");
+    assert_eq!(o.heap, None, "leaked or freed a held block");
     String::from_utf8(o.stdout).unwrap()
+}
+
+const ROW: &str = "record Row\n  name as text\n\n";
+
+#[test]
+fn a_table_of_another_file_is_shared() {
+    let main = "use \"d.gloss\"\nfeature start\n  set r to Row of d.gloss with name \"a\"\n  \
+                append r to t of d.gloss\n  append r to t of d.gloss\n  \
+                set n to count_rows of d.gloss\n  show n\n  show count of t of d.gloss\n";
+    let d = format!("{ROW}table t of Row in \"t.csv\"\n\nfeature count_rows\n  give count of t\n");
+    assert_eq!(output(main, &[("d.gloss", &d)]), "2\n2\n");
+}
+
+#[test]
+fn two_tables_named_alike_in_two_files_keep_separate_slots() {
+    let main = format!(
+        "use \"d.gloss\"\n{ROW}table rows of Row in \"m.csv\"\n\nfeature start\n  \
+         set r to Row with name \"a\"\n  append r to rows\n  \
+         set s to Row of d.gloss with name \"b\"\n  append s to rows of d.gloss\n  \
+         append s to rows of d.gloss\n  show count of rows\n  show count of rows of d.gloss\n  \
+         set k to size of d.gloss\n  show k\n"
+    );
+    let d = format!("{ROW}table rows of Row in \"d.csv\"\n\nfeature size\n  give count of rows\n");
+    assert_eq!(output(&main, &[("d.gloss", &d)]), "1\n2\n2\n");
+}
+
+#[test]
+fn a_loop_walks_a_table_of_another_file() {
+    let main = "use \"d.gloss\"\nfeature start\n  set r to Row of d.gloss with name \"a\"\n  \
+                append r to t of d.gloss\n  for each x in t of d.gloss\n    show name of x\n";
+    let d = format!("{ROW}table t of Row in \"t.csv\"\n");
+    assert_eq!(output(main, &[("d.gloss", &d)]), "a\n");
+}
+
+#[test]
+fn a_feature_of_another_file_loads_its_own_table() {
+    let main = "use \"d.gloss\"\nfeature start\n  run fill of d.gloss\n  \
+                show count of t of d.gloss\n  show name of first of t of d.gloss\n";
+    let d = format!("{ROW}table t of Row in \"t.csv\"\n\nfeature fill\n  load t\n");
+    let out = output_with(
+        main,
+        &[("d.gloss", &d)],
+        &[("t.csv", b"name\nx\ny\n".as_slice())],
+    );
+    assert_eq!(out, "2\nx\n");
 }
 
 #[test]
