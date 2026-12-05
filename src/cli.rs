@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::diag::Diagnostic;
+use crate::program::load::Unit;
 use crate::source::Source;
 use crate::step::term::Viewer;
 use crate::step::term::run::run_loop;
@@ -418,7 +419,16 @@ fn prepare(
     err: &mut dyn Write,
 ) -> Result<crate::Checked, i32> {
     let (mut diagnostics, checked) = crate::check_program(text);
-    let clashes = executable_clashes(name, text, &diagnostics);
+    let source = Source::new(text);
+    let units: Vec<Unit> = parse_source(&source)
+        .map(|program| Unit {
+            path: None,
+            src: source,
+            program,
+        })
+        .into_iter()
+        .collect();
+    let clashes = executable_clashes(name, &units, &diagnostics);
     diagnostics.extend(clashes);
     crate::diag::sort(&mut diagnostics);
     for d in &diagnostics {
@@ -633,26 +643,32 @@ fn flushed(
 
 /// A table file named like the program's executable (the source name without `.gloss`)
 /// would be overwritten by the build, so it is refused on the table's line. A table whose
-/// line already has an error (a bad or repeated file name) is left to that error.
-fn executable_clashes(name: &str, text: &str, found: &[Diagnostic]) -> Vec<Diagnostic> {
-    let source = Source::new(text);
-    let Ok(program) = parse_source(&source) else {
-        return Vec::new();
-    };
+/// line already has an error (a bad or repeated file name) is left to that error. Every file's
+/// tables are checked, and a line is told apart by its file as well as its number.
+fn executable_clashes(name: &str, units: &[Unit], found: &[Diagnostic]) -> Vec<Diagnostic> {
     let executable = name.strip_suffix(".gloss").unwrap_or(name);
-    let has_error = |line| found.iter().any(|d| d.is_error() && d.line == Some(line));
-    let clashing = program
-        .tables()
-        .filter(|t| t.path == executable && !has_error(t.line));
-    clashing
-        .map(|t| {
-            let msg = format!(
-                "{} is the name of this program's executable; choose another file name",
-                t.path
-            );
-            Diagnostic::error(&source, t.line, msg)
-        })
-        .collect()
+    let mut clashes = Vec::new();
+    for (u, unit) in units.iter().enumerate() {
+        let file = unit.path.as_ref().map(|p| (u as u32, p.clone()));
+        let has_error = |line| {
+            let same = |d: &Diagnostic| d.line == Some(line) && d.file == file;
+            found.iter().any(|d| d.is_error() && same(d))
+        };
+        for t in unit.program.tables() {
+            if t.path == executable && !has_error(t.line) {
+                let msg = format!(
+                    "{} is the name of this program's executable; choose another file name",
+                    t.path
+                );
+                let d = Diagnostic::error(&unit.src, t.line, msg);
+                clashes.push(match &file {
+                    Some((index, path)) => d.in_file(*index, path),
+                    None => d,
+                });
+            }
+        }
+    }
+    clashes
 }
 
 fn format(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
@@ -1236,5 +1252,27 @@ mod tests {
         assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
         assert_eq!(String::from_utf8(out).unwrap(), "Wrote t.start.svg\n");
         assert!(written);
+    }
+
+    #[test]
+    fn the_executable_name_clash_covers_every_file() {
+        let main = "use \"a.gloss\"\nrecord R\n  n as number\ntable t of R in \"/x.csv\"\nfeature start\n  show count of t\n  show count of u of a.gloss\n";
+        let a =
+            "record R\n  n as number\n\ntable u of R in \"prog\"\ntable v of R in \"prog.gloss\"\n";
+        let folder = crate::program::folder::MemFolder::new(&[("a.gloss", a)]);
+        let loaded = crate::program::load::load("prog.gloss", main, &folder)
+            .1
+            .unwrap();
+        let found = crate::check::check_units(&loaded).diagnostics;
+        let got: Vec<String> = executable_clashes("prog.gloss", &loaded.units, &found)
+            .iter()
+            .map(Diagnostic::render)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "a.gloss line 4: table u of R in \"prog\". prog is the name of this program's executable; choose another file name."
+            ]
+        );
     }
 }

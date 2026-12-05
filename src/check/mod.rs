@@ -174,17 +174,29 @@ impl<'a> Ctx<'a> {
 
     /// An error at `line` of the current file.
     pub fn error(&self, line: u32, problem: impl Into<String>) -> Diagnostic {
-        self.tag(Diagnostic::error(self.src, line, problem))
+        self.error_in(self.current, line, problem)
     }
 
     /// A warning at `line` of the current file.
     pub fn warning(&self, line: u32, problem: impl Into<String>) -> Diagnostic {
-        self.tag(Diagnostic::warning(self.src, line, problem))
+        self.warning_in(self.current, line, problem)
     }
 
-    fn tag(&self, d: Diagnostic) -> Diagnostic {
-        match self.path() {
-            Some(p) => d.in_file(self.current as u32, p),
+    /// An error at `line` of unit `unit`.
+    pub fn error_in(&self, unit: usize, line: u32, problem: impl Into<String>) -> Diagnostic {
+        let src = &self.units[unit].src;
+        self.tag(unit, Diagnostic::error(src, line, problem))
+    }
+
+    /// A warning at `line` of unit `unit`.
+    pub fn warning_in(&self, unit: usize, line: u32, problem: impl Into<String>) -> Diagnostic {
+        let src = &self.units[unit].src;
+        self.tag(unit, Diagnostic::warning(src, line, problem))
+    }
+
+    fn tag(&self, unit: usize, d: Diagnostic) -> Diagnostic {
+        match self.units[unit].path.as_deref() {
+            Some(p) => d.in_file(unit as u32, p),
             None => d,
         }
     }

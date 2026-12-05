@@ -7,7 +7,7 @@ use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{ExprKind, ItemType, Type};
 use crate::diag::Diagnostic;
-use crate::program::key;
+use crate::program::{key, shown};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -164,7 +164,9 @@ pub fn check_program(ctx: &mut Ctx) {
     fields(ctx);
     input_names(ctx);
     test_titles(ctx);
-    table_files(ctx);
+    if ctx.current == 0 {
+        table_files(ctx);
+    }
     unknown_records(ctx);
     self_holding(ctx);
     flat_tables(ctx);
@@ -341,29 +343,44 @@ fn ends_with_ignoring_case(name: &str, ending: &str) -> bool {
     name.to_lowercase().ends_with(ending)
 }
 
+/// Checks the table files of every file of the program, in load order and then declaration
+/// order, so one CSV file belongs to one table across the whole program (P13). A message is
+/// said in the file of the later table and names the earlier one as that file writes it.
 fn table_files(ctx: &mut Ctx) {
-    let mut files: HashMap<&str, (&str, u32)> = HashMap::new();
+    let units = ctx.units;
+    // The CSV path to the table (key, unit, line), and the lowercase path to its first spelling.
+    let mut files: HashMap<&str, (String, usize, u32)> = HashMap::new();
     let mut by_case: HashMap<String, &str> = HashMap::new();
-    for t in ctx.program.tables() {
-        let problem = if let Some(p) = path_problem(&t.path) {
-            p
-        } else if let Some(&(other, line)) = files.get(t.path.as_str()) {
-            let path = &t.path;
-            format!(
-                "{path} is already the file of table {other} (line {line}); one file belongs to one table"
-            )
-        } else {
-            files.insert(&t.path, (&t.name, t.line));
-            if let Some(other) = by_case.insert(t.path.to_lowercase(), &t.path) {
-                let msg = format!(
-                    "{} and {other} differ only in case; on some systems they are the same file",
-                    t.path
-                );
-                ctx.diags.push(ctx.warning(t.line, msg));
-            }
-            continue;
-        };
-        ctx.diags.push(ctx.error(t.line, problem));
+    for (u, unit) in units.iter().enumerate() {
+        for t in unit.program.tables() {
+            let problem = if let Some(p) = path_problem(&t.path) {
+                p
+            } else if let Some((k, at, line)) = files.get(t.path.as_str()) {
+                let other = shown(k, unit.path.as_deref(), ctx.main_name);
+                let at = match *at == u {
+                    true => format!("line {line}"),
+                    false => format!(
+                        "{} line {line}",
+                        units[*at].path.as_deref().unwrap_or(ctx.main_name)
+                    ),
+                };
+                let path = &t.path;
+                format!(
+                    "{path} is already the file of table {other} ({at}); one file belongs to one table"
+                )
+            } else {
+                files.insert(&t.path, (key(unit.path.as_deref(), &t.name), u, t.line));
+                if let Some(other) = by_case.insert(t.path.to_lowercase(), &t.path) {
+                    let msg = format!(
+                        "{} and {other} differ only in case; on some systems they are the same file",
+                        t.path
+                    );
+                    ctx.diags.push(ctx.warning_in(u, t.line, msg));
+                }
+                continue;
+            };
+            ctx.diags.push(ctx.error_in(u, t.line, problem));
+        }
     }
 }
 
@@ -580,6 +597,43 @@ mod tests {
     fn a_table_of_a_record_of_another_file_is_built() {
         let p = "use \"a.gloss\"\ntable t of E of a.gloss in \"u.csv\"\nfeature start\n  show 1\n";
         assert_eq!(in_a(p), [] as [&str; 0]);
+    }
+
+    const DATA: &str =
+        "record R\n  n as number\ntable expenses of R in \"e.csv\"\nfeature go\n  show 1\n";
+
+    fn two(second: &str) -> Vec<String> {
+        let main = "use \"data.gloss\"\nuse \"other.gloss\"\nfeature start\n  run go of data.gloss\n  show count of expenses of data.gloss\n  show count of t of other.gloss\n";
+        files(main, &[("data.gloss", DATA), ("other.gloss", second)])
+    }
+
+    #[test]
+    fn two_files_naming_one_csv_is_an_error() {
+        let got = two("record R\n  n as number\n\ntable t of R in \"e.csv\"\n");
+        assert_eq!(
+            got,
+            [
+                "other.gloss line 4: table t of R in \"e.csv\". e.csv is already the file of table expenses of data.gloss (data.gloss line 3); one file belongs to one table."
+            ]
+        );
+        let main = "use \"data.gloss\"\nrecord R\n  n as number\ntable expenses of R in \"e.csv\"\nfeature start\n  show count of expenses of data.gloss\n  show count of expenses\n";
+        assert_eq!(
+            files(main, &[("data.gloss", DATA)]),
+            [
+                "data.gloss line 3: table expenses of R in \"e.csv\". e.csv is already the file of table expenses of main.gloss (main.gloss line 4); one file belongs to one table."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_case_only_csv_difference_across_files_is_warned() {
+        let got = two("record R\n  n as number\ntable t of R in \"E.csv\"\n");
+        assert_eq!(
+            got,
+            [
+                "other.gloss line 3: warning: table t of R in \"E.csv\". E.csv and e.csv differ only in case; on some systems they are the same file."
+            ]
+        );
     }
 
     const UNUSED: &str =
