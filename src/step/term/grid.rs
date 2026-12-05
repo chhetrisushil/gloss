@@ -90,6 +90,12 @@ pub fn clean(c: char) -> char {
     }
 }
 
+/// Whether `c` surely takes one column: ASCII, Latin, general punctuation, arrows, box
+/// drawing, blocks and shapes. Anything else (East Asian wide, combining marks, ...) may not.
+fn one_column(c: char) -> bool {
+    matches!(c as u32, 0..=0x2ff | 0x2000..=0x206f | 0x2190..=0x25ff)
+}
+
 impl Grid {
     /// All plain spaces.
     pub fn new(w: usize, h: usize) -> Grid {
@@ -191,7 +197,8 @@ impl Grid {
 
     /// The grid as terminal bytes: per row `ESC [ row;1 H`, then per run of
     /// equal style `ESC [ 0 m`, the style's SGR (P7) and the cells' characters;
-    /// last `ESC [ 0 m`. Those are the only escapes written; every other byte
+    /// last `ESC [ 0 m`. After a cell that may not take one column (`one_column`) the
+    /// cursor move `ESC [ row;col H` is repeated for the next cell. Those are the only escapes written; every other byte
     /// is a cell's character, which `put` cleaned. No `\n`, no `\r`.
     /// `colour == false` is `NO_COLOR`.
     pub fn ansi(&self, colour: bool) -> Vec<u8> {
@@ -200,7 +207,13 @@ impl Grid {
             out.push_str(&format!("\x1b[{};1H", row + 1));
             let cells = &self.cells[row * self.w..(row + 1) * self.w];
             let mut prev = None;
-            for cell in cells {
+            // After a character that may not take one column the cursor is put back on
+            // its cell, so the damage of a wide or zero-width character is one cell (M2).
+            let mut resync = None;
+            for (col, cell) in cells.iter().enumerate() {
+                if let Some(at) = resync.take() {
+                    out.push_str(&format!("\x1b[{};{}H", row + 1, at + 1));
+                }
                 if prev != Some(cell.style) {
                     out.push_str("\x1b[0m");
                     out.push_str(sgr(cell.style, colour));
@@ -212,6 +225,9 @@ impl Grid {
                     "a cell holds an uncleaned character"
                 );
                 out.push(cell.ch);
+                if !one_column(cell.ch) && col + 1 < self.w {
+                    resync = Some(col + 1);
+                }
             }
         }
         out.push_str("\x1b[0m");
@@ -301,6 +317,74 @@ fn printable(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A small terminal: cursor moves set the position, a wide character takes two columns,
+    /// a combining mark none. Returns the character at each `(row, col)` it ends up on.
+    fn screen_of(bytes: &[u8]) -> std::collections::BTreeMap<(usize, usize), char> {
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        let mut at = (1usize, 1usize);
+        let mut out = std::collections::BTreeMap::new();
+        let mut rest = text.as_str();
+        while let Some(c) = rest.chars().next() {
+            if c == '\u{1b}' {
+                let end = rest.find(|c: char| c.is_ascii_alphabetic()).unwrap();
+                let seq = &rest[2..end];
+                if rest[..=end].ends_with('H') {
+                    let (r, col) = seq.split_once(';').unwrap();
+                    at = (r.parse().unwrap(), col.parse().unwrap());
+                }
+                rest = &rest[end + 1..];
+                continue;
+            }
+            let width = match c as u32 {
+                0x300..=0x36f => 0,
+                0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xff00..=0xff60 => 2,
+                _ => 1,
+            };
+            out.insert(at, c);
+            at.1 += width;
+            rest = &rest[c.len_utf8()..];
+        }
+        out
+    }
+
+    #[test]
+    fn wide_characters_do_not_move_the_cells_after_them() {
+        use super::super::screen::status_line;
+        let caption = "漢".repeat(30);
+        for playing in [None, Some(5)] {
+            let mut g = Grid::new(80, 3);
+            let line = status_line(80, 3, 9, &caption, playing);
+            g.put(0, 0, &line, Style::Plain);
+            g.put(0, 1, "漢字abc", Style::Plain);
+            g.put(0, 2, "e\u{301}xy", Style::Plain);
+            let bytes = g.ansi(false);
+            assert_eq!(only_known_escapes(&bytes), Ok(()));
+            let screen = screen_of(&bytes);
+            let state = playing.map_or("paused".to_string(), |s| format!("playing x{s}"));
+            let want = format!(" | {state}");
+            // The cell column the state starts at in the line (one-based on the screen).
+            let first = line
+                .rfind(" | ")
+                .map(|b| line[..b].chars().count())
+                .unwrap()
+                + 1;
+            for (i, ch) in want.chars().enumerate() {
+                assert_eq!(screen[&(1, first + i)], ch, "status column {}", first + i);
+            }
+            // The row after a wide character stays on its own cells.
+            assert_eq!([3, 4, 5].map(|c| screen[&(2, c)]), ['a', 'b', 'c']);
+            assert_eq!([screen[&(3, 3)], screen[&(3, 4)]], ['x', 'y']);
+        }
+    }
+
+    #[test]
+    fn a_row_of_narrow_characters_has_one_cursor_move() {
+        let mut g = Grid::new(20, 1);
+        g.put(0, 0, "┌─ title … ─┐ é ▶", Style::Plain);
+        let text = String::from_utf8(g.ansi(false)).unwrap();
+        assert_eq!(text.matches("H").count(), 1);
+    }
 
     #[test]
     fn control_characters_never_reach_the_screen() {
