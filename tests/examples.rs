@@ -52,11 +52,29 @@ fn snapshot() -> Vec<(PathBuf, Vec<u8>)> {
     files
 }
 
+/// Every file under `examples/` at any depth, with its contents: covers the example folders.
+fn deep_snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(deep_snapshot(&path));
+        } else {
+            let bytes = std::fs::read(&path).unwrap();
+            files.push((path, bytes));
+        }
+    }
+    files.sort();
+    files
+}
+
 #[test]
 fn every_example_builds_runs_and_shows_its_output() {
     let found = examples();
     assert!(found.len() >= MIN_EXAMPLES, "too few examples");
     let before = snapshot();
+    let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let deep_before = deep_snapshot(&examples_dir);
     let folder = TempDir::new("examples");
     // Every file of `examples/` (sources, approvals, data) is copied beside the executables.
     for (path, bytes) in &before {
@@ -87,6 +105,10 @@ fn every_example_builds_runs_and_shows_its_output() {
     assert!(
         snapshot() == before,
         "running the examples changed the committed examples/ folder"
+    );
+    assert!(
+        deep_snapshot(&examples_dir) == deep_before,
+        "running the examples changed a file inside an example folder"
     );
 }
 

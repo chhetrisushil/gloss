@@ -3,12 +3,18 @@ use "reports.gloss"
 use "billing/reports.gloss"
 use "models.gloss"
 
+note
+  An expense tracker in five files. models.gloss holds the Expense record,
+  data.gloss the table of expenses, reports.gloss the totals and the report,
+  and billing/reports.gloss the invoice. This file ties them together.
+
 feature start
   load expenses of data.gloss
   set n to add_expense of data.gloss with "Lunch", 12.5, "food"
   show "Added a lunch, now ", n, " expenses"
-  append Expense of models.gloss with name "Bus", amount 3,
-    category "travel" to expenses of data.gloss
+  set bus to Expense of models.gloss with name "Bus", amount 3, category "travel"
+  show bus
+  append bus to expenses of data.gloss
   save expenses of data.gloss
   clear expenses of data.gloss
   load expenses of data.gloss

@@ -1,0 +1,8 @@
+*
+!*/
+!.gitignore
+!*.gloss
+!/main.out
+!/main.tests.out
+!/main.allow
+!/main.files/expenses.csv
