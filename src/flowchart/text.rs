@@ -24,12 +24,19 @@ pub(super) fn axis(values: &[i32], unit: i32, needs: &[Need]) -> BTreeMap<i32, i
     let mut sorted = values.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
+    debug_assert!(
+        needs.iter().all(|n| sorted.binary_search(&n.to).is_ok()),
+        "a need ends at a coordinate that is not a value"
+    );
     let mut cells: BTreeMap<i32, i32> = BTreeMap::new();
     let mut prev: Option<(i32, i32)> = None;
     for &v in &sorted {
+        // Saturating, so that absurd coordinates give a wrong chart, not an overflow.
         let mut cell = match prev {
             None => 0,
-            Some((pv, pc)) => pc + ((v - pv + unit / 2) / unit).max(1),
+            Some((pv, pc)) => {
+                pc.saturating_add((v.saturating_sub(pv).saturating_add(unit / 2) / unit).max(1))
+            }
         };
         for n in needs.iter().filter(|n| n.to == v) {
             let from = cells.get(&n.from);
@@ -37,7 +44,7 @@ pub(super) fn axis(values: &[i32], unit: i32, needs: &[Need]) -> BTreeMap<i32, i
                 from.is_some(),
                 "a need starts at a coordinate not yet mapped"
             );
-            cell = cell.max(from.copied().unwrap_or(0) + n.cells);
+            cell = cell.max(from.copied().unwrap_or(0).saturating_add(n.cells));
         }
         cells.insert(v, cell);
         prev = Some((v, cell));
@@ -209,6 +216,7 @@ pub(super) fn glyph(mask: u8) -> char {
 
 /// The bit of the step from one cell to the next one over.
 fn toward(from: (i32, i32), to: (i32, i32)) -> u8 {
+    debug_assert!(from != to, "no step between a cell and itself");
     match ((to.0 - from.0).signum(), (to.1 - from.1).signum()) {
         (1, _) => E,
         (-1, _) => W,
@@ -822,16 +830,18 @@ mod tests {
                     (-1, 0) => W,
                     d => panic!("not adjacent: {d:?}"),
                 };
-                for (i, &(col, row, _)) in r.iter().enumerate() {
+                for (i, &(col, row, own)) in r.iter().enumerate() {
                     let (m, ch) = (c.mask[at(col, row)], c.ch[at(col, row)]);
                     assert_eq!(ch, glyph(m), "the glyph follows the mask");
                     let back = i.checked_sub(1).map(|p| step((col, row), (r[p].0, r[p].1)));
                     let fwd = r.get(i + 1).map(|n| step((col, row), (n.0, n.1)));
                     // Mutant: adjacent cells skipped (a gap) panics in step; an overwrite or a
-                    // direction-only glyph drops a neighbour's bit here.
+                    // direction-only glyph drops a neighbour's bit here. The route's own
+                    // mask is read, not the canvas's: a crossing route could add the bit.
                     for bit in back.into_iter().chain(fwd) {
-                        assert_eq!(m & bit, bit, "{ch} at {col},{row}");
+                        assert_eq!(own & bit, bit, "{ch} at {col},{row}");
                     }
+                    assert_eq!(m & own, own, "the canvas keeps the route's bits");
                     assert!(!c.locked[at(col, row)], "a line cell is not a box cell");
                 }
                 // The head's place: the last cell is straight into the border, which is a box
@@ -876,17 +886,20 @@ mod tests {
 
     #[test]
     fn a_back_arrow_enters_the_left_border_on_an_interior_row() {
-        let (_, boxes, routes) = drawn(CASES[0]);
+        let (_, boxes, arrows, _) = chart_of(CASES[0]);
         let mut back = 0;
-        for r in &routes {
-            let (col, row, m) = r[r.len() - 1];
-            if m != W {
+        for a in &arrows {
+            // A back arrow goes to a box above its source, or level with it.
+            if boxes[a.to].row > boxes[a.from].row {
                 continue;
             }
+            let (col, row) = a.head;
+            assert_eq!(a.cells.last(), Some(&a.head));
             let target = boxes
                 .iter()
                 .find(|b| b.col == col + 1 && b.row <= row && row < b.row + b.h)
                 .expect("a box on the left border");
+            assert!(std::ptr::eq(target, &boxes[a.to]), "{a:?}");
             assert!(
                 target.row < row && row + 1 < target.row + target.h,
                 "{row} {target:?}"
@@ -961,6 +974,8 @@ mod tests {
         }
         // Mutant: every head a `▼` fails on the back arrows into a left border.
         assert!(seen.contains('▶') && seen.contains('▼'));
+        // The cases draw no `▲` or `◀` (no route ends upward or leftward); `head_glyph`'s own
+        // test pins those two.
     }
 
     #[test]
@@ -1124,13 +1139,100 @@ mod tests {
                 cells: 2,
             });
         }
-        assert_eq!(
-            axis(&ys, ROW_PX, &[])[&ys[1]] - axis(&ys, ROW_PX, &[])[&ys[0]],
-            1
-        );
+        assert!(needs.len() > 1, "more than one row pair");
+        // Without the needs a 24 px gap is one cell; with them it is two, for every pair.
+        let plain = axis(&ys, ROW_PX, &[]);
         let m = axis(&ys, ROW_PX, &needs);
         for n in &needs {
-            assert_eq!(m[&n.to] - m[&n.from], 2);
+            assert_eq!(plain[&n.to] - plain[&n.from], 1, "{} -> {}", n.from, n.to);
+            assert_eq!(m[&n.to] - m[&n.from], 2, "{} -> {}", n.from, n.to);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "not a value")]
+    fn a_need_ending_outside_the_values_is_a_bug() {
+        let need = Need {
+            from: 0,
+            to: 50,
+            cells: 2,
+        };
+        axis(&[0, 10], 9, &[need]);
+    }
+
+    #[test]
+    fn absurd_coordinates_do_not_overflow() {
+        let m = axis(&[i32::MIN, 0, i32::MAX], 9, &[]);
+        assert_eq!(m.len(), 3);
+        assert!(m[&i32::MIN] <= m[&0] && m[&0] <= m[&i32::MAX]);
+        let need = Need {
+            from: 0,
+            to: i32::MAX,
+            cells: i32::MAX,
+        };
+        let m = axis(&[0, 5, i32::MAX], 9, &[need]);
+        assert_eq!(m[&i32::MAX], i32::MAX);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "no step between")]
+    fn a_step_from_a_cell_to_itself_is_a_bug() {
+        toward((3, 4), (3, 4));
+    }
+
+    #[test]
+    fn the_four_steps_are_the_four_bits() {
+        assert_eq!(toward((3, 4), (4, 4)), E);
+        assert_eq!(toward((3, 4), (2, 4)), W);
+        assert_eq!(toward((3, 4), (3, 5)), S);
+        assert_eq!(toward((3, 4), (3, 3)), N);
+    }
+
+    #[test]
+    fn a_head_points_away_from_its_last_cells_line() {
+        // The last cell has the one bit toward the route's start.
+        assert_eq!(
+            [N, S, W, E].map(head_glyph),
+            ['\u{25bc}', '\u{25b2}', '\u{25b6}', '\u{25c0}']
+        );
+    }
+
+    #[test]
+    fn route_needs_ask_two_cells_on_the_axis_of_the_last_segment() {
+        let g = graph_of("feature start\n  show 1\n");
+        let mut l = layout(&g);
+        l.routes = vec![
+            // Last segment vertical: a row need, from the smaller y to the larger.
+            vec![(0, 0), (30, 0), (30, 90)],
+            // Last segment horizontal, leftward: a column need, still from the smaller x.
+            vec![(5, 5), (80, 40), (20, 40)],
+            // A last segment of no length, and a route of one point: no need.
+            vec![(0, 0), (7, 7), (7, 7)],
+            vec![(1, 1)],
+            vec![],
+        ];
+        let (cols, rows) = route_needs(&l);
+        let list = |v: &[Need]| {
+            v.iter()
+                .map(|n| (n.from, n.to, n.cells))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(list(&rows), [(0, 90, 2)]);
+        assert_eq!(list(&cols), [(20, 80, 2)]);
+    }
+
+    #[test]
+    fn a_chart_has_no_trailing_blank_row() {
+        for src in CASES.iter().copied().chain([
+            "feature start\n  show 1\n",
+            "feature start\n  if 1 is 1\n    show 1\n",
+        ]) {
+            let g = graph_of(src);
+            let (c, ..) = draw(&g, &layout(&g));
+            let last = c.ch[c.w * (c.h - 1)..].iter();
+            assert!(last.into_iter().any(|&ch| ch != ' '), "{}", c.text());
         }
     }
 }
