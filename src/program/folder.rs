@@ -102,8 +102,7 @@ impl Folder for StdFolder {
             return Err(FolderError::Unreadable("not a regular file".to_string()));
         }
         let bytes = std::fs::read(&here).map_err(unreadable)?;
-        String::from_utf8(bytes)
-            .map_err(|_| FolderError::Unreadable("it is not text (not valid UTF-8)".to_string()))
+        String::from_utf8(bytes).map_err(|_| FolderError::Unreadable("it is not text".to_string()))
     }
 }
 
@@ -237,7 +236,7 @@ mod tests {
         let folder = StdFolder::new(&dir);
         assert!(matches!(
             folder.read("bad.gloss"),
-            Err(FolderError::Unreadable(_))
+            Err(FolderError::Unreadable(r)) if r == "it is not text"
         ));
         assert!(matches!(
             folder.read("x.gloss"),

@@ -15,22 +15,23 @@ fn is_path(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '-'
 }
 
-/// When a file name starts at `start`, the end of it, `.gloss` included.
-fn file_end(text: &str, start: usize) -> Option<usize> {
+/// When a file name starts at `start`, the end of it, `.gloss` included. When none does, the
+/// end of the run of path characters that starts there (`start` itself when none starts): no
+/// file name starts inside that run either, since it would end where this one does.
+fn file_end(text: &str, start: usize) -> Result<usize, usize> {
     let rest = &text[start..];
     if !rest.starts_with(|c: char| is_path(c) || c == '/') {
-        return None;
+        return Err(start);
     }
     let run = rest
         .find(|c: char| !(is_path(c) || c == '/'))
         .unwrap_or(rest.len());
-    if run == 0 {
-        return None;
-    }
-    let after = rest[run..].strip_prefix(".gloss")?;
+    let Some(after) = rest[run..].strip_prefix(".gloss") else {
+        return Err(start + run);
+    };
     match after.chars().next() {
-        None | Some(' ') | Some(',') | Some(')') => Some(start + run + ".gloss".len()),
-        _ => None,
+        None | Some(' ') | Some(',') | Some(')') => Ok(start + run + ".gloss".len()),
+        _ => Err(start + run),
     }
 }
 
@@ -41,11 +42,18 @@ pub fn scan_line(src: &Source, line: u32, text: &str) -> Result<Vec<Token>, Diag
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut out = Vec::new();
     let mut i = 0;
+    let mut no_file_until = 0;
     while let Some(c) = text[i..].chars().next() {
         let start = i;
         i += c.len_utf8();
         let mut digit = None;
-        if let Some(end) = file_end(text, start) {
+        let found = if start < no_file_until {
+            Err(no_file_until)
+        } else {
+            file_end(text, start)
+        };
+        no_file_until = found.err().unwrap_or(no_file_until);
+        if let Ok(end) = found {
             let path = &text[start..end];
             let stem = &path[..path.len() - ".gloss".len()];
             let ok = stem
@@ -174,6 +182,16 @@ mod tests {
 
     fn file(p: &str) -> Tok {
         Tok::File(p.into())
+    }
+
+    #[test]
+    fn a_long_run_of_path_characters_that_is_no_file_name_scans_in_linear_time() {
+        let started = std::time::Instant::now();
+        for run in ["a-".repeat(100_000), "x/".repeat(100_000)] {
+            assert!(scan_line(&Source::new(&run), 1, &run).is_ok());
+        }
+        // Rescanning the run at every token start takes minutes at this length.
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
     }
 
     #[test]
