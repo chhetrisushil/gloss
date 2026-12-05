@@ -26,6 +26,10 @@ pub struct FakeTerminal {
     pub fail_raw: bool,
     pub fail_restore: bool,
     pub fail_write: bool,
+    /// `Some(n)`: every `write` after the first `n` fails.
+    pub fail_write_after: Option<usize>,
+    pub fail_read: bool,
+    writes: usize,
     pub fail_install: bool,
     /// `Some((n, sig))`: once `n` reads have been made, `pending_signal` is `sig`.
     pub signal_after: Option<(usize, i32)>,
@@ -48,6 +52,9 @@ impl FakeTerminal {
             fail_raw: false,
             fail_restore: false,
             fail_write: false,
+            fail_write_after: None,
+            fail_read: false,
+            writes: 0,
             fail_install: false,
             signal_after: None,
             reads: 0,
@@ -111,6 +118,9 @@ impl Terminal for FakeTerminal {
 
     fn read(&mut self, buf: &mut [u8]) -> Result<Read, String> {
         self.reads += 1;
+        if self.fail_read {
+            return Err(FAILURE.to_string());
+        }
         match self.input.pop_front() {
             None | Some(Input::Eof) => Ok(Read::Eof),
             Some(Input::Timeout) => Ok(Read::Timeout),
@@ -124,7 +134,8 @@ impl Terminal for FakeTerminal {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if self.fail_write {
+        self.writes += 1;
+        if self.fail_write || self.fail_write_after.is_some_and(|n| self.writes > n) {
             return Err(FAILURE.to_string());
         }
         self.written.extend_from_slice(bytes);
