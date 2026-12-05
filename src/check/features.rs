@@ -101,7 +101,12 @@ pub fn written(feature: &str, file: Option<&str>) -> String {
 
 /// The key of a feature named in file `from`, written with `file` or not, when it names a used
 /// file or this one. No message: the checks of P11 word a refusal.
-fn feature_key(ctx: &Ctx, from: usize, name: &str, file: Option<&str>) -> Option<String> {
+pub(super) fn feature_key(
+    ctx: &Ctx,
+    from: usize,
+    name: &str,
+    file: Option<&str>,
+) -> Option<String> {
     let unit = match file {
         None => from,
         Some(p) => ctx.unit_used(from, p)?,

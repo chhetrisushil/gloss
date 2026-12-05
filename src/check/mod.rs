@@ -611,6 +611,8 @@ mod tests {
         assert_eq!(lines(&main, &[("d.gloss", ROWS)]), [] as [&str; 0]);
     }
 
+    const WALKED: &str = "cannot change while the loop on line 3 walks it";
+
     #[test]
     fn a_loop_over_a_table_of_another_file_rejects_a_direct_change() {
         for change in [
@@ -619,11 +621,42 @@ mod tests {
             "append (Expense of d.gloss with amount 1) to rows of d.gloss",
         ] {
             let body = format!("  for each e in rows of d.gloss\n    {change}\n    show e\n");
-            let want = format!(
-                "line 4: {change}. rows of d.gloss cannot change while the loop on line 3 walks it."
-            );
-            assert_eq!(in_d(&body), [want], "{change}");
+            let got = in_d(&body);
+            let want = format!("line 4: {change}. rows of d.gloss {WALKED}.");
+            assert_eq!(got, [want], "{change}");
         }
+    }
+
+    #[test]
+    fn a_called_feature_that_changes_the_walked_table_of_another_file_is_caught() {
+        let local = "feature grow\n  append (Expense of d.gloss with amount 1) to rows of d.gloss\nfeature wipe\n  clear rows of d.gloss\nfeature start\n  for each e in rows of d.gloss\n    run grow\n    run wipe\n    show e\n";
+        let got = lines(&format!("use \"d.gloss\"\n{local}"), &[("d.gloss", ROWS)]);
+        assert_eq!(
+            got,
+            [
+                "line 8: run grow. rows of d.gloss cannot change while the loop on line 7 walks it: grow changes it.",
+                "line 9: run wipe. rows of d.gloss cannot change while the loop on line 7 walks it: wipe changes it."
+            ]
+        );
+        let d = format!(
+            "{ROWS}feature add_row\n  append (Expense with amount 1) to rows\n  show 1\nfeature outer\n  run add_row\n"
+        );
+        let main = "use \"d.gloss\"\nfeature start\n  for each e in rows of d.gloss\n    run add_row of d.gloss\n    run outer of d.gloss\n    show e\n";
+        assert_eq!(
+            lines(main, &[("d.gloss", &d)]),
+            [
+                "line 4: run add_row of d.gloss. rows of d.gloss cannot change while the loop on line 3 walks it: add_row of d.gloss changes it.",
+                "line 5: run outer of d.gloss. rows of d.gloss cannot change while the loop on line 3 walks it: outer of d.gloss changes it (through add_row of d.gloss)."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_called_feature_of_another_file_changing_its_own_table_is_fine() {
+        let d =
+            format!("{ROWS}feature add_row\n  append (Expense with amount 1) to rows\n  show 1\n");
+        let main = "use \"d.gloss\"\nrecord Expense\n  amount as number\ntable rows of Expense in \"m.csv\"\nfeature start\n  for each e in rows\n    run add_row of d.gloss\n    show e\n";
+        assert_eq!(lines(main, &[("d.gloss", &d)]), [] as [&str; 0]);
     }
 
     #[test]
