@@ -42,7 +42,9 @@ fn of_file_references(ctx: &mut Ctx) {
             for_each_expr_of(&s.kind, &mut |e| match &e.kind {
                 ExprKind::Call { file: Some(_), .. }
                 | ExprKind::BuildRecord { file: Some(_), .. } => lines.push(e.line),
-                ExprKind::EmptyList(t) if some(t) => lines.push(e.line),
+                ExprKind::EmptyList(t) | ExprKind::Nothing(Some(t)) if some(t) => {
+                    lines.push(e.line)
+                }
                 _ => {}
             });
         });
@@ -433,6 +435,17 @@ mod tests {
             ("feature start\n  set e to E of a.gloss with x 1\n", 2),
             ("feature start\n  set e to empty list of E of a.gloss\n", 2),
             ("feature start\n  needs e as E of a.gloss\n  show 1\n", 2),
+            ("feature start\n  set e to nothing as E of a.gloss\n", 2),
+            (
+                "feature start\n  needs e as list of list of E of a.gloss\n  show 1\n",
+                2,
+            ),
+            ("feature start\n  show 1 + (f of a.gloss with 2)\n", 2),
+            (
+                "feature start\n  set es to list of (E of a.gloss with x 1)\n",
+                2,
+            ),
+            ("test \"t\"\n  run go of a.gloss\n", 2),
             (
                 "record R\n  e as list of E of a.gloss\nfeature start\n  show 1\n",
                 2,

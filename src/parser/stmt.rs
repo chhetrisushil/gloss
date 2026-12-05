@@ -364,6 +364,39 @@ mod tests {
     }
 
     #[test]
+    fn a_call_and_a_record_build_keep_their_file_in_the_tree() {
+        use crate::ast::ExprKind;
+        let value = |t: &str| {
+            let stmts = parse_stmts_str(t).unwrap();
+            match &stmts[0].kind {
+                crate::ast::stmt::StmtKind::Set { value, .. } => value.kind.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        match value("set t to f of a.gloss with 1") {
+            ExprKind::Call { feature, file, .. } => {
+                assert_eq!((feature.as_str(), file.as_deref()), ("f", Some("a.gloss")))
+            }
+            other => panic!("{other:?}"),
+        }
+        match value("set e to E of m.gloss with x 1") {
+            ExprKind::BuildRecord { record, file, .. } => {
+                assert_eq!((record.as_str(), file.as_deref()), ("E", Some("m.gloss")))
+            }
+            other => panic!("{other:?}"),
+        }
+        match value("set e to nothing as E of m.gloss") {
+            ExprKind::Nothing(Some(t)) => {
+                assert_eq!(
+                    t,
+                    crate::ast::ItemType::Record("E".into(), Some("m.gloss".into()))
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn a_field_read_of_a_name_stays_a_field_read() {
         assert_eq!(ss("show amount of e"), ["(show (of amount e))"]);
     }

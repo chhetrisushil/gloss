@@ -193,6 +193,8 @@ mod tests {
             "set t to monthly_total of reports.gloss with \"food\"",
             "set e to Expense of models.gloss with name \"Lunch\", amount 120",
             "set es to empty list of Expense of models.gloss",
+            "set e to nothing as Expense of models.gloss",
+            "show 1 + (monthly_total of reports.gloss with 2)",
         ] {
             let src = format!("feature start\n  {line}\n");
             assert_eq!(fmt(&src), src, "{line}");
