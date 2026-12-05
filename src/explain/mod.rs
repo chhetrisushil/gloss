@@ -573,7 +573,7 @@ mod tests {
             let text = std::fs::read_to_string(&path).expect("reads");
             let (_, checked) = crate::check_program(&text);
             let checked = checked.expect("checks");
-            let module = crate::lower::lower(&checked.program, &checked.types, &checked.src)
+            let module = crate::lower::lower(checked.program(), &checked.types, checked.src())
                 .expect("lowers");
             let want: Vec<String> = crate::target::x86_64::program::assemble(&module)
                 .expect("assembles")
@@ -678,7 +678,7 @@ mod tests {
             let (diags, checked) = crate::check_program(&text);
             let checked = checked.unwrap_or_else(|| panic!("{path}: {diags:?}"));
             let out = checked.explanation("x.gloss").expect("explains");
-            let module = crate::lower::lower(&checked.program, &checked.types, &checked.src)
+            let module = crate::lower::lower(checked.program(), &checked.types, checked.src())
                 .expect("lowers");
             let want: Vec<(String, Vec<String>)> =
                 crate::target::x86_64::program::assemble(&module)

@@ -19,6 +19,8 @@ pub struct Unit {
 
 /// A program's files: the main file first, then the others in load order.
 pub struct Loaded {
+    /// The main file's name, as another file writes it after `of`.
+    pub main_name: String,
     pub units: Vec<Unit>,
 }
 
@@ -159,7 +161,13 @@ pub fn load(
     }
     diag::sort(&mut diags);
     let ok = !diags.iter().any(Diagnostic::is_error);
-    (diags, ok.then_some(Loaded { units }))
+    (
+        diags,
+        ok.then_some(Loaded {
+            main_name: main_name.to_string(),
+            units,
+        }),
+    )
 }
 
 fn too_long() -> String {

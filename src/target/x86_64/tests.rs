@@ -246,7 +246,7 @@ fn a_program_without_trace_state_has_the_same_layout() {
 fn small_module() -> crate::ir::Module {
     let (_, checked) = crate::check_program("feature start\n  show 1 + 2\n");
     let c = checked.unwrap();
-    crate::lower::lower(&c.program, &c.types, &c.src).unwrap()
+    crate::lower::lower(c.program(), &c.types, c.src()).unwrap()
 }
 
 #[test]

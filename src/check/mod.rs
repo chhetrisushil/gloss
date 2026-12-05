@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::ast::program::{FeatureDecl, Program};
 use crate::ast::{Expr, ExprId};
 use crate::diag::{self, Diagnostic};
+use crate::program::load::{Loaded, Unit};
 use crate::source::Source;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +100,12 @@ pub struct CheckResult {
 }
 
 pub struct Ctx<'a> {
+    /// Every file of the program; `units[0]` is the main file.
+    pub units: &'a [Unit],
+    /// The file being checked: `program` and `src` are its program and source.
+    pub current: usize,
+    /// The main file's name, as another file writes it after `of`.
+    pub main_name: &'a str,
     pub program: &'a Program,
     pub src: &'a Source,
     pub diags: Vec<Diagnostic>,
@@ -112,29 +119,66 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(program: &'a Program, src: &'a Source) -> Self {
-        let mut features = HashMap::new();
-        let mut declared = HashMap::new();
-        for t in program.tables() {
-            declared.entry(t.name.as_str()).or_insert("a table");
-        }
-        for f in program.features() {
-            features.entry(f.name.as_str()).or_insert(f);
-            declared.entry(f.name.as_str()).or_insert("a feature");
-        }
-        for r in program.records() {
-            declared.entry(r.name.as_str()).or_insert("a record");
-        }
-        Ctx {
-            program,
-            src,
+    pub fn new(loaded: &'a Loaded) -> Self {
+        let mut ctx = Ctx {
+            units: &loaded.units,
+            current: 0,
+            main_name: &loaded.main_name,
+            program: &loaded.units[0].program,
+            src: &loaded.units[0].src,
             diags: Vec::new(),
             pending: 0,
             names: BTreeMap::new(),
             boxed: BTreeSet::new(),
             narrowed: BTreeSet::new(),
-            features,
-            declared,
+            features: HashMap::new(),
+            declared: HashMap::new(),
+        };
+        ctx.set_current(0);
+        ctx
+    }
+
+    /// Makes unit `index` the file being checked: its program and source, and its names.
+    pub fn set_current(&mut self, index: usize) {
+        let units = self.units;
+        let unit = &units[index];
+        self.current = index;
+        self.program = &unit.program;
+        self.src = &unit.src;
+        self.features.clear();
+        self.declared.clear();
+        for t in self.program.tables() {
+            self.declared.entry(t.name.as_str()).or_insert("a table");
+        }
+        for f in self.program.features() {
+            self.features.entry(f.name.as_str()).or_insert(f);
+            self.declared.entry(f.name.as_str()).or_insert("a feature");
+        }
+        for r in self.program.records() {
+            self.declared.entry(r.name.as_str()).or_insert("a record");
+        }
+    }
+
+    /// The path of the current file; `None` for the main file.
+    pub fn path(&self) -> Option<&'a str> {
+        let units = self.units;
+        units[self.current].path.as_deref()
+    }
+
+    /// An error at `line` of the current file.
+    pub fn error(&self, line: u32, problem: impl Into<String>) -> Diagnostic {
+        self.tag(Diagnostic::error(self.src, line, problem))
+    }
+
+    /// A warning at `line` of the current file.
+    pub fn warning(&self, line: u32, problem: impl Into<String>) -> Diagnostic {
+        self.tag(Diagnostic::warning(self.src, line, problem))
+    }
+
+    fn tag(&self, d: Diagnostic) -> Diagnostic {
+        match self.path() {
+            Some(p) => d.in_file(self.current as u32, p),
+            None => d,
         }
     }
 
@@ -157,10 +201,25 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Runs every check pass; `types` is `Some` only when no errors were found.
+/// Runs every check pass over one file; `types` is `Some` only when no errors were found.
 pub fn check(program: &Program, src: &Source) -> CheckResult {
-    let mut ctx = Ctx::new(program, src);
+    let loaded = Loaded {
+        main_name: "main.gloss".to_string(),
+        units: vec![Unit {
+            path: None,
+            src: src.clone(),
+            program: program.clone(),
+        }],
+    };
+    check_units(&loaded)
+}
+
+/// Runs every check pass over a program's files; `types` is `Some` only when no errors were found.
+pub fn check_units(loaded: &Loaded) -> CheckResult {
+    let mut ctx = Ctx::new(loaded);
     names::check_program(&mut ctx);
+    // Task 9 turns on bodies for every unit
+    ctx.set_current(0);
     let info = check_bodies(&mut ctx);
     diag::sort(&mut ctx.diags);
     let types = (!ctx.diags.iter().any(Diagnostic::is_error)).then_some(info);
@@ -221,6 +280,49 @@ mod tests {
                 }
             });
         });
+    }
+
+    #[test]
+    fn errors_and_warnings_name_the_current_file() {
+        use crate::program::folder::MemFolder;
+        let folder = MemFolder::new(&[("d/a.gloss", "feature f\n  show 1\n")]);
+        let main = "use \"d/a.gloss\"\nfeature start\n  show 1\n";
+        let (ds, loaded) = crate::program::load::load("main.gloss", main, &folder);
+        assert_eq!(ds, []);
+        let loaded = loaded.unwrap();
+        let mut ctx = Ctx::new(&loaded);
+        assert_eq!(ctx.path(), None);
+        assert_eq!(ctx.error(2, "bad").render(), "line 2: feature start. bad.");
+        ctx.set_current(1);
+        assert_eq!(ctx.path(), Some("d/a.gloss"));
+        assert_eq!(ctx.feature("f").map(|f| f.line), Some(1));
+        assert!(ctx.feature("start").is_none());
+        let e = ctx.error(2, "bad");
+        assert_eq!(e.render(), "d/a.gloss line 2: show 1. bad.");
+        assert_eq!(e.file, Some((1, "d/a.gloss".to_string())));
+        let w = ctx.warning(1, "odd");
+        assert_eq!(w.render(), "d/a.gloss line 1: warning: feature f. odd.");
+        ctx.set_current(0);
+        assert!(ctx.error(1, "x").file.is_none());
+    }
+
+    #[test]
+    fn check_units_of_one_unit_is_check() {
+        let text = "feature start\n  show nope\n";
+        let src = Source::new(text);
+        let program = crate::parse_source(&src).unwrap();
+        let loaded = Loaded {
+            main_name: "main.gloss".into(),
+            units: vec![Unit {
+                path: None,
+                src: src.clone(),
+                program: program.clone(),
+            }],
+        };
+        assert_eq!(
+            check_units(&loaded).diagnostics,
+            check(&program, &src).diagnostics
+        );
     }
 
     #[test]
