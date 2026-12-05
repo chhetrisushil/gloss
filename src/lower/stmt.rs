@@ -299,7 +299,7 @@ impl Lowerer<'_> {
 
     fn cannot_build(&self, s: &Stmt) -> Diagnostic {
         Diagnostic::error(
-            self.src,
+            self.cx.src(),
             s.line,
             "this compiler cannot build this statement yet",
         )
@@ -360,7 +360,7 @@ impl Lowerer<'_> {
             }
             _ => {
                 return Err(Diagnostic::error(
-                    self.src,
+                    self.cx.src(),
                     item.line,
                     "this compiler cannot build this expression yet",
                 ));

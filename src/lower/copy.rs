@@ -49,8 +49,7 @@ impl Lowerer<'_> {
             } => Ownership::Owned,
             // A zero-input feature of another file runs; a table of another file is held.
             ExprKind::InFile { name, file } => {
-                let there = &self.cx.units[self.cx.unit_in(Some(file))].program;
-                if there.features().any(|f| f.name == *name) {
+                if self.cx.names_feature(name, Some(file)) {
                     Ownership::Owned
                 } else {
                     Ownership::Borrowed

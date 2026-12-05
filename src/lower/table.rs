@@ -9,9 +9,9 @@ use crate::ir::{Cond, Data, Function, Global, Inst, Reg};
 use crate::program::load::unit_used;
 
 impl<'a> Context<'a> {
-    /// Every table of the program, with the file it is declared in, in slot order.
-    pub fn tables(&self) -> Vec<(usize, &'a TableDecl)> {
-        let units: &'a [crate::program::load::Unit] = self.units;
+    /// Every table of the program, with the file it is declared in, in slot order: load
+    /// order, then declaration order, as `permissions::list_units` lists them.
+    pub fn tables_of(units: &'a [crate::program::load::Unit]) -> Vec<(usize, &'a TableDecl)> {
         let each = units.iter().enumerate();
         each.flat_map(|(u, unit)| unit.program.tables().map(move |t| (u, t)))
             .collect()
@@ -25,12 +25,12 @@ impl<'a> Context<'a> {
             Some(p) => unit_used(self.units, self.main, self.unit, p)?,
         };
         let same = |(u, t): &(usize, &TableDecl)| *u == at && t.name == name;
-        self.tables().iter().position(same)
+        self.tables.iter().position(same)
     }
 
     /// The type of the list that holds the rows of the table in slot `index`.
     pub fn table_rows_ty(&self, index: usize) -> Ty {
-        let (unit, table) = self.tables()[index];
+        let (unit, table) = self.tables[index];
         let record = self.record_key(unit, &table.record, table.record_file.as_deref());
         Ty::List(Box::new(Ty::Record(record)))
     }
@@ -105,7 +105,7 @@ impl<'a> Lowerer<'a> {
 
     /// The table `index`, and the key of the record it holds.
     fn table_decl(&self, index: usize) -> (&'a TableDecl, String) {
-        let (unit, table) = self.cx.tables()[index];
+        let (unit, table) = self.cx.tables[index];
         let record = self
             .cx
             .record_key(unit, &table.record, table.record_file.as_deref());
@@ -178,7 +178,7 @@ impl<'a> Lowerer<'a> {
     pub fn read_table(&mut self, index: usize) -> Result<(), Diagnostic> {
         let (table, record) = self.table_decl(index);
         check_table_path(&table.path)
-            .map_err(|message| Diagnostic::error(self.src, self.line, &message))?;
+            .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
         let pretend = self.mode == Mode::Test;
         if pretend {
             self.emit(Inst::Const(Reg::A, index as i64));
@@ -211,7 +211,7 @@ impl<'a> Lowerer<'a> {
         let (table, record) = self.table_decl(index);
         if self.mode == Mode::Test {
             check_table_path(&table.path)
-                .map_err(|message| Diagnostic::error(self.src, self.line, &message))?;
+                .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
             self.emit(Inst::Const(Reg::A, index as i64));
             self.emit(Inst::Push(Reg::A));
             self.load_table(index);
@@ -225,7 +225,7 @@ impl<'a> Lowerer<'a> {
             return Ok(());
         }
         let names = save_names(&table.path)
-            .map_err(|message| Diagnostic::error(self.src, self.line, &message))?;
+            .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
         let unloaded = self.fail_label(
             8,
             "",
@@ -281,7 +281,7 @@ impl<'a> Lowerer<'a> {
 /// (a fresh block is zeroed), or of 1 in a test build, where every table starts cleared.
 /// A program with no tables allocates nothing. Slot 1 is the block.
 pub fn tables_init(context: Context, called: &mut Vec<String>, mode: Mode) -> Function {
-    let n = context.tables().len() as i32;
+    let n = context.tables.len() as i32;
     let mut body = vec![Inst::Enter(1)];
     if n > 0 {
         for name in ["alloc", "list_new"] {

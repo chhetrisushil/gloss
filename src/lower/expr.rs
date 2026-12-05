@@ -202,7 +202,7 @@ impl Lowerer<'_> {
             }
             _ => self.truth(e).unwrap_or_else(|| {
                 Err(Diagnostic::error(
-                    self.src,
+                    self.cx.src(),
                     e.line,
                     "this compiler cannot build this expression yet",
                 ))
@@ -225,8 +225,7 @@ impl Lowerer<'_> {
 
     /// A bare `NAME of FILE`: a feature with no inputs, which runs, or a table.
     fn in_file(&mut self, name: &str, file: &str) -> Result<(), Diagnostic> {
-        let there = &self.cx.units[self.cx.unit_in(Some(file))].program;
-        if there.features().any(|f| f.name == name) {
+        if self.cx.names_feature(name, Some(file)) {
             return self.feature_call(name, Some(file), &[]);
         }
         let index = self.cx.table_slot_of(name, Some(file));
@@ -262,7 +261,7 @@ impl Lowerer<'_> {
             }
             Some(NameKind::FeatureCall) => self.feature_call(name, None, &[]),
             _ => Err(Diagnostic::error(
-                self.src,
+                self.cx.src(),
                 e.line,
                 "this compiler cannot build this expression yet",
             )),

@@ -31,6 +31,13 @@ fn desc_size(d: &Desc) -> usize {
     }
 }
 
+/// A record descriptor's name is its key, which tells records of the same name in two files
+/// apart (`PATH/NAME` outside the main file); a program's output shows the name as written in
+/// its own file (R15). Names never contain `/`, so the name is what follows the last one.
+fn display_name(key: &str) -> &str {
+    key.rsplit('/').next().unwrap_or(key)
+}
+
 /// The inner type of a `Maybe` as Gloss writes it. A maybe never holds a maybe, and a record
 /// is named, so the walk ends.
 fn type_name(m: &Module, i: u32) -> String {
@@ -38,7 +45,7 @@ fn type_name(m: &Module, i: u32) -> String {
         Desc::Number => "number".into(),
         Desc::Text => "text".into(),
         Desc::Truth => "truth".into(),
-        Desc::Record { name, .. } => name.clone(),
+        Desc::Record { name, .. } => display_name(name).to_string(),
         Desc::List(item) => format!("list of {}", type_name(m, *item)),
         // `or nothing` covers a whole type, so a maybe is never inside another maybe or a list
         // (the checker's `Ty::Maybe` holds an item type, and `list of` takes none).
@@ -69,7 +76,8 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
     }
     for d in &m.descs {
         if let Desc::Record { name, fields } = d {
-            for n in std::iter::once(name).chain(fields.iter().map(|(n, _)| n)) {
+            let shown = std::iter::once(display_name(name));
+            for n in shown.chain(fields.iter().map(|(n, _)| n.as_str())) {
                 if !at.contains_key(n.as_bytes()) {
                     let start = add_text(&mut bytes, n.as_bytes());
                     at.insert(n.as_bytes().to_vec(), start);
@@ -100,7 +108,7 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
             Desc::Truth => push_word(&mut bytes, u64::from(DESC_TRUTH)),
             Desc::Record { name, fields } => {
                 push_word(&mut bytes, u64::from(DESC_RECORD));
-                push_word(&mut bytes, address(at[name.as_bytes()]));
+                push_word(&mut bytes, address(at[display_name(name).as_bytes()]));
                 push_word(&mut bytes, fields.len() as u64);
                 for (field, desc) in fields {
                     push_word(&mut bytes, address(at[field.as_bytes()]));

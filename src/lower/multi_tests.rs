@@ -75,6 +75,39 @@ fn a_feature_of_another_file_loads_its_own_table() {
 }
 
 #[test]
+fn table_slots_follow_the_order_of_the_permission_list() {
+    let main =
+        format!("use \"d.gloss\"\n{ROW}table m1 of Row in \"m1.csv\"\n\nfeature start\n  show 1\n");
+    let d = format!("{ROW}table d1 of Row in \"d1.csv\"\ntable d2 of Row in \"d2.csv\"\n");
+    let (checked, _) = built(&main, &[("d.gloss", &d)]);
+    let tables = super::Context::tables_of(&checked.loaded.units);
+    let slots: Vec<&str> = tables.iter().map(|(_, t)| t.path.as_str()).collect();
+    let listed: Vec<String> = checked.permissions().into_iter().map(|e| e.file).collect();
+    assert_eq!(slots, ["m1.csv", "d1.csv", "d2.csv"]);
+    assert_eq!(listed, slots);
+}
+
+#[test]
+fn a_bare_name_in_a_used_file_calls_its_own_file_even_when_main_defines_it_too() {
+    let main = "use \"d.gloss\"\nfeature f\n  give \"main\"\n\n\
+                feature start\n  show f\n  run go of d.gloss\n";
+    let d = "feature f\n  give \"d\"\n\nfeature go\n  show f\n";
+    assert_eq!(output(main, &[("d.gloss", d)]), "main\nd\n");
+}
+
+#[test]
+fn a_record_of_another_file_is_shown_by_its_own_name() {
+    let main = "use \"d.gloss\"\nfeature start\n  \
+                set e to Expense of d.gloss with name \"Lunch\", amount 120\n  \
+                set l to empty list of Expense of d.gloss\n  show e\n  show l\n";
+    let d = "record Expense\n  name as text\n  amount as number\n";
+    assert_eq!(
+        output(main, &[("d.gloss", d)]),
+        "Expense with name \"Lunch\", amount 120\nempty list of Expense\n"
+    );
+}
+
+#[test]
 fn a_run_of_another_file_runs_it() {
     let main = "use \"d.gloss\"\nfeature start\n  run hello of d.gloss\n";
     let d = "feature hello\n  show \"from d\"\n";
@@ -105,8 +138,8 @@ fn a_record_of_another_file_is_built_read_and_shown() {
                 show amount of e\n  show name of e\n  show e\n";
     let d = "record Expense\n  name as text\n  amount as number\n";
     let shown = output(main, &[("d.gloss", d)]);
-    assert!(shown.starts_with("120\nLunch\n"), "{shown}");
-    assert!(shown.contains("Lunch"), "{shown}");
+    let line = "Expense with name \"Lunch\", amount 120\n";
+    assert_eq!(shown, format!("120\nLunch\n{line}"));
 }
 
 #[test]
@@ -127,7 +160,10 @@ fn a_record_of_another_file_has_fields_typed_in_its_own_file() {
     let d = "use \"e.gloss\"\nrecord Order\n  piece as Item of e.gloss\n  qty as number\n";
     let e = "record Item\n  name as text\n";
     let shown = output(main, &[("d.gloss", d), ("e.gloss", e)]);
-    assert!(shown.starts_with("2\n") && shown.contains("pen"), "{shown}");
+    assert_eq!(
+        shown,
+        "2\nOrder with piece (Item with name \"pen\"), qty 2\n"
+    );
 }
 
 #[test]

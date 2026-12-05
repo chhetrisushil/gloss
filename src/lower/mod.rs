@@ -34,7 +34,7 @@ mod unique_tests;
 
 use std::collections::BTreeMap;
 
-use crate::ast::program::{FeatureDecl, Program};
+use crate::ast::program::{FeatureDecl, Program, TableDecl};
 use crate::check::{LoopVar, Ty, TypeInfo};
 use crate::diag::Diagnostic;
 use crate::ir::{Data, Function, Global, Inst, Label, Module, Reg};
@@ -81,9 +81,18 @@ pub(crate) struct Context<'a> {
     /// The index of the file being lowered.
     pub unit: usize,
     pub types: &'a TypeInfo,
+    /// Every table of the program, with its file, in slot order (`tables_of`).
+    pub tables: &'a [(usize, &'a TableDecl)],
 }
 
 impl<'a> Context<'a> {
+    /// Does `name`, written in the file being lowered with `file` after it or not, name a
+    /// feature (and not a table)?
+    pub fn names_feature(&self, name: &str, file: Option<&str>) -> bool {
+        let there = &self.units[self.unit_in(file)].program;
+        there.features().any(|f| f.name == name)
+    }
+
     pub fn src(&self) -> &'a Source {
         &self.units[self.unit].src
     }
@@ -125,7 +134,6 @@ pub(crate) struct Lowerer<'a> {
     pub module: &'a mut Module,
     pub mode: Mode,
     pub cx: Context<'a>,
-    pub src: &'a Source,
     pub called: Vec<String>,
     pub body: Vec<Inst>,
     pub types: &'a TypeInfo,
@@ -301,7 +309,6 @@ impl<'a> Lowerer<'a> {
             module,
             mode,
             cx,
-            src: cx.src(),
             called: Vec::new(),
             body: vec![Inst::Enter(slots.len() as u32)],
             types,
@@ -553,11 +560,13 @@ fn lower_program(
     mode: Mode,
     mut notes: Option<&mut Notes>,
 ) -> Result<Module, Diagnostic> {
+    let tables = Context::tables_of(&loaded.units);
     let main = Context {
         units: &loaded.units,
         main: &loaded.main_name,
         unit: 0,
         types,
+        tables: &tables,
     };
     let program = main.program();
     let mut module = Module::default();
@@ -608,9 +617,9 @@ fn lower_program(
         .functions
         .push(table::tables_init(context, &mut called, mode));
     module.table_records = context
-        .tables()
-        .into_iter()
-        .map(|(u, t)| {
+        .tables
+        .iter()
+        .map(|&(u, t)| {
             let record = context.record_key(u, &t.record, t.record_file.as_deref());
             let done = |d: &crate::ir::Desc| matches!(d, crate::ir::Desc::Record { name, .. } if *name == record);
             module.descs.iter().position(done).map(|i| i as u32)
