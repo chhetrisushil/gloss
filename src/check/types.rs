@@ -27,7 +27,7 @@ impl Ty {
             Ty::Truth => "truth".into(),
             Ty::Record(key) => shown(key, v.here, v.main),
             Ty::List(item) => format!("list of {}", item.describe(v)),
-            Ty::Table { table, .. } => format!("table {}", shown(table, v.here, v.main)),
+            Ty::Table { table, .. } => format!("table {table}"),
             Ty::NoValue | Ty::NothingLit => "nothing".into(),
             Ty::Maybe(inner) => format!("{} or nothing", inner.describe(v)),
             Ty::Error => "an error".into(),

@@ -1,7 +1,8 @@
 //! Which file a name written as `NAME of FILE` comes from (P11).
 
-use super::{Ctx, similar};
-use crate::ast::program::FeatureDecl;
+use super::{Ctx, Ty, similar};
+use crate::ast::program::{FeatureDecl, RecordDecl, TableDecl};
+use crate::ast::{ItemType, PlainType, Type};
 use crate::diag::Diagnostic;
 use crate::program::key;
 
@@ -159,6 +160,69 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    /// The key of the record `name` as written in unit `unit`, with no message: `None` when its
+    /// `of FILE` is refused (the reference's own message says so) or names no such record.
+    pub fn record_key(&self, unit: usize, name: &str, file: Option<&str>) -> Option<String> {
+        let at = match file {
+            None => unit,
+            Some(p) => self.unit_used(unit, p)?,
+        };
+        let units = self.units;
+        let there = &units[at];
+        let found = there.program.records().any(|r| r.name == name);
+        (found || file.is_none()).then(|| key(there.path.as_deref(), name))
+    }
+
+    /// The checker type of a declared type written in unit `unit`; a record of another file
+    /// that cannot be found is `Ty::Error`.
+    pub fn ty_in(&self, unit: usize, t: &Type) -> Ty {
+        let item = self.item_ty_in(unit, &t.item);
+        match t.or_nothing {
+            true => Ty::Maybe(Box::new(item)),
+            false => item,
+        }
+    }
+
+    /// Like `ty_in`, for the current file.
+    pub fn ty_here(&self, t: &Type) -> Ty {
+        self.ty_in(self.current, t)
+    }
+
+    pub fn item_ty_in(&self, unit: usize, t: &ItemType) -> Ty {
+        match t {
+            ItemType::Plain(PlainType::Number) => Ty::Number,
+            ItemType::Plain(PlainType::Text) => Ty::Text,
+            ItemType::Plain(PlainType::Truth) => Ty::Truth,
+            ItemType::Record(name, file) => match self.record_key(unit, name, file.as_deref()) {
+                Some(k) => Ty::Record(k),
+                None => Ty::Error,
+            },
+            ItemType::List(inner) => match self.item_ty_in(unit, inner) {
+                Ty::Error => Ty::Error,
+                item => Ty::List(Box::new(item)),
+            },
+        }
+    }
+
+    /// The key of the record a table of the current file holds.
+    pub fn table_record(&self, t: &TableDecl) -> String {
+        self.record_key(self.current, &t.record, t.record_file.as_deref())
+            .unwrap_or_else(|| self.own_key(&t.record))
+    }
+
+    /// The record declared under `wanted`, with the index of its file.
+    pub fn record_by_key(&self, wanted: &str) -> Option<(usize, &'a RecordDecl)> {
+        let units = self.units;
+        units.iter().enumerate().find_map(|(u, unit)| {
+            let path = unit.path.as_deref();
+            let found = unit
+                .program
+                .records()
+                .find(|r| key(path, &r.name) == wanted);
+            found.map(|r| (u, r))
+        })
+    }
+
     pub fn resolve_feature(&mut self, name: &str, file: Option<&str>, line: u32) -> Option<String> {
         self.resolve(What::Feature, name, file, line)
     }
@@ -180,6 +244,39 @@ impl<'a> Ctx<'a> {
 #[cfg(test)]
 mod tests {
     use crate::check::Ctx;
+
+    #[test]
+    fn record_types_are_keyed_by_the_file_they_are_written_in() {
+        use crate::ast::{ItemType, Type};
+        use crate::check::Ty;
+        let main = "use \"a.gloss\"\nrecord E\n  n as number\nfeature start\n  show 1\n";
+        let a = "record E\n  n as number\n";
+        let folder = crate::program::folder::MemFolder::new(&[("a.gloss", a)]);
+        let loaded = crate::program::load::load("main.gloss", main, &folder)
+            .1
+            .unwrap();
+        let mut ctx = Ctx::new(&loaded);
+        let ty = |name: &str, file: Option<&str>| Type {
+            item: ItemType::Record(name.into(), file.map(String::from)),
+            or_nothing: false,
+        };
+        assert_eq!(ctx.ty_here(&ty("E", None)), Ty::Record("E".into()));
+        assert_eq!(
+            ctx.ty_here(&ty("E", Some("a.gloss"))),
+            Ty::Record("a.gloss/E".into())
+        );
+        assert_eq!(ctx.ty_here(&ty("E", Some("zz.gloss"))), Ty::Error);
+        assert_eq!(ctx.ty_here(&ty("F", Some("a.gloss"))), Ty::Error);
+        assert_eq!(ctx.record_by_key("a.gloss/E").map(|r| r.0), Some(1));
+        ctx.set_current(1);
+        assert_eq!(
+            ctx.ty_here(&ty("E", Some("main.gloss"))),
+            Ty::Error,
+            "a.gloss does not use main.gloss"
+        );
+        assert_eq!(ctx.ty_here(&ty("E", None)), Ty::Record("a.gloss/E".into()));
+        assert_eq!(ctx.ty_in(0, &ty("E", None)), Ty::Record("E".into()));
+    }
 
     #[test]
     fn resolution_gives_keys() {
