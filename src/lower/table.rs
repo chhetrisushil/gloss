@@ -207,7 +207,7 @@ impl<'a> Lowerer<'a> {
     /// file name, temporary name and display names as compile-time texts. A test build has no
     /// failure 8 (the flag is always 1) and no file: `pretend_save` takes the table's index,
     /// the list, the descriptor and the line, and keeps the CSV text as the pretend file.
-    pub fn save_table(&mut self, index: usize) -> Result<(), Diagnostic> {
+    pub fn save_table(&mut self, index: usize, file: Option<&str>) -> Result<(), Diagnostic> {
         let (table, record) = self.table_decl(index);
         if self.mode == Mode::Test {
             check_table_path(&table.path)
@@ -226,10 +226,11 @@ impl<'a> Lowerer<'a> {
         }
         let names = save_names(&table.path)
             .map_err(|message| Diagnostic::error(self.cx.src(), self.line, &message))?;
+        let written = super::fail::written_name(&table.name, file);
         let unloaded = self.fail_label(
             8,
             "",
-            &table.name,
+            &written,
             " is saved here but was not loaded or cleared first",
         );
         self.emit(Inst::AddressOf(Reg::A, Data::Global(Global::Tables)));

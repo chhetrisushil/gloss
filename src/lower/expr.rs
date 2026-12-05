@@ -298,7 +298,7 @@ impl Lowerer<'_> {
                 self.emit(Inst::Push(Reg::A));
             }
         }
-        let fail = self.too_deep(feature);
+        let fail = self.too_deep(feature, file);
         self.emit(Inst::StackCheck { bytes: 0, fail });
         if self.mode == Mode::Trace {
             self.enter_event(feature, &held);

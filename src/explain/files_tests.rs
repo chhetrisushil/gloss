@@ -103,7 +103,10 @@ fn a_types_name_in_the_listing_is_shown_in_its_own_file() {
             || line.trim_start().starts_with("call f_")
             || line.contains("run count_rows of d.gloss")
             // The runtime's own text naming the file in a failure message.
-            || line.contains("; \"d.gloss ");
+            || line.contains("; \"d.gloss ")
+            // Failure 10 names the call as written (R18).
+            || line.contains("nested too deep (count_rows of d.gloss)")
+            || line.contains("; \"count_rows of d.gloss\"");
         assert!(header, "{line}\n{out}");
     }
 }

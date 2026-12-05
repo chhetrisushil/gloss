@@ -3,6 +3,11 @@ use super::Lowerer;
 use super::notes::FailNote;
 use crate::ir::{Cond, Inst, Label, Reg};
 
+/// `name of file` when the statement named a file, else `name`: as the source wrote it (R18).
+pub(super) fn written_name(name: &str, file: Option<&str>) -> String {
+    file.map_or_else(|| name.to_string(), |file| format!("{name} of {file}"))
+}
+
 /// A run-time failure to report: the line, the failure number and the message pieces.
 pub(crate) struct Fail {
     label: Label,
@@ -98,9 +103,11 @@ impl Lowerer<'_> {
         label
     }
 
-    /// Failure 10, for a call of `feature` that ran out of stack.
-    pub fn too_deep(&mut self, feature: &str) -> Label {
-        self.fail_label(10, "calls nested too deep (", feature, ")")
+    /// Failure 10, for a call of `feature` that ran out of stack; `file` is the file the call
+    /// named, so the text reads `feature of file` as the call was written (R18).
+    pub fn too_deep(&mut self, feature: &str, file: Option<&str>) -> Label {
+        let written = written_name(feature, file);
+        self.fail_label(10, "calls nested too deep (", &written, ")")
     }
 
     /// Failure 3 for a count end or start whose source is `source` and whose value is in
