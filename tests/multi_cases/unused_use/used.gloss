@@ -1,0 +1,3 @@
+feature twice
+  needs n as number
+  give n * 2

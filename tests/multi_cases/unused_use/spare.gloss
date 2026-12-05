@@ -1,0 +1,3 @@
+feature thrice
+  needs n as number
+  give n * 3

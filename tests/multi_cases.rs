@@ -1,6 +1,6 @@
 //! Every folder `tests/multi_cases/<name>/` is a program in several files: `main.gloss`, the
 //! files it uses (any depth) and, beside `main.gloss`, `main.out` (required), and optional
-//! `main.in`, `main.err`, `main.status`, `main.tests.out` (the output of the test build; its
+//! `main.in`, `main.err`, `main.warn` (the warnings of a program that builds), `main.status`, `main.tests.out` (the output of the test build; its
 //! status is 1 if a test failed, else 0), `main.allow`, `main.args`,
 //! `main.links` and `main.files/` (seeded into the program's current folder, `work/`). The
 //! folder is loaded with `check_files`. `main.err` is the compile messages when the status is
@@ -73,7 +73,13 @@ fn a_case_that_does_not_build_needs_its_messages_and_nothing_a_run_uses() {
     assert!(multi_sweep(&dir.0).unwrap_err().contains("no main.err"));
     std::fs::write(case.join("main.err"), "").unwrap();
     assert_eq!(multi_sweep(&dir.0).unwrap().len(), 1);
-    for ignored in ["main.out", "main.in", "main.allow", "main.tests.out"] {
+    for ignored in [
+        "main.out",
+        "main.in",
+        "main.warn",
+        "main.allow",
+        "main.tests.out",
+    ] {
         std::fs::write(case.join(ignored), "").unwrap();
         let err = multi_sweep(&dir.0).unwrap_err();
         let at = case.join(ignored).display().to_string();
@@ -99,6 +105,12 @@ fn build(case: &Path) -> Result<gloss::Checked, String> {
             .map(|d| format!("{}\n", d.render()))
             .collect());
     };
+    let warnings: String = diagnostics
+        .iter()
+        .map(|d| format!("{}\n", d.render()))
+        .collect();
+    let warned = std::fs::read_to_string(case.with_extension("warn")).unwrap_or_default();
+    assert_eq!(warned, warnings, "{case:?}: main.warn is the warnings");
     let entries = checked.permissions();
     let needed = if entries.is_empty() {
         String::new()

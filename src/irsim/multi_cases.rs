@@ -43,6 +43,13 @@ fn run_multi_case(case: &Path) -> Result<(), String> {
     if status == 3 {
         return Err(format!("{case:?}: builds, but main.status is 3"));
     }
+    let warnings: String = diagnostics
+        .iter()
+        .map(|d| format!("{}\n", d.render()))
+        .collect();
+    if warnings.as_bytes() != beside("warn").unwrap_or_default() {
+        return Err(format!("{case:?}: main.warn is not {warnings:?}"));
+    }
     let module = lower_units(&checked.loaded, &checked.types).expect("lowers");
     let args = case_lines(case, "args");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
