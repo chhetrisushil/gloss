@@ -510,6 +510,106 @@ fn a_moved_word_is_found() {
 }
 
 #[test]
+fn a_box_off_the_grid_is_found() {
+    let mut c = chart(LOOPS);
+    c.boxes[1].col = c.width;
+    fails_with(&c, "outside");
+}
+
+#[test]
+fn a_stray_character_inside_a_box_is_found() {
+    let mut c = chart(LOOPS);
+    let i = box_at(&c, "set xs");
+    put(&mut c, i, 1, 1, '#');
+    fails_with(&c, "no label character");
+    let mut c = chart(LOOPS);
+    let (w, h) = (c.boxes[i].w, c.boxes[i].h);
+    put(&mut c, i, w - 2, h - 2, '#');
+    fails_with(&c, "no label character");
+}
+
+#[test]
+fn a_duplicated_arrow_is_found() {
+    let mut c = chart(LOOPS);
+    c.arrows.push(c.arrows[0].clone());
+    fails_with(&c, "duplicate");
+}
+
+/// The index of an arrow that ends in a box other than a decision, and its target box.
+fn arrow_into_a_rectangle(c: &TextChart) -> usize {
+    let rect = |i: usize| c.cell(c.boxes[i].col, c.boxes[i].row) == '┌';
+    c.arrows.iter().position(|a| rect(a.to)).unwrap()
+}
+
+#[test]
+fn a_head_pointing_into_a_blank_cell_of_its_target_is_found() {
+    // A decision's outer corners are blank cells inside its rectangle; a head that points at
+    // one touches nothing. The cell the head points at is blanked here.
+    let mut c = chart(LOOPS);
+    let i = arrow_into_a_rectangle(&c);
+    let a = &c.arrows[i];
+    let (col, row) = a.head;
+    let ahead = match c.cell(col, row) {
+        '▼' => (col, row + 1),
+        '▲' => (col, row - 1),
+        '▶' => (col + 1, row),
+        _ => (col - 1, row),
+    };
+    c.cells[ahead.1 * c.width + ahead.0] = ' ';
+    let e = term_support::check_arrow(&c, i, &c.arrows[i]).unwrap_err();
+    assert!(e.contains("does not point"), "{e}");
+}
+
+#[test]
+fn a_line_that_starts_beside_a_blank_cell_of_its_source_is_found() {
+    let mut c = chart(LOOPS);
+    let i = arrow_into_a_rectangle(&c);
+    let a = &c.arrows[i];
+    let first = a.cells[0];
+    let source = c.boxes[a.from].clone();
+    // The source border cell next to the first line cell is the one the line leaves from.
+    let next = [(0, -1), (1, 0), (0, 1), (-1, 0)].map(|d| {
+        (
+            (first.0 as i64 + d.0) as usize,
+            (first.1 as i64 + d.1) as usize,
+        )
+    });
+    let border = next
+        .into_iter()
+        .find(|&(x, y)| {
+            (source.col..source.col + source.w).contains(&x)
+                && (source.row..source.row + source.h).contains(&y)
+                && c.cell(x, y) != ' '
+        })
+        .unwrap();
+    c.cells[border.1 * c.width + border.0] = ' ';
+    let e = term_support::check_arrow(&c, i, &c.arrows[i]).unwrap_err();
+    assert!(e.contains("source"), "{e}");
+}
+
+#[test]
+fn the_head_check_finds_a_missing_and_a_stray_head_on_its_own() {
+    // `check_chart` meets a missing head in `check_arrow` first; the head check must see it too.
+    let mut c = chart(LOOPS);
+    term_support::check_heads(&c).unwrap();
+    let (col, row) = c.arrows[0].head;
+    c.cells[row * c.width + col] = '│';
+    let e = term_support::check_heads(&c).unwrap_err();
+    assert!(e.contains("heads"), "{e}");
+    let mut c = chart(LOOPS);
+    let blank = (0..c.cells.len()).find(|&at| {
+        let (col, row) = (at % c.width, at / c.width);
+        let free = |b: &gloss::ChartBox| {
+            (b.col..b.col + b.w).contains(&col) && (b.row..b.row + b.h).contains(&row)
+        };
+        c.cells[at] == ' ' && !c.boxes.iter().any(free)
+    });
+    c.cells[blank.unwrap()] = '▶';
+    let e = term_support::check_heads(&c).unwrap_err();
+    assert!(e.contains("heads"), "{e}");
+}
+
+#[test]
 fn a_conflict_count_is_found() {
     let mut c = chart(LOOPS);
     c.conflicts = 1;
@@ -549,6 +649,29 @@ fn a_dropped_word_is_found() {
         .find(|a| a.label.is_some())
         .unwrap()
         .label = None;
+    svg_fails_with(&c, &svg, "cross-check: words");
+}
+
+#[test]
+fn a_swapped_yes_and_no_is_found() {
+    let (mut c, svg) = pair(LOOPS);
+    let word = |a: &gloss::ChartArrow| a.label.as_ref().map(|l| l.0.clone());
+    let yes = c
+        .arrows
+        .iter()
+        .position(|a| word(a).as_deref() == Some("yes"));
+    let no = c
+        .arrows
+        .iter()
+        .position(|a| word(a).as_deref() == Some("no"));
+    let (yes, no) = (yes.unwrap(), no.unwrap());
+    // Same words, same count, but each on the other's arrow.
+    let (a, b) = (
+        c.arrows[yes].label.clone().unwrap(),
+        c.arrows[no].label.clone().unwrap(),
+    );
+    c.arrows[yes].label.as_mut().unwrap().0 = b.0;
+    c.arrows[no].label.as_mut().unwrap().0 = a.0;
     svg_fails_with(&c, &svg, "cross-check: words");
 }
 
