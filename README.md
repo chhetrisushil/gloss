@@ -41,7 +41,7 @@ Agents now write most code, and fewer people read it. Gloss aims to make program
 
 ## Status
 
-Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). The step viewer's web view (milestone 9a) is built too. The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)), and `gloss step --view web` replays a trace in a web page you can step through, forwards and backwards (see [Step-through](#step-through)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
+Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). The step viewer's two views are built too: the web view (milestone 9a) and the terminal view (milestone 9b). The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)), and `gloss step --view web` replays a trace in a web page you can step through, forwards and backwards, and `gloss step --view terminal` does the same in the terminal (see [Step-through](#step-through)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
 
 | Milestone | What it adds | State |
 |---|---|---|
@@ -55,7 +55,7 @@ Milestones 1 to 8 are built: all of v0, and v0.1's nested values (spec §17). Th
 | 8a | Nested values (spec §17): lists of lists, records in records, `nothing`, checks over paths, deep changes | Done |
 | 8b | Counted, shared and freed memory: values are shared until a change and freed when unused | Done |
 | 9a | `gloss step --view web`: the trace replayed in one web page, forwards and backwards | Done |
-| 9b | `gloss step --view terminal`: the same steps in the terminal | Planned |
+| 9b | `gloss step --view terminal`: the same steps in the terminal | Done |
 
 ## Getting started
 
@@ -301,7 +301,7 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
 - **Controls.** Buttons for first, back, next, over (past a call), out (to the caller), last, a slider, a box to type a step number and press Enter, and play or pause with a speed slider. Play stops at the last step.
 - **Keys.** `n` or `→` next, `b` or `←` back, `o` over, `u` out, `g` first, `G` last, space play or pause, `+` and `-` the speed.
 - **Where it runs.** `gloss step` works on any host, as `explain` and `flowchart` do. `gloss trace` needs x86-64 Linux, so on a Mac run it in the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)), with the x86-64 Linux `gloss` from a [release](#download), then run `gloss step` on the Mac. It asks for no approval, and `--allow` is a usage error.
-- **Refusals.** `gloss step` needs `--view terminal` or `--view web`, and `--view terminal` is not built yet (it prints `gloss step --view terminal is not built yet`). A compile error is printed as `build` prints it. Every refusal exits **3** and leaves an existing page untouched:
+- **Refusals.** `gloss step` needs `--view terminal` or `--view web`. A compile error is printed as `build` prints it. Every refusal exits **3** and leaves an existing page untouched:
   - `gloss step needs --view terminal or --view web`
   - `unknown view "x"; use --view terminal or --view web`
   - `NAME.trace not found; run gloss trace NAME.gloss first`
@@ -310,6 +310,18 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
   - `NAME.trace line N cannot be read (<why>)`
   - `NAME.trace line N does not fit NAME.gloss (<why>); run gloss trace NAME.gloss again`
   - `NAME.step.html cannot be written: <the reason>`
+  - `gloss step --view terminal needs a terminal`
+  - `gloss step --view terminal needs a UTF-8 terminal (VAR is VALUE)`
+  - `gloss step: cannot use the terminal (WHY)`
+
+### Terminal view
+
+`gloss step FILE --view terminal` shows the same steps in the terminal, on the alternate screen. Run `gloss trace FILE` first, as for the web view. It works on any host, asks for no approval and needs a terminal of at least 80 columns by 24 rows. A smaller window shows a notice instead.
+
+- **Layout.** A status line (`step N of M`, the step's words, play and speed) over the source, the flowchart as text with the running box in reverse video, the calls with the condition just checked, and the values with the output. From 120 columns wide the flowchart and the values show together. Below that, `Tab` swaps them. `NO_COLOR` drops the colours and keeps reverse video.
+- **Keys.** `n` or `→` next; `b` or `←` back; `o` over a call; `u` out of it; `g` first step; `G` last step; `:` then digits and `Enter` jumps to that step (`Backspace` deletes, `Esc` cancels); `space` plays or pauses; `+` and `-` change the speed (1 to 10 steps a second, 5 at the start); `H`, `J`, `K`, `L` scroll the flowchart left, down, up and right; `f` follows the running box again; `Tab` swaps the flowchart and the values; `?` shows help; `q`, `Ctrl-C` or `Ctrl-D` quits. A test checks that every key listed in the spec does something, so this list and the program agree.
+- **Leaving.** The terminal is restored on `q`, `Ctrl-C`, after an internal error (a panic), and when a signal ends the viewer: a hang-up (`SIGHUP`, status 129), `SIGINT` (130) and `SIGTERM` (143). An internal error exits 101.
+- **Known limits.** Only `SIGKILL` (`kill -9`) and a power loss leave the terminal raw; then run `stty sane`. A non-UTF-8 locale is refused (when no locale variable is set, the viewer runs). An escape sequence split across two reads can become one stray key. East Asian wide characters misalign. A hung-up terminal quits.
 
 ## Commands
 
@@ -321,9 +333,10 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
 | `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. x86-64 Linux only. | Now |
 | `gloss explain FILE` | Prints each source line beside the machine instructions it became, then the runtime routines. Works on any host. | Now |
 | `gloss flowchart FILE` | Writes one SVG flowchart per feature beside the source and prints `Wrote NAME.FEATURE.svg` for each. Works on any host. | Now |
+| `gloss step FILE --view terminal` | Shows the same steps in the terminal, with keys to step, jump and play. Needs a terminal; works on any host. | Now |
 | `gloss step FILE --view web` | Replays `NAME.trace` in a page, `NAME.step.html`, that steps forwards and backwards, and prints `Wrote NAME.step.html`, the step count and, above 100 000 steps, `the page is B bytes`. Runs nothing; works on any host. | Now |
 
-Exit status is **0** on success, **1** when a test failed, **2** on a run-time failure (also from `gloss trace`), **3** on a compile error, wrong usage, a test or trace run that could not be started or written, an Explain listing that could not be written (`cannot write the explanation`), a flowchart file that could not be written, or a `gloss step` refusal (a missing or unbuilt view, or a trace that is missing, older than the source, unreadable or does not fit, or a page that could not be written), and **4** when file access was not approved. Warnings alone do not fail a build. The full set of statuses (including failed tests and run-time failures) is in section 11 of the spec.
+Exit status is **0** on success, **1** when a test failed, **2** on a run-time failure (also from `gloss trace`), **3** on a compile error, wrong usage, a test or trace run that could not be started or written, an Explain listing that could not be written (`cannot write the explanation`), a flowchart file that could not be written, or a `gloss step` refusal (a missing or unknown view, a terminal view that cannot run, or a trace that is missing, older than the source, unreadable or does not fit, or a page that could not be written), **4** when file access was not approved, **101** for an internal error in the terminal view, and **129**, **130** or **143** when it is ended by `SIGHUP`, `SIGINT` or `SIGTERM`. Warnings alone do not fail a build. The full set of statuses (including failed tests and run-time failures) is in section 11 of the spec.
 
 ## Working on the compiler
 
@@ -342,6 +355,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 - **Explain cases** (`tests/explain_cases/*.gloss`, with `.out`, the exact listing of the program part and the routine names) run on any host; `GLOSS_BLESS=1 cargo test --test explain_cases` rewrites the `.out` files. Section 10 of the spec is pinned to the `spec_explain` case.
 - **Trace cases** (`tests/trace_cases/*.gloss`, with `.trace` (the exact events), `.out` (the narration) and optional `.in`, `.err`, `.status` and `.files/`) are built with `build_trace_executable` and run as real executables and under `irsim`; `tests/trace_narration.rs` turns each `.trace` into its `.out` on any host. Section 10 of the spec is pinned to the `spec_trace` case.
 - **Step cases** (`tests/step_cases/*.gloss`, with `.trace` and `.steps`, the exact dump of each step) are checked by `tests/step_cases.rs`; `GLOSS_BLESS=1` rewrites the `.steps` files. `tests/step_sweep.rs` replays every trace case forwards and back, and checks each caption against the narrator (a `show` caption is the shown text and a `fail` caption the message, exactly; the narrator's own sentences are trimmed). `tests/step_web.rs` runs the page's JavaScript, the model and the view, under `node` on every trace case. Without `node`, CI fails, and a local run prints `SKIPPED: node not found; the step page's JavaScript was not run` and passes.
+- **Terminal cases.** `tests/term_screens/` holds whole-screen goldens of the terminal view (`tests/term_screens.rs`), and `tests/term_charts/` the text-art flowchart goldens; `tests/term_charts.rs` also checks, on every example and flowchart case, that every box is drawn and every arrow joined. `tests/term_sweep.rs` draws every position of every trace case at three sizes, then runs a key script through the real session on a fake terminal, and feeds hostile text through it. `GLOSS_BLESS=1` rewrites the goldens.
 - **`tests/spec_examples.rs`** compiles every ` ```gloss ` example in `spec/v0.md`, so the spec and the compiler cannot drift apart.
 - **`tests/format_generated.rs`** checks that formatting never changes a program and is idempotent.
 
@@ -397,6 +411,8 @@ Rosetta is turned off because it does not implement `openat2`, which the file co
 | `src/flowchart/` | `gloss flowchart`: the graph, layout, arrow routes and SVG text |
 | `src/step/` | `gloss step`: the step engine, its JSON and the web page |
 | `src/testrun.rs` | `gloss test`: the private folder, running the test executable, and its status |
+| `src/step/term/` | The terminal view: screen, keys and the `stty` layer |
+| `tests/term_charts/`, `tests/term_screens/` | The text-art chart goldens and the whole-screen goldens of the terminal view |
 | `tests/step_cases/` | Programs with the `.trace` and the `.steps` dump the step engine must give |
 | `examples/` | Programs that build and run, with expected output; programs that use files carry a `.allow` |
 | `src/format/` | `gloss format`: canonical printing, rewrites, line wrapping |
