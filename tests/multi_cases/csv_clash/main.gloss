@@ -1,0 +1,9 @@
+use "second.gloss"
+
+record Note
+  body as text
+
+table notes of Note in "data.csv"
+
+feature start
+  show "never built"
