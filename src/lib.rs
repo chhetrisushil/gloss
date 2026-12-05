@@ -7,7 +7,6 @@ pub mod cli;
 pub mod diag;
 pub(crate) mod explain;
 pub(crate) mod flowchart;
-pub use flowchart::{ChartArrow, ChartBox, TextChart};
 pub mod format;
 pub mod ir;
 #[cfg(test)]
@@ -25,6 +24,8 @@ pub mod target;
 mod testing;
 pub mod testrun;
 pub mod trace;
+
+pub use flowchart::{ChartArrow, ChartBox, TextChart};
 
 use ast::program::Program;
 use diag::Diagnostic;
