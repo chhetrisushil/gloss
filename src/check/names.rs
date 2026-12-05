@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use super::{Ctx, similar};
-use crate::ast::{ItemType, Type};
+use crate::ast::program::Item;
+use crate::ast::stmt::{Stmt, StmtKind};
+use crate::ast::walk::{for_each_expr_of, for_each_stmt};
+use crate::ast::{ExprKind, ItemType, Type};
 use crate::diag::Diagnostic;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -21,11 +24,61 @@ impl Kind {
     }
 }
 
+/// Interim: a reference with `of FILE` is parsed but not resolved yet.
+fn of_file_references(ctx: &mut Ctx) {
+    let mut lines: Vec<u32> = Vec::new();
+    let some = |t: &ItemType| {
+        let mut t = t;
+        while let ItemType::List(inner) = t {
+            t = inner;
+        }
+        matches!(t, ItemType::Record(_, Some(_)))
+    };
+    let body = |stmts: &[Stmt], lines: &mut Vec<u32>| {
+        for_each_stmt(stmts, &mut |s| {
+            if matches!(&s.kind, StmtKind::Run { file: Some(_), .. }) {
+                lines.push(s.line);
+            }
+            for_each_expr_of(&s.kind, &mut |e| match &e.kind {
+                ExprKind::Call { file: Some(_), .. }
+                | ExprKind::BuildRecord { file: Some(_), .. } => lines.push(e.line),
+                ExprKind::EmptyList(t) if some(t) => lines.push(e.line),
+                _ => {}
+            });
+        });
+    };
+    for item in &ctx.program.items {
+        match item {
+            Item::Record(r) => {
+                for f in r.fields().filter(|f| some(&f.ty.item)) {
+                    lines.push(f.line);
+                }
+            }
+            Item::Table(t) if t.record_file.is_some() => lines.push(t.line),
+            Item::Feature(f) => {
+                for i in f.needs.iter().filter(|i| some(&i.ty.item)) {
+                    lines.push(i.line);
+                }
+                body(&f.body, &mut lines);
+            }
+            Item::Test(t) => body(&t.body, &mut lines),
+            _ => {}
+        }
+    }
+    lines.sort_unstable();
+    lines.dedup();
+    for line in lines {
+        let msg = "of FILE is not built yet";
+        ctx.diags.push(Diagnostic::error(ctx.src, line, msg));
+    }
+}
+
 pub fn check_program(ctx: &mut Ctx) {
     for u in &ctx.program.uses {
         let msg = "programs in several files are not built yet";
         ctx.diags.push(Diagnostic::error(ctx.src, u.line, msg));
     }
+    of_file_references(ctx);
     start_rules(ctx);
     program_names(ctx);
     fields(ctx);
@@ -370,6 +423,28 @@ mod tests {
                 "line 3: rows as list of Missing. There is no record named Missing.",
             ]
         );
+    }
+
+    #[test]
+    fn of_file_is_not_built_yet_on_each_form() {
+        for (src, line) in [
+            ("feature start\n  run go of a.gloss\n", 2),
+            ("feature start\n  set t to f of a.gloss with 1\n", 2),
+            ("feature start\n  set e to E of a.gloss with x 1\n", 2),
+            ("feature start\n  set e to empty list of E of a.gloss\n", 2),
+            ("feature start\n  needs e as E of a.gloss\n  show 1\n", 2),
+            (
+                "record R\n  e as list of E of a.gloss\nfeature start\n  show 1\n",
+                2,
+            ),
+        ] {
+            let ds = diags(src);
+            assert!(
+                ds.iter().any(|d| d.starts_with(&format!("line {line}:"))
+                    && d.ends_with("of FILE is not built yet.")),
+                "{src}: {ds:?}"
+            );
+        }
     }
 
     #[test]
