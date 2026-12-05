@@ -252,7 +252,12 @@ mod tests {
         );
         let folder = MemFolder::new(&[("a.gloss", "feature f\n  show 1\n")]);
         let (ds, checked) = super::check_files("main.gloss", main, &folder);
-        assert_eq!(ds, []);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        assert!(
+            ds[0]
+                .render()
+                .ends_with("is used but nothing from it is named.")
+        );
         assert!(checked.is_some());
     }
 
