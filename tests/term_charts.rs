@@ -3,12 +3,14 @@
 //! one thing in a real chart each and must see it fail.
 
 mod golden_support;
+mod run_support;
 mod term_support;
 
 use std::path::{Path, PathBuf};
 
 use gloss::TextChart;
 use golden_support::blessing;
+use run_support::TempDir;
 use term_support::{all_charts, check_against_svg, check_chart, check_goldens};
 
 /// The flowchart cases that have goldens in `tests/term_charts/`.
@@ -192,8 +194,21 @@ fn goldens_agree_with_the_programs() {
         // the SVG's boxes: its rectangles (not the background) and decision polygons
         let boxes = svg.matches("<rect x=").count() + svg.matches("<polygon").count();
         assert_eq!(tops, boxes, "{name}: box tops\n{text}");
-        for word in labels.iter().chain(words) {
-            assert!(text.contains(word), "{name}: no {word:?}\n{text}");
+        // A label is a line of some box's label and a word is some arrow's word: a text that
+        // only appears elsewhere in the chart (inside another label) does not count.
+        for label in labels {
+            let found = chart
+                .boxes
+                .iter()
+                .any(|b| b.label.iter().any(|l| l == label));
+            assert!(found, "{name}: no box labelled {label:?}\n{text}");
+        }
+        for word in words {
+            let said = |a: &gloss::ChartArrow| a.label.as_ref().is_some_and(|l| l.0 == *word);
+            assert!(
+                chart.arrows.iter().any(said),
+                "{name}: no arrow says {word:?}\n{text}"
+            );
         }
         let marked = text.lines().filter(|l| l.contains('║')).count();
         assert_eq!(marked, bars, "{name}: call bars\n{text}");
@@ -205,12 +220,9 @@ fn every_case_chart_matches_its_golden() {
     check_goldens(&golden_dir(), &case_charts(), blessing()).unwrap();
 }
 
-/// A fresh empty folder under the cargo target tmp dir; the test removes it itself.
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("term-charts-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A fresh empty folder under the cargo target tmp dir, removed when it is dropped.
+fn scratch(name: &str) -> TempDir {
+    TempDir::new(&format!("term-charts-{name}"))
 }
 
 fn one(name: &str, text: &str) -> (String, String) {
@@ -240,72 +252,72 @@ fn every_flowchart_case_has_text_chart_goldens() {
 
 #[test]
 fn a_bless_run_fails_even_when_it_writes() {
-    let dir = scratch("bless");
+    let tmp = scratch("bless");
+    let dir = &tmp.0;
     let charts = vec![one("a.start", "x\n")];
-    let err = check_goldens(&dir, &charts, true).unwrap_err();
+    let err = check_goldens(dir, &charts, true).unwrap_err();
     assert!(err.contains("blessed 1"), "{err}");
     assert_eq!(
         std::fs::read_to_string(dir.join("a.start.txt")).unwrap(),
         "x\n"
     );
-    check_goldens(&dir, &charts, false).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
+    check_goldens(dir, &charts, false).unwrap();
 }
 
 #[test]
 fn a_bless_run_never_deletes_a_stale_golden() {
-    let dir = scratch("bless-stale");
+    let tmp = scratch("bless-stale");
+    let dir = &tmp.0;
     std::fs::write(dir.join("old.start.txt"), "old\n").unwrap();
-    let err = check_goldens(&dir, &[one("a.start", "x\n")], true).unwrap_err();
+    let err = check_goldens(dir, &[one("a.start", "x\n")], true).unwrap_err();
     assert!(
         err.contains("stale golden") && err.contains("old.start.txt"),
         "{err}"
     );
     assert!(dir.join("old.start.txt").is_file());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_stale_or_missing_golden_is_reported() {
-    let dir = scratch("stale-missing");
+    let tmp = scratch("stale-missing");
+    let dir = &tmp.0;
     std::fs::write(dir.join("a.start.txt"), "x\n").unwrap();
     std::fs::write(dir.join("extra.start.txt"), "x\n").unwrap();
     let charts = vec![one("a.start", "x\n"), one("b.start", "x\n")];
-    let err = check_goldens(&dir, &charts, false).unwrap_err();
+    let err = check_goldens(dir, &charts, false).unwrap_err();
     assert!(err.contains("stale golden: extra.start.txt"), "{err}");
     assert!(err.contains("b.start.txt: missing golden"), "{err}");
     assert!(!err.contains("a.start.txt:"), "{err}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_differing_golden_names_its_first_difference() {
-    let dir = scratch("differs");
+    let tmp = scratch("differs");
+    let dir = &tmp.0;
     std::fs::write(dir.join("a.start.txt"), "p\nq\nr\n").unwrap();
-    let err = check_goldens(&dir, &[one("a.start", "p\nX\nr\n")], false).unwrap_err();
+    let err = check_goldens(dir, &[one("a.start", "p\nX\nr\n")], false).unwrap_err();
     assert!(
         err.contains("line 2") && err.contains("\"q\"") && err.contains("\"X\""),
         "{err}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn final_newline_and_line_ending_differences_are_named() {
-    let dir = scratch("newlines");
+    let tmp = scratch("newlines");
+    let dir = &tmp.0;
     std::fs::write(dir.join("a.start.txt"), "p\nq").unwrap();
-    let err = check_goldens(&dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
+    let err = check_goldens(dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
     assert!(err.contains("final newline"), "{err}");
     std::fs::write(dir.join("a.start.txt"), "p\r\nq\n").unwrap();
-    let err = check_goldens(&dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
+    let err = check_goldens(dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
     assert!(err.contains("line endings"), "{err}");
     std::fs::write(dir.join("a.start.txt"), "p\n").unwrap();
-    let err = check_goldens(&dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
+    let err = check_goldens(dir, &[one("a.start", "p\nq\n")], false).unwrap_err();
     assert!(
         err.contains("line 2") && err.contains("<end of file>"),
         "{err}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Statements that call features, and a decision that calls one.
