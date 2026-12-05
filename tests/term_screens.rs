@@ -3,6 +3,7 @@
 //! that matter are asserted from the case data before any golden is blessed.
 
 mod golden_support;
+mod run_support;
 mod step_support;
 mod term_support;
 
@@ -12,6 +13,7 @@ use gloss::step::term::grid::{Grid, Style, only_known_escapes};
 use gloss::step::term::keys::Key;
 use gloss::step::term::viewer::Viewer;
 use golden_support::blessing;
+use run_support::TempDir;
 use term_support::check_goldens;
 
 type Screen = (&'static str, usize, &'static str, usize, usize);
@@ -23,6 +25,7 @@ const SCREENS: &[Screen] = &[
     ("call_recursion", 5, "chart", 120, 40),
     ("loop_list", 4, "chart", 120, 40),
     ("nested_grid", 5, "values", 80, 24),
+    ("set_field_in_loop", 5, "values", 80, 24),
     ("fail_item", 3, "values", 80, 24),
     ("call_recursion", 0, "help", 80, 24),
     ("check_repeat_while", 4, "values", 80, 24),
@@ -57,11 +60,16 @@ fn row(g: &Grid, row: usize) -> String {
 
 /// Where `text` first starts (`(col, row)`), by cell.
 fn find(g: &Grid, text: &str) -> (usize, usize) {
+    find_from(g, text, 0)
+}
+
+/// Where `text` first starts at or right of column `from`.
+fn find_from(g: &Grid, text: &str, from: usize) -> (usize, usize) {
     let want: Vec<char> = text.chars().collect();
     for r in 0..g.height() {
-        let line: Vec<char> = (0..g.width()).map(|c| g.cell(c, r).ch).collect();
+        let line: Vec<char> = (from..g.width()).map(|c| g.cell(c, r).ch).collect();
         if let Some(c) = line.windows(want.len()).position(|w| w == want.as_slice()) {
-            return (c, r);
+            return (c + from, r);
         }
     }
     panic!("no {text:?} on the screen\n{}", g.text());
@@ -95,11 +103,8 @@ fn every_golden_file_is_in_the_table() {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("term-screens-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> TempDir {
+    TempDir::new(&format!("term-screens-{name}"))
 }
 
 fn one(text: &str) -> Vec<(String, String)> {
@@ -108,19 +113,19 @@ fn one(text: &str) -> Vec<(String, String)> {
 
 #[test]
 fn bless_writes_then_fails_and_stale_and_missing_fail() {
-    let dir = scratch("harness");
+    let tmp = scratch("harness");
+    let dir = &tmp.0;
     std::fs::write(dir.join("old.txt"), "old\n").unwrap();
-    let err = check_goldens(&dir, &one("x\n"), true).unwrap_err();
+    let err = check_goldens(dir, &one("x\n"), true).unwrap_err();
     assert!(err.contains("stale golden: old.txt"), "{err}");
     assert!(dir.join("old.txt").is_file(), "a bless run never deletes");
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "x\n");
     std::fs::write(dir.join("a.txt"), "y\n").unwrap();
-    let err = check_goldens(&dir, &one("x\n"), false).unwrap_err();
+    let err = check_goldens(dir, &one("x\n"), false).unwrap_err();
     assert!(err.contains("line 1 differs"), "{err}");
     std::fs::remove_file(dir.join("a.txt")).unwrap();
-    let err = check_goldens(&dir, &one("x\n"), false).unwrap_err();
+    let err = check_goldens(dir, &one("x\n"), false).unwrap_err();
     assert!(err.contains("a.txt: missing golden"), "{err}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Rows that start with the text, read from the case's `.gloss` and `.steps`, not the viewer.
@@ -237,11 +242,35 @@ fn the_loop_list_screen_marks_the_walked_cell() {
     );
     assert!(row(&g, 22).contains("│price = 20") && row(&g, 31).contains("│150"));
     assert!(row(&g, 1).contains("┌ flowchart start"));
+    // The cursor is on line 3, so the `for each` box of the chart (not the source line) is lit.
+    let (c, r) = find_from(&g, "for each price in prices", 41);
+    assert!(
+        (c..c + "for each price in prices".chars().count())
+            .all(|k| g.cell(k, r).style == Style::Reverse),
+        "the for-each box is lit"
+    );
+    let (c, r) = find_from(&g, "│ feature start", 41);
+    assert_ne!(
+        g.cell(c + 2, r).style,
+        Style::Reverse,
+        "the start box is not"
+    );
 }
 
-/// The text between the borders of the right-hand panel on `row` (80 columns: columns 41..79).
+/// The first column inside the right-hand panel: the left column is half the width.
+fn right_edge(g: &Grid) -> usize {
+    g.width() / 2 + 1
+}
+
+/// The text between the borders of the right-hand panel on `row` (the screens that use it are
+/// 80 columns wide: columns 41..79).
 fn right(g: &Grid, r: usize) -> String {
-    let text: String = row(g, r).chars().skip(41).take(38).collect();
+    let (from, w) = (right_edge(g), g.width());
+    let text: String = row(g, r)
+        .chars()
+        .skip(from)
+        .take(w - 2 - from + 1)
+        .collect();
     text.trim_end().to_string()
 }
 
@@ -271,9 +300,35 @@ fn the_nested_grid_is_cut_with_an_ellipsis_in_the_words_of_show() {
     assert_eq!(right(&g, 13), "9");
     assert_eq!(right(&g, 14), cut, "the last output row is the cut show");
     assert!(
-        (41..79).all(|c| g.cell(c, 2).style != Style::Reverse),
+        (right_edge(&g)..g.width() - 1).all(|c| g.cell(c, 2).style != Style::Reverse),
         "no item is marked"
     );
+}
+
+#[test]
+fn a_marker_on_a_nested_set_position_is_shown_on_its_item() {
+    // Step 5 of set_field_in_loop: `set amount of item 2 of f0.expenses` with the marker on
+    // `expenses` at item 2 (step 4: `marker f0.expenses: 1 -> 2`), the list cut at the left.
+    let g = screen_named("set_field_in_loop.p5.values.80x24");
+    assert_eq!(
+        row(&g, 0),
+        "step 5 of 6 | line 8: amount of e becomes 12 | paused"
+    );
+    let lit: String = (right_edge(&g)..g.width() - 1)
+        .filter(|&c| g.cell(c, 2).style == Style::Reverse)
+        .map(|c| g.cell(c, 2).ch)
+        .collect();
+    // Only the second Expense is marked; its words end the row (the first is cut away).
+    assert!(lit.starts_with("th name \"Food\""), "{lit:?}");
+    assert!(
+        lit.ends_with("amount 12)") && !lit.contains("Rent"),
+        "{lit:?}"
+    );
+    assert!(
+        (right_edge(&g)..g.width() - 1).all(|c| g.cell(c, 3).style != Style::Reverse),
+        "`e` is not marked"
+    );
+    assert!(right(&g, 3).starts_with("e = Expense with name \"Food\""));
 }
 
 #[test]
