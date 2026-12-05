@@ -298,11 +298,8 @@ impl Lowerer<'_> {
     }
 
     fn cannot_build(&self, s: &Stmt) -> Diagnostic {
-        Diagnostic::error(
-            self.cx.src(),
-            s.line,
-            "this compiler cannot build this statement yet",
-        )
+        self.cx
+            .error(s.line, "this compiler cannot build this statement yet")
     }
 
     pub fn is_number(&self, e: &Expr) -> bool {
@@ -359,11 +356,9 @@ impl Lowerer<'_> {
                 self.show_typed(&self.maybe_type(item).expect("just checked"));
             }
             _ => {
-                return Err(Diagnostic::error(
-                    self.cx.src(),
-                    item.line,
-                    "this compiler cannot build this expression yet",
-                ));
+                return Err(self
+                    .cx
+                    .error(item.line, "this compiler cannot build this expression yet"));
             }
         }
         Ok(())

@@ -58,7 +58,9 @@ pub(super) fn lower_driver(
     let every = context.units.iter().enumerate();
     let tests = every.flat_map(|(u, unit)| {
         let heading = (u > 0).then(|| {
-            (unit.path.clone()).expect("every unit after the main file was loaded by its path")
+            unit.path
+                .clone()
+                .expect("every unit after the main file was loaded by its path")
         });
         unit.program
             .tests()

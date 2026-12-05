@@ -110,6 +110,33 @@ fn every_routine_that_takes_a_line_gets_the_packed_one() {
 }
 
 #[test]
+fn a_lowering_error_in_a_used_file_names_the_file_and_shows_its_line() {
+    let used = "feature work\n  show 1\n";
+    let (ds, checked) =
+        crate::check_files("main.gloss", MAIN, &MemFolder::new(&[("d.gloss", used)]));
+    let checked = checked.unwrap_or_else(|| panic!("checks clean: {ds:?}"));
+    let tables = super::Context::tables_of(&checked.loaded.units);
+    let cx = super::Context {
+        units: &checked.loaded.units,
+        main: &checked.loaded.main_name,
+        unit: 1,
+        types: &checked.types,
+        tables: &tables,
+    };
+    let d = cx.error(2, "a message");
+    assert_eq!(
+        (d.source_line.as_str(), d.file),
+        ("show 1", Some((1, "d.gloss".to_string())))
+    );
+    assert!(
+        super::Context { unit: 0, ..cx }
+            .error(3, "a message")
+            .file
+            .is_none()
+    );
+}
+
+#[test]
 fn a_test_of_the_main_file_names_the_file_of_a_failure_in_a_feature_of_another() {
     let main = "use \"d.gloss\"\nfeature start\n  show 1\n\ntest \"t\"\n  run work of d.gloss\n";
     let used = "feature work\n  set b to 0\n  show 1 / b\n";
