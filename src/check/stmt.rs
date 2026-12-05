@@ -176,8 +176,7 @@ impl Walk<'_, '_> {
                     return t.clone();
                 }
                 if let Some(t) = program.tables().find(|t| &t.name == name) {
-                    let (table, record) = (t.name.clone(), self.ctx.table_record(t));
-                    return Ty::Table { table, record };
+                    return self.ctx.table_ty(self.ctx.current, t);
                 }
                 let names = self.vars.keys().map(String::as_str);
                 let near = similar::nearest(name, names.chain(program.tables().map(|t| &*t.name)))

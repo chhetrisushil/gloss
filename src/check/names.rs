@@ -32,8 +32,6 @@ struct FileRef {
     what: What,
     name: String,
     file: String,
-    /// The record of a table declaration, which is still not built (tables come later).
-    of_table: bool,
 }
 
 /// The table a target names in another file, looking through fields and items.
@@ -64,7 +62,6 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
             what,
             name,
             file,
-            of_table: false,
         });
     };
     let body = |stmts: &[Stmt], add: &mut dyn FnMut(u32, What, &str, &str)| {
@@ -137,14 +134,6 @@ fn file_refs(program: &Program) -> Vec<FileRef> {
             _ => {}
         }
     }
-    for t in program.tables().filter(|t| t.record_file.is_some()) {
-        for r in refs
-            .iter_mut()
-            .filter(|r| r.line == t.line && r.what == What::Record)
-        {
-            r.of_table = true;
-        }
-    }
     refs
 }
 
@@ -156,11 +145,10 @@ fn file_references(ctx: &mut Ctx) {
     refs.dedup_by(|a, b| (a.line, &a.file, &a.name, a.what) == (b.line, &b.file, &b.name, b.what));
     let mut open: Vec<u32> = Vec::new();
     for r in &refs {
-        // A feature or a record of another file is typed by the body checks; a table is not
-        // built yet.
+        // A feature, a record or a table in an expression is typed by the body checks; the
+        // statements on a table are not built yet.
         let found = ctx.resolve(r.what, &r.name, Some(&r.file), r.line);
-        let built = r.what == What::Record && !r.of_table;
-        if found.is_some_and(|k| !built && ctx.feature_by_key(&k).is_none()) {
+        if found.is_some() && r.what == What::Table {
             open.push(r.line);
         }
     }
@@ -507,7 +495,9 @@ fn self_holding(ctx: &mut Ctx) {
 fn flat_tables(ctx: &mut Ctx) {
     let program = ctx.program;
     for t in program.tables() {
-        let record = ctx.table_record(t);
+        let Some(record) = ctx.table_record(ctx.current, t) else {
+            continue;
+        };
         let Some((_, r)) = ctx.record_by_key(&record) else {
             continue;
         };
@@ -569,8 +559,6 @@ mod tests {
     #[test]
     fn of_file_is_not_built_yet_on_each_table_form_that_resolves() {
         for (src, line) in [
-            ("feature start\n  show count of t of a.gloss\n", 2),
-            ("feature start\n  for each e in t of a.gloss\n    skip\n", 2),
             ("feature start\n  append 1 to t of a.gloss\n", 2),
             (
                 "feature start\n  set n to 1\n  append n to t of a.gloss\n",
@@ -620,11 +608,9 @@ mod tests {
     }
 
     #[test]
-    fn a_table_record_file_is_not_built_yet() {
-        let p = "use \"a.gloss\"\ntable t of E of a.gloss in \"t.csv\"\nfeature start\n  show 1\n";
-        assert!(in_a(p).iter().any(
-            |d| d == "line 2: table t of E of a.gloss in \"t.csv\". of FILE is not built yet."
-        ));
+    fn a_table_of_a_record_of_another_file_is_built() {
+        let p = "use \"a.gloss\"\ntable t of E of a.gloss in \"u.csv\"\nfeature start\n  show 1\n";
+        assert_eq!(in_a(p), [] as [&str; 0]);
     }
 
     const UNUSED: &str =
@@ -695,7 +681,6 @@ mod tests {
         assert_eq!(
             in_a(main),
             [
-                "line 4: show t of a.gloss. of FILE is not built yet.",
                 "line 5: show totl of a.gloss. There is no feature or table named totl in a.gloss. Did you mean total?",
             ]
         );
