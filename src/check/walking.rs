@@ -200,8 +200,13 @@ fn changes_walked(kind: &StmtKind, walked: &PathKey, aliases: &Walking) -> bool 
         | StmtKind::Multiply { target, .. }
         | StmtKind::Divide { target, .. } => conflicts(target, false, walked, aliases),
         StmtKind::Append { target, .. } => conflicts(target, true, walked, aliases),
-        StmtKind::Clear(name, None) | StmtKind::Load(name, None) => {
-            conflicts(&Target::Var(name.clone()), false, walked, aliases)
+        StmtKind::Clear(name, file) | StmtKind::Load(name, file) => {
+            let (name, file) = (name.clone(), file.clone());
+            let target = match file {
+                None => Target::Var(name),
+                Some(file) => Target::InFile { name, file },
+            };
+            conflicts(&target, false, walked, aliases)
         }
         _ => false,
     }
