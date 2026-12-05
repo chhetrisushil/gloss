@@ -1424,15 +1424,45 @@ fn a_used_file_with_an_error_shows_the_error_not_the_refusal() {
 }
 
 #[test]
-fn test_and_explain_say_several_files_are_not_built_yet() {
-    let main = format!("{USING}\ntest \"t\"\n  show 1\n");
-    let p = two_files("multitest", &main, USED);
-    for command in ["test", "explain"] {
-        let (code, _, err) = gloss(&[command, p.to_str().unwrap()]);
-        assert_eq!(code, 3, "{command}");
-        let stops = err.ends_with("programs in several files are not built yet.\n");
-        assert!(stops || err.contains("Linux only"), "{err}");
+fn explain_says_several_files_are_not_built_yet() {
+    let p = two_files("multiexplain", USING, USED);
+    let (code, _, err) = gloss(&["explain", p.to_str().unwrap()]);
+    assert_eq!(code, 3);
+    assert!(
+        err.ends_with("programs in several files are not built yet.\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn no_tests_only_when_no_file_has_one() {
+    let p = two_files("multinotests", USING, USED);
+    let (code, out, _) = gloss(&["test", p.to_str().unwrap()]);
+    assert_eq!((code, out.as_str()), (0, "No tests in main.gloss\n"));
+    let used = format!("{USED}\ntest \"a\"\n  set y to 1\n");
+    let p = two_files("multinotests2", USING, &used);
+    let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
+    assert!(!out.contains("No tests in"), "{out}");
+    if code != 3 {
+        assert_eq!(out, "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n", "{err}");
+    } else {
+        assert!(err.contains("Linux only"), "{err}");
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn tests_of_every_file_run_and_a_failing_one_fails_the_run() {
+    let main = format!("{USING}\ntest \"m\"\n  set y to 1\n");
+    let used = format!("{USED}\ntest \"a\"\n  set y to 1\n\ntest \"b\"\n  expect 1 is 2\n");
+    let p = two_files("multitestrun", &main, &used);
+    let (code, out, _) = gloss(&["test", p.to_str().unwrap()]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.starts_with("pass  m\n\nr.gloss:\npass  a\nfail  b\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("\n2 passed, 1 failed\n"), "{out}");
 }
 
 #[test]
