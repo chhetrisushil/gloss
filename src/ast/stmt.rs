@@ -17,13 +17,18 @@ pub enum Target {
         position: Box<Expr>,
         of: Box<Target>,
     },
+    /// A table named in another file: `expenses of data.gloss`.
+    InFile {
+        name: String,
+        file: String,
+    },
 }
 
 impl Target {
     /// The variable or table name the target starts from.
     pub fn root(&self) -> &str {
         match self {
-            Target::Var(name) => name,
+            Target::Var(name) | Target::InFile { name, .. } => name,
             Target::Field { of, .. } | Target::Item { of, .. } => of.root(),
         }
     }
@@ -95,9 +100,9 @@ pub enum StmtKind {
         file: Option<String>,
         inputs: Vec<Expr>,
     },
-    Load(String),
-    Save(String),
-    Clear(String),
+    Load(String, Option<String>),
+    Save(String, Option<String>),
+    Clear(String, Option<String>),
     Expect(Expr),
     Input(Vec<Expr>),
 }

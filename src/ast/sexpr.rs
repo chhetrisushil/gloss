@@ -7,6 +7,7 @@ pub fn sexpr(e: &Expr) -> String {
         K::Text(t) => format!("\"{}\"", t.replace('"', "\"\"")),
         K::Truth(b) => if *b { "yes" } else { "no" }.into(),
         K::Name(n) => n.clone(),
+        K::InFile { name, file } => format!("(in-file {name} {file})"),
         K::Shown => "shown".into(),
         K::EmptyList(t) => format!("(empty-list {})", item_type_text(t)),
         K::Nothing(None) => "nothing".into(),

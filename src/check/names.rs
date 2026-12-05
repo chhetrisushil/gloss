@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::{Ctx, similar};
 use crate::ast::program::Item;
-use crate::ast::stmt::{Stmt, StmtKind};
+use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{ExprKind, ItemType, Type};
 use crate::diag::Diagnostic;
@@ -24,6 +24,15 @@ impl Kind {
     }
 }
 
+/// Whether a target is, or goes through, a table named in another file.
+fn in_file(t: &Target) -> bool {
+    match t {
+        Target::Var(_) => false,
+        Target::InFile { .. } => true,
+        Target::Field { of, .. } | Target::Item { of, .. } => in_file(of),
+    }
+}
+
 /// Interim: a reference with `of FILE` is parsed but not resolved yet.
 fn of_file_references(ctx: &mut Ctx) {
     let mut lines: Vec<u32> = Vec::new();
@@ -36,11 +45,29 @@ fn of_file_references(ctx: &mut Ctx) {
     };
     let body = |stmts: &[Stmt], lines: &mut Vec<u32>| {
         for_each_stmt(stmts, &mut |s| {
-            if matches!(&s.kind, StmtKind::Run { file: Some(_), .. }) {
+            let target = match &s.kind {
+                StmtKind::Set { target, .. }
+                | StmtKind::Add { target, .. }
+                | StmtKind::Subtract { target, .. }
+                | StmtKind::Multiply { target, .. }
+                | StmtKind::Divide { target, .. }
+                | StmtKind::Append { target, .. } => in_file(target),
+                _ => false,
+            };
+            if target
+                || matches!(
+                    &s.kind,
+                    StmtKind::Run { file: Some(_), .. }
+                        | StmtKind::Load(_, Some(_))
+                        | StmtKind::Save(_, Some(_))
+                        | StmtKind::Clear(_, Some(_))
+                )
+            {
                 lines.push(s.line);
             }
             for_each_expr_of(&s.kind, &mut |e| match &e.kind {
-                ExprKind::Call { file: Some(_), .. }
+                ExprKind::InFile { .. }
+                | ExprKind::Call { file: Some(_), .. }
                 | ExprKind::BuildRecord { file: Some(_), .. } => lines.push(e.line),
                 ExprKind::EmptyList(t) | ExprKind::Nothing(Some(t)) if some(t) => {
                     lines.push(e.line)
@@ -446,6 +473,9 @@ mod tests {
                 2,
             ),
             ("test \"t\"\n  run go of a.gloss\n", 2),
+            ("feature start\n  load t of a.gloss\n", 2),
+            ("feature start\n  save t of a.gloss\n", 2),
+            ("feature start\n  clear t of a.gloss\n", 2),
             (
                 "record R\n  e as list of E of a.gloss\nfeature start\n  show 1\n",
                 2,

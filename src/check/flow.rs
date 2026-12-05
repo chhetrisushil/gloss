@@ -182,6 +182,7 @@ impl Flow<'_, '_> {
     fn read_target(&mut self, line: Line, t: &Target, defined: &mut Defined) {
         match t {
             Target::Var(name) => self.read_name(line, name, defined),
+            Target::InFile { .. } => {}
             Target::Field { of, .. } => self.read_target(line, of, defined),
             Target::Item { position, of } => {
                 self.read(line, position, defined);

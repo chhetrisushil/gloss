@@ -45,8 +45,8 @@ fn restructures(kind: &StmtKind) -> Option<&str> {
             target: Target::Var(name),
             ..
         }
-        | StmtKind::Clear(name)
-        | StmtKind::Load(name)
+        | StmtKind::Clear(name, _)
+        | StmtKind::Load(name, _)
         | StmtKind::Set {
             target: Target::Var(name),
             ..
@@ -134,7 +134,7 @@ pub fn check_walking(ctx: &mut Ctx) {
 /// The number of fields and items a target goes through from its variable.
 fn depth(t: &Target) -> usize {
     match t {
-        Target::Var(_) => 0,
+        Target::Var(_) | Target::InFile { .. } => 0,
         Target::Field { of, .. } | Target::Item { of, .. } => 1 + depth(of),
     }
 }
@@ -191,7 +191,7 @@ fn changes_walked(kind: &StmtKind, walked: &PathKey, aliases: &Walking) -> bool 
         | StmtKind::Multiply { target, .. }
         | StmtKind::Divide { target, .. } => conflicts(target, false, walked, aliases),
         StmtKind::Append { target, .. } => conflicts(target, true, walked, aliases),
-        StmtKind::Clear(name) | StmtKind::Load(name) => {
+        StmtKind::Clear(name, _) | StmtKind::Load(name, _) => {
             conflicts(&Target::Var(name.clone()), false, walked, aliases)
         }
         _ => false,

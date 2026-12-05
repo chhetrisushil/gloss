@@ -172,6 +172,7 @@ impl Walk<'_, '_> {
     fn target_ty(&mut self, line: Line, target: &Target) -> Ty {
         let program = self.ctx.program;
         match target {
+            Target::InFile { .. } => Ty::Error,
             Target::Var(name) => {
                 if let Some(t) = self.vars.get(name) {
                     return t.clone();
@@ -417,10 +418,10 @@ impl Walk<'_, '_> {
                 self.checked = outer;
             }
             StmtKind::Append { value, target } => self.append(stmt.line, value, target),
-            StmtKind::Load(name) | StmtKind::Save(name) | StmtKind::Clear(name) => {
+            StmtKind::Load(name, _) | StmtKind::Save(name, _) | StmtKind::Clear(name, _) => {
                 let verb = match &stmt.kind {
-                    StmtKind::Load(_) => "load",
-                    StmtKind::Save(_) => "save",
+                    StmtKind::Load(..) => "load",
+                    StmtKind::Save(..) => "save",
                     _ => "clear",
                 };
                 let t = self.target_ty(stmt.line, &Target::Var(name.clone()));

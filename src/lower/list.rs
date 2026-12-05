@@ -189,7 +189,7 @@ impl Lowerer<'_> {
     /// that needs no input. Anything else only reads names and literals.
     pub fn runs_code(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Call { .. } => true,
+            ExprKind::Call { .. } | ExprKind::InFile { .. } => true,
             ExprKind::Name(_) => matches!(
                 self.types.names.get(&e.id),
                 Some(crate::check::NameKind::FeatureCall)

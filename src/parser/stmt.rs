@@ -113,9 +113,15 @@ impl Parser<'_> {
             Kw::Give => Ok(S::Give(self.parse_expr()?)),
             Kw::Expect => Ok(S::Expect(self.parse_expr()?)),
             Kw::Run => self.run_stmt(),
-            Kw::Load => Ok(S::Load(self.parse_name(verb)?)),
-            Kw::Save => Ok(S::Save(self.parse_name(verb)?)),
-            Kw::Clear => Ok(S::Clear(self.parse_name(verb)?)),
+            Kw::Load | Kw::Save | Kw::Clear => {
+                let name = self.parse_name(verb)?;
+                let file = self.eat_of_file();
+                Ok(match word {
+                    Kw::Load => S::Load(name, file),
+                    Kw::Save => S::Save(name, file),
+                    _ => S::Clear(name, file),
+                })
+            }
             other => Err(self.not_a_statement(other.as_str())),
         }
     }
@@ -318,6 +324,26 @@ mod tests {
             ["(run print_report of reports.gloss)"]
         );
         assert_eq!(ss("run go with 1"), ["(run go 1)"]);
+    }
+
+    #[test]
+    fn load_save_clear_of_file_parse() {
+        assert_eq!(
+            ss(
+                "load expenses of data.gloss\nsave expenses of data.gloss\nclear expenses of data.gloss"
+            ),
+            [
+                "(load expenses of data.gloss)",
+                "(save expenses of data.gloss)",
+                "(clear expenses of data.gloss)"
+            ]
+        );
+        assert_eq!(ss("load expenses"), ["(load expenses)"]);
+        let stmts = parse_stmts_str("save t of a.gloss").unwrap();
+        assert_eq!(
+            stmts[0].kind,
+            crate::ast::stmt::StmtKind::Save("t".into(), Some("a.gloss".into()))
+        );
     }
 
     #[test]

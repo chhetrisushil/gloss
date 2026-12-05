@@ -118,6 +118,8 @@ fn infer(ctx: &mut Ctx, env: &Env, e: &Expr, types: &mut Vec<Option<Ty>>) -> Ty 
         ExprKind::Text(_) => Ty::Text,
         ExprKind::Truth(_) => Ty::Truth,
         ExprKind::Name(name) => name_type(ctx, env, e, name),
+        // Interim: `of FILE` is reported by `names` until files are resolved.
+        ExprKind::InFile { .. } => Ty::Error,
         ExprKind::Nothing(Some(item)) => match item.innermost_record() {
             Some(r) if !ctx.program.records().any(|d| &d.name == r) => {
                 combine::no_record(ctx, e, r)

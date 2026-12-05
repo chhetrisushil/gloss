@@ -25,7 +25,7 @@ pub fn list(program: &Program) -> Vec<Entry> {
     let mut saved = BTreeSet::new();
     for feature in program.features() {
         for_each_stmt(&feature.body, &mut |s| {
-            if let StmtKind::Save(table) = &s.kind {
+            if let StmtKind::Save(table, _) = &s.kind {
                 saved.insert(table.as_str());
             }
         });

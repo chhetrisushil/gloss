@@ -29,7 +29,7 @@ pub fn check_saving(ctx: &mut Ctx) {
 
 fn loaded_in<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
     for_each_stmt(body, &mut |stmt| {
-        if let StmtKind::Load(t) | StmtKind::Clear(t) = &stmt.kind {
+        if let StmtKind::Load(t, None) | StmtKind::Clear(t, None) = &stmt.kind {
             out.insert(t);
         }
     });
@@ -42,7 +42,7 @@ fn unloaded_saves<'a>(
     reported: &mut BTreeSet<&'a str>,
 ) {
     for stmt in body {
-        if let StmtKind::Save(t) = &stmt.kind {
+        if let StmtKind::Save(t, None) = &stmt.kind {
             let known = ctx.program.tables().any(|d| &d.name == t);
             if known && !loaded.contains(t.as_str()) && reported.insert(t) {
                 let msg = format!(
@@ -65,7 +65,7 @@ fn load_after_append<'a>(ctx: &mut Ctx, body: &'a [Stmt], appended: &mut BTreeMa
             StmtKind::Append { target, .. } => {
                 appended.entry(target.root()).or_insert(stmt.line);
             }
-            StmtKind::Load(t) => {
+            StmtKind::Load(t, None) => {
                 let known = ctx.program.tables().any(|d| &d.name == t);
                 if let Some(line) = appended.remove(t.as_str()).filter(|_| known) {
                     let msg = format!("load {t} replaces the rows appended on line {line}");
@@ -73,7 +73,7 @@ fn load_after_append<'a>(ctx: &mut Ctx, body: &'a [Stmt], appended: &mut BTreeMa
                 }
             }
             // After a `save` the appended rows are on file, so a later `load` does not lose them.
-            StmtKind::Clear(t) | StmtKind::Save(t) => {
+            StmtKind::Clear(t, None) | StmtKind::Save(t, None) => {
                 appended.remove(t.as_str());
             }
             _ => {}

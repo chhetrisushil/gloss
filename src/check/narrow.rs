@@ -245,6 +245,8 @@ pub(crate) fn changed_path(t: &Target) -> PathKey {
     let root = loop {
         match at {
             Target::Var(name) => break name.clone(),
+            // A table in another file is no local name.
+            Target::InFile { name, file } => break format!("{name} of {file}"),
             Target::Field { field, of } => {
                 steps.push(Some(Step::Field(field.clone())));
                 at = of;
@@ -293,7 +295,7 @@ pub(crate) fn changes(stmt: &Stmt, f: &mut dyn FnMut(&Target)) {
         | StmtKind::Multiply { target, .. }
         | StmtKind::Divide { target, .. }
         | StmtKind::Append { target, .. } => f(target),
-        StmtKind::Ask { into: name, .. } | StmtKind::Load(name) | StmtKind::Clear(name) => {
+        StmtKind::Ask { into: name, .. } | StmtKind::Load(name, _) | StmtKind::Clear(name, _) => {
             f(&Target::Var(name.clone()));
         }
         _ => {}
@@ -390,6 +392,7 @@ pub(crate) fn unchecked(
 pub(crate) fn target_path(t: &Target) -> Option<PathKey> {
     match t {
         Target::Var(name) => root(name),
+        Target::InFile { name, file } => root(&format!("{name} of {file}")),
         Target::Field { field, of } => then(target_path(of), Some(Step::Field(field.clone()))),
         Target::Item { position, of } => then(target_path(of), item_step(position)),
     }
