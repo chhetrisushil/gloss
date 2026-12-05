@@ -1,0 +1,10 @@
+use "other.gloss"
+
+record Note
+  body as text
+
+table notes of Note in "Data.csv"
+
+feature start
+  run ping of other.gloss
+  show "ok"

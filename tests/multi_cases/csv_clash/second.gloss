@@ -1,0 +1,4 @@
+record Tag
+  label as text
+
+table tags of Tag in "data.csv"

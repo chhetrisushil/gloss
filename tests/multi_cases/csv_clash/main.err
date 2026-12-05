@@ -1,0 +1,2 @@
+line 1: warning: use "second.gloss". "second.gloss" is used but nothing from it is named.
+second.gloss line 4: table tags of Tag in "data.csv". data.csv is already the file of table notes of main.gloss (main.gloss line 6); one file belongs to one table.
