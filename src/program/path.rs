@@ -1,27 +1,17 @@
 //! The text rules for the path of a `use`.
 
-use crate::chars::unshowable;
+use crate::diag::echoed;
 
 /// Checks the text of a `use` path; the error is the message, without the line.
 pub fn check(text: &str) -> Result<(), String> {
-    let spelled = || -> String {
-        text.chars()
-            .map(|c| {
-                if unshowable(c) {
-                    format!("\\u{{{:04X}}}", c as u32)
-                } else {
-                    c.to_string()
-                }
-            })
-            .collect()
-    };
-    if text.is_empty() || text.starts_with('/') || text.split('/').any(|part| part == "..") {
+    let spelled = || echoed(text);
+    let parts: Vec<&str> = text.split('/').collect();
+    if text.is_empty() || text.starts_with('/') || parts.contains(&"..") {
         return Err(format!(
             "\"{}\" leaves the program's folder; a use names a file in the program's folder or below it",
             spelled()
         ));
     }
-    let parts: Vec<&str> = text.split('/').collect();
     let last = parts.len() - 1;
     let word = |s: &str| {
         !s.is_empty()
@@ -107,6 +97,15 @@ mod tests {
                 "{p:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_path_is_cut_in_the_message() {
+        let long = format!("{}.txt", "a".repeat(10_000));
+        let said = check(&long).unwrap_err();
+        assert_eq!(said, not_program(&format!("{}…", "a".repeat(200))));
+        let leaving = check(&format!("../{}", "b".repeat(10_000))).unwrap_err();
+        assert!(leaving.len() < 400, "{}", leaving.len());
     }
 
     #[test]
