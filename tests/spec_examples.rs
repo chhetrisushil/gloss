@@ -318,7 +318,7 @@ const QUOTED_MULTI: &[MultiCase] = &[
         &[],
     ),
     (
-        "PATH is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss",
+        "a//b.gloss is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss",
         "main.gloss",
         "feature start\n  run go of a//b.gloss\n",
         &[],
@@ -392,10 +392,31 @@ const ILLUSTRATIVE: &[&str] = &[
     "this program has more than 1000 files",
     "this file has more than 1048575 lines, too many for a program in several files",
     "gloss trace does not handle programs in several files yet",
+    "reports.gloss line 12: failure 1: dividing by zero (people is 0)",
+    "reports.gloss line 12: ...",
+    "reports.gloss: ...",
     "expenses.csv not found; starting with an empty table",
     "expenses.csv line 7: amount \"12,50\" is not a number",
     "line 12: failure 1: dividing by zero (people is 0)",
 ];
+
+#[test]
+fn the_readme_several_files_example_compiles() {
+    let readme = include_str!("../README.md");
+    let section = readme
+        .split("## Programs in several files")
+        .nth(1)
+        .expect("the README has a section on programs in several files");
+    let blocks = blocks_in(section.split("\n## ").next().unwrap());
+    assert_eq!(blocks.len(), 1, "one example in that section");
+    let (diags, _) = check_files("main.gloss", &blocks[0], &MemFolder::new(SECTION_16_FILES));
+    assert!(diags.is_empty(), "diagnostics: {diags:?}");
+    assert_eq!(
+        blocks[0],
+        gloss_blocks()[9],
+        "the README repeats spec section 16"
+    );
+}
 
 #[test]
 fn every_quoted_file_message_is_what_the_compiler_says() {
