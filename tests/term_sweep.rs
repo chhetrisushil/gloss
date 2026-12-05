@@ -6,11 +6,14 @@
 
 mod step_support;
 
+use gloss::step::term::fake::{FakeTerminal, Input};
 use gloss::step::term::grid::{Grid, Style, only_known_escapes};
 use gloss::step::term::keys::Key;
+use gloss::step::term::run::run_loop;
 use gloss::step::term::screen::panels;
+use gloss::step::term::session::session;
 use gloss::step::term::viewer::Viewer;
-use step_support::{MIN_TRACE_CASES, timeline_of, trace_cases};
+use step_support::{MIN_TRACE_CASES, timeline_of, timeline_text, trace_cases};
 
 const SIZES: [(usize, usize); 3] = [(80, 24), (120, 40), (200, 50)];
 
@@ -148,4 +151,88 @@ fn every_position_of_every_case_at_three_sizes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(cases.len() >= MIN_TRACE_CASES, "only {} cases", cases.len());
     assert!(seen > cases.len() * SIZES.len());
+}
+
+fn keys() -> Vec<Input> {
+    let bytes = |s: &str| Input::Bytes(s.as_bytes().to_vec());
+    let mut script: Vec<Input> = ["G", "g", "n", "n", "b", "o", "u", ":", "3", "\r", " "]
+        .iter()
+        .map(|k| bytes(k))
+        .collect();
+    script.extend((0..5).map(|_| Input::Timeout));
+    script.extend(
+        [" ", "+", "-", "H", "J", "K", "L", "f", "\t", "?", "?", "q"]
+            .iter()
+            .map(|k| bytes(k)),
+    );
+    script
+}
+
+/// A key script through `session` and `run_loop`: status 0, one restore, known escapes only.
+fn script(checked: &gloss::Checked, t: gloss::step::Timeline, colour: bool) -> Result<(), String> {
+    let mut term = FakeTerminal::new().with_input(keys());
+    let mut viewer = Viewer::new(t, checked.text_charts());
+    let mut err = Vec::new();
+    let status = session(&mut term, &mut err, |t| run_loop(t, &mut viewer, colour));
+    if status != 0 || !err.is_empty() {
+        return Err(format!(
+            "status {status}, err {:?}",
+            String::from_utf8_lossy(&err)
+        ));
+    }
+    let restores = term.log.iter().filter(|l| l.starts_with("restore")).count();
+    if restores != 1 {
+        return Err(format!("{restores} restores"));
+    }
+    only_known_escapes(&term.written)
+}
+
+#[test]
+fn the_key_script_runs_on_every_case() {
+    for program in trace_cases() {
+        for colour in [true, false] {
+            let (checked, t) = timeline_of(&program).unwrap();
+            script(&checked, t, colour).unwrap_or_else(|e| panic!("{}: {e}", program.display()));
+        }
+    }
+}
+
+#[test]
+fn hostile_text_never_reaches_the_terminal() {
+    let evil = "\u{1b}[2J\u{202e}evil\u{7}\u{85}\u{9b}31m\u{200b}";
+    let json = "\\u001b[2J\\u202eevil\\u0007\\u0085\\u009b31m\\u200b";
+    let program = format!(
+        "feature start\n  ask \"{evil}\" into who\n  set who to \"{evil}\"\n  show \"{evil}\"\n"
+    );
+    let trace = format!(
+        "{{\"line\":2,\"event\":\"show\",\"text\":\"{json}\"}}\n\
+         {{\"line\":2,\"event\":\"ask\",\"name\":\"who\",\"question\":\"{json}\",\"answer\":\"{json}\"}}\n\
+         {{\"line\":3,\"event\":\"set\",\"name\":\"who\",\"from\":{{\"text\":\"{json}\"}},\"to\":{{\"text\":\"{json}\"}}}}\n\
+         {{\"line\":4,\"event\":\"show\",\"text\":\"{json}\"}}\n"
+    );
+    let (checked, t) = timeline_text(&program, &trace).unwrap();
+    let n = t.steps.len();
+    let mut v = Viewer::new(t, checked.text_charts());
+    let mut seen = String::new();
+    for size in SIZES {
+        for p in 0..=n {
+            v.goto(p).unwrap();
+            let g = v.screen(size.0, size.1);
+            for bad in [
+                '\u{1b}', '\u{202e}', '\u{7}', '\u{85}', '\u{9b}', '\u{200b}',
+            ] {
+                assert!(!g.text().contains(bad), "{bad:?} reached the screen");
+            }
+            for colour in [true, false] {
+                only_known_escapes(&g.ansi(colour)).unwrap();
+            }
+            seen.push_str(&g.text());
+        }
+    }
+    assert!(
+        seen.contains("\u{b7}[2J\u{b7}evil"),
+        "the cleaned text is shown"
+    );
+    let (checked, t) = timeline_text(&program, &trace).unwrap();
+    script(&checked, t, true).unwrap();
 }
