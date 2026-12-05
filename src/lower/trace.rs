@@ -299,7 +299,7 @@ impl Lowerer<'_> {
         if self.mode != Mode::Trace {
             return;
         }
-        let (unit, table) = self.cx.tables()[index];
+        let (unit, table) = self.cx.tables[index];
         let (name, path, record) = (
             table.name.clone(),
             crate::permissions::display_name(&table.path),
