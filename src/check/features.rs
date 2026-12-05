@@ -195,12 +195,15 @@ fn reaches_itself(ctx: &Ctx, name: &str) -> bool {
 /// Checks the gives of one feature: `start` has none, they agree, and every path reaches one.
 pub fn check_gives(ctx: &mut Ctx, f: &FeatureDecl, checked: &FeatureInfo) {
     let view = ctx.view();
+    let in_main = ctx.current == 0;
     let mut error = |line, msg: String| {
         let d = ctx.error(line, msg);
         ctx.diags.push(d);
     };
     if f.name == "start" {
-        for (line, _) in &checked.gives {
+        // In a used file the one message is that start belongs in the main file.
+        let gives = if in_main { &checked.gives[..] } else { &[] };
+        for (line, _) in gives {
             error(
                 *line,
                 "start cannot give a value; it is where the program begins".into(),
