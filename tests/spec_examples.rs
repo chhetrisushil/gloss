@@ -253,12 +253,165 @@ const QUOTED_MESSAGES: &[(&str, &str)] = &[
     ),
 ];
 
+/// What a quoted file message needs to be said: the main file's name and text, and the files it uses.
+type MultiCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+const GO: &[(&str, &str)] = &[("a.gloss", "feature go\n  show 1\n")];
+const ENTRY: &[(&str, &str)] = &[(
+    "a.gloss",
+    "record Entry\n  x as number\n\ntable rows of Entry in \"r.csv\"\n",
+)];
+
+/// Every message of section 16's table that a compile can say, with a program that says it.
+const QUOTED_MULTI: &[MultiCase] = &[
+    (
+        "\"../a.gloss\" leaves the program's folder; a use names a file in the program's folder or below it",
+        "main.gloss",
+        "use \"../a.gloss\"\nfeature start\n  show 1\n",
+        &[],
+    ),
+    (
+        "\"a.txt\" is not a program file; a use names parts of letters, digits, _ and - joined by /, ending in .gloss",
+        "main.gloss",
+        "use \"a.txt\"\nfeature start\n  show 1\n",
+        &[],
+    ),
+    (
+        "\"none.gloss\" not found in the program's folder",
+        "main.gloss",
+        "use \"none.gloss\"\nfeature start\n  show 1\n",
+        &[],
+    ),
+    (
+        "\"A.gloss\" is spelled \"a.gloss\" in the program's folder; write it exactly as the file is named",
+        "main.gloss",
+        "use \"A.gloss\"\nfeature start\n  show 1\n",
+        GO,
+    ),
+    (
+        "a file cannot use itself",
+        "main.gloss",
+        "use \"main.gloss\"\nfeature start\n  show 1\n",
+        &[],
+    ),
+    (
+        "\"a.gloss\" is already used on line 1",
+        "main.gloss",
+        "use \"a.gloss\"\nuse \"a.gloss\"\nfeature start\n  run go of a.gloss\n",
+        GO,
+    ),
+    (
+        "use lines come before records, tables, features and tests",
+        "main.gloss",
+        "feature start\n  show 1\nuse \"a.gloss\"\n",
+        GO,
+    ),
+    (
+        "use needs a file in quotes, as in use \"reports.gloss\"",
+        "main.gloss",
+        "use reports.gloss\nfeature start\n  show 1\n",
+        &[],
+    ),
+    (
+        "PATH is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss",
+        "main.gloss",
+        "feature start\n  run go of a//b.gloss\n",
+        &[],
+    ),
+    (
+        "a.gloss is this file; leave out \"of a.gloss\"",
+        "a.gloss",
+        "feature go\n  show 1\nfeature start\n  run go of a.gloss\n",
+        &[],
+    ),
+    (
+        "zz.gloss is not used by this file; add use \"zz.gloss\" at the top",
+        "main.gloss",
+        "feature start\n  run go of zz.gloss\n",
+        &[],
+    ),
+    (
+        "There is no feature named got in a.gloss",
+        "main.gloss",
+        "use \"a.gloss\"\nfeature start\n  run got of a.gloss\n",
+        GO,
+    ),
+    (
+        "There is no record named Entr in a.gloss",
+        "main.gloss",
+        "use \"a.gloss\"\nfeature start\n  set e to Entr of a.gloss with x 1\n  show e\n",
+        ENTRY,
+    ),
+    (
+        "There is no table named rowz in a.gloss",
+        "main.gloss",
+        "use \"a.gloss\"\nfeature start\n  load rowz of a.gloss\n",
+        ENTRY,
+    ),
+    (
+        "There is no feature or table named itemz in a.gloss",
+        "main.gloss",
+        "use \"a.gloss\"\nfeature start\n  show count of itemz of a.gloss\n",
+        ENTRY,
+    ),
+    (
+        "\"a.gloss\" is used but nothing from it is named",
+        "main.gloss",
+        "use \"a.gloss\"\nfeature start\n  show 1\n",
+        GO,
+    ),
+    (
+        "feature start belongs in the main file",
+        "main.gloss",
+        "use \"a.gloss\"\nfeature start\n  run go of a.gloss\n",
+        &[(
+            "a.gloss",
+            "feature go\n  show 1\n\nfeature start\n  show 1\n",
+        )],
+    ),
+    (
+        "data.csv is already the file of table notes of main.gloss (main.gloss line 6); one file belongs to one table",
+        "main.gloss",
+        "use \"b.gloss\"\n\nrecord R\n  a as number\n\ntable notes of R in \"data.csv\"\n\nfeature start\n  show 1\n",
+        &[(
+            "b.gloss",
+            "record R\n  a as number\n\ntable tags of R in \"data.csv\"\n",
+        )],
+    ),
+];
+
 /// Quoted messages that only a running program says, so there is nothing to compile.
 const ILLUSTRATIVE: &[&str] = &[
+    "\"link.gloss\" is a link to a file outside the program's folder",
+    "\"bad.gloss\" cannot be read: it is not text",
+    "this program has more than 1000 files",
+    "this file has more than 1048575 lines, too many for a program in several files",
+    "gloss trace does not handle programs in several files yet",
     "expenses.csv not found; starting with an empty table",
     "expenses.csv line 7: amount \"12,50\" is not a number",
     "line 12: failure 1: dividing by zero (people is 0)",
 ];
+
+#[test]
+fn every_quoted_file_message_is_what_the_compiler_says() {
+    for (quoted, main_name, main, files) in QUOTED_MULTI {
+        assert!(
+            SPEC.contains(quoted),
+            "the spec no longer quotes {quoted:?}"
+        );
+        let (diags, _) = check_files(main_name, main, &MemFolder::new(files));
+        let said: Vec<String> = diags.iter().map(|d| d.render()).collect();
+        assert!(
+            said.iter().any(|m| m.contains(quoted)),
+            "the compiler does not say {quoted:?}; it says {said:?}"
+        );
+    }
+}
 
 #[test]
 fn every_quoted_message_is_what_the_compiler_says() {
