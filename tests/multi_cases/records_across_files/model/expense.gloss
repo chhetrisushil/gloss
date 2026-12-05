@@ -1,0 +1,14 @@
+record Expense
+  name as text
+  amount as number
+
+feature describe
+  needs e as Expense
+  give name of e
+
+feature total
+  needs es as list of Expense
+  set sum to 0
+  for each e in es
+    add amount of e to sum
+  give sum

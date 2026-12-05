@@ -1,0 +1,18 @@
+use "model/expense.gloss"
+use "model/audit.gloss"
+
+feature start
+  set lunch to Expense of model/expense.gloss with name "Lunch", amount 120
+  set taxi to Expense of model/expense.gloss with name "Taxi", amount 80
+  set es to list of lunch, taxi
+  show lunch
+  set label to describe of model/expense.gloss with taxi
+  set sum to total of model/expense.gloss with es
+  set mean to average of model/audit.gloss with es
+  show label
+  show sum
+  show mean
+  set none to empty list of Expense of model/expense.gloss
+  set bad to average of model/audit.gloss with none
+  show bad
+  show "not reached"
