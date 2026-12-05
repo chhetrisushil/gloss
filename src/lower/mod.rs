@@ -244,6 +244,12 @@ impl Lowerer<'_> {
 
     /// `line` of the file being lowered, packed as `line_const` does.
     pub fn pack(&self, line: u32) -> i64 {
+        debug_assert!(line <= 0xF_FFFF, "line {line} does not fit in 20 bits");
+        debug_assert!(
+            self.cx.unit < 1 << 40,
+            "unit {} does not fit above the line",
+            self.cx.unit
+        );
         ((self.cx.unit as i64) << 20) | i64::from(line)
     }
 

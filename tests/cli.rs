@@ -1441,10 +1441,16 @@ fn no_tests_only_when_no_file_has_one() {
     let p = two_files("multinotests2", USING, &used);
     let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
     assert!(!out.contains("No tests in"), "{out}");
-    if code != 3 {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        assert_eq!(code, 0, "{err}");
         assert_eq!(out, "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n", "{err}");
     } else {
-        assert!(err.contains("Linux only"), "{err}");
+        eprintln!("skipped the run of r.gloss's test: tests run on Linux x86-64 only");
+        assert_eq!(code, 3, "{err}");
+        assert!(
+            err.ends_with("gloss test runs tests on Linux only\n"),
+            "{err}"
+        );
     }
 }
 

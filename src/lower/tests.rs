@@ -1790,6 +1790,53 @@ fn a_recursive_feature_that_changes_a_record_keeps_a_small_frame() {
 }
 
 #[test]
+fn a_single_file_test_build_has_the_runtime_routines_it_had() {
+    let text = "feature start\n  set n to 0\n  show 6 / n\n\ntest \"t\"\n  set y to 1\n";
+    let m = lowered_tests(text).unwrap();
+    let got: Vec<&str> = m.functions.iter().map(|f| f.name.as_str()).collect();
+    let names = [
+        "f_start",
+        "t_0",
+        "test_main",
+        "_start",
+        "tables_init",
+        "stack_init",
+        "stack_limit",
+        "heap_init",
+        "test_summary",
+        "report_text",
+        "report_bytes",
+        "free",
+        "number_text",
+        "alloc",
+        "fail_memory",
+        "fail_end",
+        "test_fail",
+        "report_lines",
+        "flush",
+        "write_all",
+        "fail_add",
+        "copy_bytes",
+        "shown_add",
+        "grow_text",
+        "drop_text",
+        "shown_init",
+        "err_text",
+        "fail_begin",
+        "err_int",
+        "number_format",
+        "test_lost",
+        "test_pass",
+        "test_begin",
+        "out_text",
+        "out_bytes",
+        "buf_bytes",
+        "out_number",
+    ];
+    assert_eq!(got, names);
+}
+
+#[test]
 fn a_single_file_build_has_the_runtime_routines_it_had() {
     let text = "feature start\n  set n to 0\n  show 6 / n\n";
     let names = [

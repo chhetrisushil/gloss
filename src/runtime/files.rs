@@ -12,6 +12,11 @@ pub const ERR_FILE: &str = "err_file";
 
 /// Adds `err_file(index)` to `m`: writes the path of unit `index` (1 is the first after the
 /// main file; `paths[0]`) and a space, to standard error.
+///
+/// P16 describes a read-only `file_names` table indexed by the unit; this is a substitution:
+/// the routine compares `index` with each unit's number in turn and writes that unit's text.
+/// An index outside `1..=paths.len()` matches nothing, so nothing is written and the message
+/// that follows is the bare `line N`. The packed line constants make that unreachable.
 pub fn add_err_file(m: &mut Module, paths: &[&str]) {
     let mut s = Asm::default();
     let done = s.label();

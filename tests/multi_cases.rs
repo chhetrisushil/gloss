@@ -1,7 +1,8 @@
 //! Every folder `tests/multi_cases/<name>/` is a program in several files: `main.gloss`, the
 //! files it uses (any depth) and, beside `main.gloss`, `main.out` (required), and optional
-//! `main.in`, `main.err`, `main.warn` (the warnings of a program that builds), `main.status`, `main.tests.out` (the output of the test build; its
-//! status is 1 if a test failed, else 0), `main.allow`, `main.args`,
+//! `main.in`, `main.err`, `main.warn` (the warnings of a program that builds), `main.status`,
+//! `main.tests.out` (the output of the test build; its status is 1 if a test failed, else 0),
+//! `main.allow`, `main.args`,
 //! `main.links` and `main.files/` (seeded into the program's current folder, `work/`). The
 //! folder is loaded with `check_files`. `main.err` is the compile messages when the status is
 //! 3 and the program does not build; otherwise the run's standard error. `src/irsim/
@@ -94,11 +95,12 @@ fn a_case_that_does_not_build_needs_its_messages_and_nothing_a_run_uses() {
 fn build(case: &Path) -> Result<gloss::Checked, String> {
     let text = std::fs::read_to_string(case).unwrap();
     let copy = linked_copy(case);
-    let folder = StdFolder::new(copy.as_deref().unwrap_or(case.parent().unwrap()));
+    let folder = StdFolder::new(
+        copy.as_ref()
+            .map_or(case.parent().unwrap(), LinkedCopy::path),
+    );
     let (diagnostics, checked) = gloss::check_files("main.gloss", &text, &folder);
-    if let Some(copy) = copy {
-        let _ = std::fs::remove_dir_all(copy);
-    }
+    drop(copy);
     let Some(checked) = checked else {
         return Err(diagnostics
             .iter()
@@ -166,6 +168,9 @@ fn every_multi_case_builds_and_runs() {
             .to_str()
             .unwrap();
         let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
+        if skipped_without_links(&case) {
+            continue;
+        }
         let built = build(&case);
         if case_status(&case) == 3 {
             let messages = built.err().unwrap_or_else(|| panic!("{name} builds"));
