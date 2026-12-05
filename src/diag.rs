@@ -14,6 +14,8 @@ pub struct Diagnostic {
     pub source_line: String,
     pub problem: String,
     pub suggestion: Option<String>,
+    /// The unit index and path of the file this is about; `None` for the main file.
+    pub file: Option<(u32, String)>,
 }
 
 /// The most characters of a source line a rendered message repeats.
@@ -27,6 +29,7 @@ impl Diagnostic {
             source_line: src.line(line).trim().to_string(),
             problem: problem.into(),
             suggestion: None,
+            file: None,
         }
     }
 
@@ -45,11 +48,18 @@ impl Diagnostic {
             source_line: String::new(),
             problem: problem.into(),
             suggestion: None,
+            file: None,
         }
     }
 
     pub fn suggest(mut self, form: impl Into<String>) -> Self {
         self.suggestion = Some(form.into());
+        self
+    }
+
+    /// Says the message is about the file at `path`, the unit with this index.
+    pub fn in_file(mut self, index: u32, path: &str) -> Diagnostic {
+        self.file = Some((index, path.to_string()));
         self
     }
 
@@ -87,15 +97,19 @@ impl Diagnostic {
         } else {
             ""
         };
-        let mut out = match self.line {
-            Some(n) => {
+        let mut out = match (self.line, &self.file) {
+            (Some(n), file) => {
+                let at = file
+                    .as_ref()
+                    .map_or(String::new(), |(_, p)| format!("{p} "));
                 format!(
-                    "line {n}: {tag}{}. {}{stop}",
+                    "{at}line {n}: {tag}{}. {}{stop}",
                     self.echoed_line(),
                     self.problem
                 )
             }
-            None => format!("{tag}{}{stop}", self.problem),
+            (None, Some((_, path))) => format!("{path}: {tag}{}{stop}", self.problem),
+            (None, None) => format!("{tag}{}{stop}", self.problem),
         };
         if let Some(s) = &self.suggestion {
             out.push_str(&format!(" Did you mean {s}?"));
@@ -104,9 +118,17 @@ impl Diagnostic {
     }
 }
 
-/// Program-level first, then by line, errors before warnings on the same line.
+/// By unit index first (no file is the main file, unit 0), so a used file's file-level
+/// message comes after every main-file message. Within a unit: program-level first,
+/// then by line, errors before warnings on the same line.
 pub fn sort(diags: &mut [Diagnostic]) {
-    diags.sort_by_key(|d| (d.line.map_or(0, |n| n as u64 + 1), d.severity));
+    diags.sort_by_key(|d| {
+        (
+            d.file.as_ref().map_or(0, |(i, _)| *i),
+            d.line.map_or(0, |n| n as u64 + 1),
+            d.severity,
+        )
+    });
 }
 
 #[cfg(test)]
@@ -184,5 +206,69 @@ mod tests {
             w.render(),
             "line 2: warning: set totl to 5. new name totl; did you mean total?"
         );
+    }
+
+    #[test]
+    fn a_message_about_another_file_starts_with_its_path() {
+        let src = Source::new("a\nb\nc\nd\n");
+        let main = Diagnostic::error(&src, 4, "x").render();
+        let other = Diagnostic::error(&src, 4, "x")
+            .in_file(1, "reports.gloss")
+            .render();
+        assert!(other.starts_with("reports.gloss line 4: "), "{other}");
+        assert_eq!(
+            other["reports.gloss line 4: ".len()..],
+            main["line 4: ".len()..]
+        );
+    }
+
+    #[test]
+    fn a_line_warning_in_another_file_names_the_file() {
+        let src = Source::new("a\n  set totl to 5\n");
+        let w = Diagnostic::warning(&src, 2, "totl is set but never used").in_file(1, "r.gloss");
+        assert_eq!(
+            w.render(),
+            "r.gloss line 2: warning: set totl to 5. totl is set but never used."
+        );
+    }
+
+    #[test]
+    fn a_file_level_message_names_the_file() {
+        let d = Diagnostic::program("p").in_file(2, "a/b.gloss");
+        assert_eq!(d.render(), "a/b.gloss: p.");
+        let q = Diagnostic::program("which?").in_file(2, "a/b.gloss");
+        assert_eq!(q.render(), "a/b.gloss: which?");
+    }
+
+    #[test]
+    fn a_file_level_warning_names_the_file() {
+        let mut w = Diagnostic::program("never used").in_file(1, "r.gloss");
+        w.severity = Severity::Warning;
+        assert_eq!(w.render(), "r.gloss: warning: never used.");
+    }
+
+    #[test]
+    fn a_main_file_message_is_unchanged() {
+        let src = Source::new("a\n");
+        let d = Diagnostic::error(&src, 1, "x");
+        assert_eq!(d.file, None);
+        assert_eq!(d.render(), "line 1: a. x.");
+        assert_eq!(Diagnostic::program("p").render(), "p.");
+    }
+
+    #[test]
+    fn sorting_puts_files_in_load_order() {
+        let src = Source::new("a\nb\nc\n");
+        let mut v = vec![
+            Diagnostic::error(&src, 1, "u2").in_file(2, "b.gloss"),
+            Diagnostic::program("u1-file").in_file(1, "a.gloss"),
+            Diagnostic::warning(&src, 2, "u0-w2"),
+            Diagnostic::error(&src, 3, "u0-e3"),
+            Diagnostic::error(&src, 2, "u0-e2"),
+            Diagnostic::error(&src, 1, "u1-l1").in_file(1, "a.gloss"),
+        ];
+        sort(&mut v);
+        let order: Vec<&str> = v.iter().map(|d| d.problem.as_str()).collect();
+        assert_eq!(order, ["u0-e2", "u0-w2", "u0-e3", "u1-file", "u1-l1", "u2"]);
     }
 }
