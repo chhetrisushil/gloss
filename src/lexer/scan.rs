@@ -3,7 +3,13 @@ use crate::diag::Diagnostic;
 use crate::number::{Number, NumberError, OUT_OF_RANGE};
 use crate::source::Source;
 
-const BAD_FILE: &str = "PATH is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss";
+/// The error for a run that ends in `.gloss` but is not a path, naming the run as written.
+fn bad_file(path: &str) -> String {
+    format!(
+        "{} is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss",
+        crate::diag::echoed(path)
+    )
+}
 
 fn is_path(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '-'
@@ -43,7 +49,7 @@ pub fn scan_line(src: &Source, line: u32, text: &str) -> Result<Vec<Token>, Diag
                 .split('/')
                 .all(|p| !p.is_empty() && p.chars().all(is_path));
             if !ok {
-                return Err(err(BAD_FILE.into()));
+                return Err(err(bad_file(path)));
             }
             out.push(Token {
                 tok: Tok::File(path.into()),
@@ -279,8 +285,15 @@ mod tests {
 
     #[test]
     fn a_bad_file_name_is_an_error() {
-        for t in ["of a//b.gloss", "of /x.gloss", "of a/.gloss"] {
-            assert_eq!(problem(t), BAD_FILE, "{t}");
+        for (t, path) in [
+            ("of a//b.gloss", "a//b.gloss"),
+            ("of /x.gloss", "/x.gloss"),
+            ("of a/.gloss", "a/.gloss"),
+        ] {
+            let want = format!(
+                "{path} is not a file name; a file is written as parts of letters, digits, _ and - joined by /, ending in .gloss"
+            );
+            assert_eq!(problem(t), want, "{t}");
         }
         assert_eq!(problem("of .gloss"), ". is not part of Gloss");
     }
