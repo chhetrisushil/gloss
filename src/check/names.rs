@@ -448,6 +448,14 @@ mod tests {
     }
 
     #[test]
+    fn a_table_record_file_is_not_built_yet() {
+        let p = "table t of E of a.gloss in \"t.csv\"\nfeature start\n  show 1\n";
+        assert!(diags(p).iter().any(
+            |d| d == "line 1: table t of E of a.gloss in \"t.csv\". of FILE is not built yet."
+        ));
+    }
+
+    #[test]
     fn a_use_line_is_not_built_yet() {
         let p = "use \"a.gloss\"\nfeature start\n  show 1\n";
         assert_eq!(

@@ -76,7 +76,13 @@ fn shape(program: &Program) -> String {
                 entries.collect::<Vec<_>>().join(" ")
             )
         }
-        Item::Table(t) => format!("table {} {} {:?}", t.name, t.record, t.path),
+        Item::Table(t) => format!(
+            "table {} {}{} {:?}",
+            t.name,
+            t.record,
+            sexpr::of_file(&t.record_file),
+            t.path
+        ),
         Item::Feature(f) => {
             let needs = f
                 .needs
@@ -120,9 +126,10 @@ fn item_lines(item: &Item) -> Vec<String> {
             lines
         }
         Item::Table(t) => vec![format!(
-            "table {} of {} in \"{}\"",
+            "table {} of {}{} in \"{}\"",
             t.name,
             t.record,
+            sexpr::of_file(&t.record_file),
             t.path.replace('"', "\"\"")
         )],
         Item::Feature(f) => {
@@ -192,6 +199,11 @@ mod tests {
             let tree = crate::parse_source(&crate::source::Source::new(&src)).unwrap();
             assert!(shape(&tree).contains(".gloss"), "{line}");
         }
+        let src = "table expenses of Expense of models.gloss in \"expenses.csv\"\n\nfeature start\n  show 1\n";
+        assert_eq!(fmt(src), src);
+        let shape_of =
+            |s: &str| shape(&crate::parse_source(&crate::source::Source::new(s)).unwrap());
+        assert_ne!(shape_of(src), shape_of(&src.replace("models", "other")));
         let src = "feature start\n  needs e as Expense of models.gloss, es as list of Expense of models.gloss or nothing\n  show 1\n";
         assert_eq!(fmt(src), src);
     }
