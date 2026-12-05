@@ -522,6 +522,31 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_name_in_one_file_never_finds_the_item_of_another() {
+        let both = "record Expense\n  amount as number\nfeature total\n  give 1\n";
+        let main = "use \"a.gloss\"\nrecord Expense\n  amount as number\nfeature total\n  give 1\nfeature start\n  show 1\n";
+        let a =
+            "feature f\n  set e to Expense with amount 1\n  show total\n  run total\n  show e\n";
+        let got = lines(main, &[("a.gloss", a)]);
+        for want in [
+            "a.gloss line 2: set e to Expense with amount 1. There is no record named Expense.",
+            "a.gloss line 3: show total. total has no value.",
+            "a.gloss line 4: run total. There is no feature named total.",
+        ] {
+            assert!(got.contains(&want.to_string()), "{want}: {got:?}");
+        }
+        let main = "use \"a.gloss\"\nfeature start\n  set e to Expense with amount 1\n  show total, e\n  run total\n";
+        let got = lines(main, &[("a.gloss", both)]);
+        for want in [
+            "line 3: set e to Expense with amount 1. There is no record named Expense.",
+            "line 4: show total, e. total has no value.",
+            "line 5: run total. There is no feature named total.",
+        ] {
+            assert!(got.contains(&want.to_string()), "{want}: {got:?}");
+        }
+    }
+
+    #[test]
     fn check_units_of_one_unit_is_check() {
         let text = "feature start\n  show nope\n";
         let src = Source::new(text);

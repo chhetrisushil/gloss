@@ -7,6 +7,7 @@ use crate::ast::stmt::{Stmt, StmtKind, Target};
 use crate::ast::walk::{for_each_expr_of, for_each_stmt};
 use crate::ast::{ExprKind, ItemType, Type};
 use crate::diag::Diagnostic;
+use crate::program::key;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -422,31 +423,33 @@ fn unknown_records(ctx: &mut Ctx) {
 
 /// The records a record holds directly: a field of exactly that record, not `or nothing`
 /// and not inside a list.
-fn held<'a>(ctx: &Ctx<'a>, name: &str) -> Vec<&'a str> {
-    let program = ctx.program;
-    let Some(r) = program.records().find(|r| r.name == name) else {
+fn held(ctx: &Ctx, key: &str) -> Vec<String> {
+    let Some((unit, r)) = ctx.record_by_key(key) else {
         return Vec::new();
     };
-    r.fields().filter_map(|f| plain_record(&f.ty)).collect()
+    r.fields()
+        .filter_map(|f| plain_record(ctx, unit, &f.ty))
+        .collect()
 }
 
-fn plain_record(ty: &Type) -> Option<&str> {
+/// The key of the record a field holds directly, written in file `unit`.
+fn plain_record(ctx: &Ctx, unit: usize, ty: &Type) -> Option<String> {
     match &ty.item {
-        ItemType::Record(s, None) if !ty.or_nothing => Some(s),
+        ItemType::Record(s, file) if !ty.or_nothing => ctx.record_key(unit, s, file.as_deref()),
         _ => None,
     }
 }
 
 fn reaches(ctx: &Ctx, from: &str, target: &str) -> bool {
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     let mut work = held(ctx, from);
     while let Some(n) = work.pop() {
         if n == target {
             return true;
         }
         if !seen.contains(&n) {
+            work.extend(held(ctx, &n));
             seen.push(n);
-            work.extend(held(ctx, n));
         }
     }
     false
@@ -456,25 +459,42 @@ fn reaches(ctx: &Ctx, from: &str, target: &str) -> bool {
 /// reported once, on the field of its first record that leads into the cycle.
 fn self_holding(ctx: &mut Ctx) {
     let program = ctx.program;
-    let mut done: Vec<&str> = Vec::new();
+    let units = ctx.units;
+    let mut done: Vec<String> = Vec::new();
     for r in program.records() {
-        if done.contains(&r.name.as_str()) || !reaches(ctx, &r.name, &r.name) {
+        let me = ctx.own_key(&r.name);
+        if done.contains(&me) || !reaches(ctx, &me, &me) {
             continue;
         }
-        let in_cycle =
-            |n: &str| n == r.name || (reaches(ctx, &r.name, n) && reaches(ctx, n, &r.name));
+        let in_cycle = |n: &str| n == me || (reaches(ctx, &me, n) && reaches(ctx, n, &me));
+        // The records of the cycle, in any file. A cycle across files is said once, by the
+        // first file that has a record in it.
+        let members: Vec<(usize, String)> = (units.iter().enumerate())
+            .flat_map(|(u, unit)| {
+                let path = unit.path.as_deref();
+                unit.program.records().map(move |o| (u, key(path, &o.name)))
+            })
+            .filter(|(_, k)| in_cycle(k))
+            .collect();
         done.extend(
-            program
-                .records()
-                .map(|o| o.name.as_str())
-                .filter(|n| in_cycle(n)),
+            members
+                .iter()
+                .filter(|m| m.0 == ctx.current)
+                .map(|m| m.1.clone()),
         );
+        if members.iter().any(|m| m.0 < ctx.current) {
+            continue;
+        }
         // `r` reaches itself, so one of its plain record fields leads into the cycle: that
         // field's record `s` is held by `r` and reaches `r` again, so `in_cycle(s)` holds.
         let (f, s) = r
             .fields()
-            .find_map(|f| plain_record(&f.ty).filter(|s| in_cycle(s)).map(|s| (f, s)))
+            .find_map(|f| {
+                let held = plain_record(ctx, ctx.current, &f.ty);
+                held.filter(|s| in_cycle(s)).map(|s| (f, s))
+            })
             .expect("a record that reaches itself holds a record of its cycle");
+        let s = ctx.shown(&s);
         let (n, l) = (&f.name, &r.name);
         let msg = format!(
             "{n} as {s} would make every {l} hold another {l} forever. Write {n} as {s} or nothing, or children as list of {s}"
@@ -486,8 +506,9 @@ fn self_holding(ctx: &mut Ctx) {
 /// A table file holds only numbers, text and truth, so its record has only plain fields.
 fn flat_tables(ctx: &mut Ctx) {
     let program = ctx.program;
-    for t in program.tables().filter(|t| t.record_file.is_none()) {
-        let Some(r) = program.records().find(|r| r.name == t.record) else {
+    for t in program.tables() {
+        let record = ctx.table_record(t);
+        let Some((_, r)) = ctx.record_by_key(&record) else {
             continue;
         };
         let bad = r.fields().find_map(|f| {
@@ -506,7 +527,7 @@ fn flat_tables(ctx: &mut Ctx) {
             let (n, field) = (&t.name, &f.name);
             let msg = format!(
                 "{n} cannot be a table: {field} of {} is {what}, and a table file holds only numbers, text and truth. Keep {n} in a list instead",
-                r.name
+                ctx.shown(&record)
             );
             ctx.diags.push(ctx.error(t.line, msg));
         }
@@ -1063,6 +1084,35 @@ mod tests {
             "{START}record Cell\n  next as Cell or nothing\nrecord Node\n  children as list of Node\nrecord A\n  b as B\nrecord B\n  a as A or nothing\n"
         );
         assert!(diags(&p).is_empty());
+    }
+
+    #[test]
+    fn a_record_holding_itself_across_files_is_still_refused() {
+        let main = "use \"a.gloss\"\nfeature start\n  set a to A of a.gloss with b 1\n  show a\n";
+        let a = "use \"b.gloss\"\nrecord A\n  b as B of b.gloss\n";
+        let b = "use \"a.gloss\"\nrecord B\n  a as A of a.gloss\n";
+        let got = files(main, &[("a.gloss", a), ("b.gloss", b)]);
+        let said: Vec<&String> = got.iter().filter(|d| d.contains("forever")).collect();
+        assert_eq!(
+            said,
+            [
+                "a.gloss line 3: b as B of b.gloss. b as B of b.gloss would make every A hold another A forever. Write b as B of b.gloss or nothing, or children as list of B of b.gloss."
+            ]
+        );
+        let b = "use \"a.gloss\"\nrecord B\n  a as A of a.gloss or nothing\n";
+        let got = files(main, &[("a.gloss", a), ("b.gloss", b)]);
+        assert!(!got.iter().any(|d| d.contains("forever")), "{got:?}");
+    }
+
+    #[test]
+    fn a_table_stays_flat_through_a_record_of_another_file() {
+        let main = "use \"b.gloss\"\ntable t of Expense of b.gloss in \"t.csv\"\nfeature start\n  show 1\n";
+        let b = "record Expense\n  tags as list of text\n";
+        let got = files(main, &[("b.gloss", b)]);
+        assert!(
+            got.contains(&"line 2: table t of Expense of b.gloss in \"t.csv\". t cannot be a table: tags of Expense of b.gloss is a list, and a table file holds only numbers, text and truth. Keep t in a list instead.".to_string()),
+            "{got:?}"
+        );
     }
 
     #[test]
