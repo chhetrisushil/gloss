@@ -1424,14 +1424,12 @@ fn a_used_file_with_an_error_shows_the_error_not_the_refusal() {
 }
 
 #[test]
-fn explain_says_several_files_are_not_built_yet() {
+fn explain_lists_a_program_in_several_files() {
     let p = two_files("multiexplain", USING, USED);
-    let (code, _, err) = gloss(&["explain", p.to_str().unwrap()]);
-    assert_eq!(code, 3);
-    assert!(
-        err.ends_with("programs in several files are not built yet.\n"),
-        "{err}"
-    );
+    let (code, out, err) = gloss(&["explain", p.to_str().unwrap()]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains("\nfeature f of r.gloss (line 1)\n"), "{out}");
+    assert!(out.contains("\nr.gloss line 2: show 1\n"), "{out}");
 }
 
 #[test]

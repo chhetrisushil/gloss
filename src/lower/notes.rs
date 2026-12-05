@@ -11,6 +11,8 @@ pub struct Notes {
 #[derive(Default, Debug, PartialEq)]
 pub struct FunctionNotes {
     pub feature: String,
+    /// The path of the feature's file; `None` in the main file.
+    pub file: Option<String>,
     /// The line of the feature's header.
     pub line: u32,
     /// Named slots only; a hidden temporary has no name.

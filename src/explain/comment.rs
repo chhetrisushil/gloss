@@ -46,6 +46,7 @@ mod tests {
     fn notes() -> FunctionNotes {
         let mut n = FunctionNotes {
             feature: "f".into(),
+            file: None,
             line: 1,
             slots: Default::default(),
             inputs: vec!["a".into(), "b".into()],

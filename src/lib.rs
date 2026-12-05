@@ -89,17 +89,6 @@ impl Checked {
         &self.loaded.units
     }
 
-    /// The error lowering gives while it cannot handle several files (removed as each command
-    /// learns them).
-    fn several_files(&self) -> Result<(), Diagnostic> {
-        if self.loaded.units.len() > 1 {
-            return Err(Diagnostic::program(
-                "programs in several files are not built yet",
-            ));
-        }
-        Ok(())
-    }
-
     /// Lowers and encodes the program as an x86-64 Linux executable.
     pub fn executable(&self) -> Result<Vec<u8>, Diagnostic> {
         let module = lower::lower_units(&self.loaded, &self.types)?;
@@ -137,14 +126,13 @@ impl Checked {
 
     /// The listing `gloss explain` prints for the program, named `name`.
     pub fn explanation(&self, name: &str) -> Result<String, Diagnostic> {
-        self.several_files()?;
-        let (module, notes) = lower::lower_explained(self.program(), &self.types, self.src())?;
+        let (module, notes) = lower::lower_explained_units(&self.loaded, &self.types)?;
         let routines = target::x86_64_linux()
             .listing(&module)
             .map_err(Diagnostic::program)?;
         Ok(explain::listing(
             name,
-            self.src(),
+            &self.loaded,
             &self.types,
             &notes,
             &routines,

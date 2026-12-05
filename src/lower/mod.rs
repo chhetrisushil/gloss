@@ -405,6 +405,7 @@ fn lower_feature(
             name.clone(),
             FunctionNotes {
                 feature: feature.name.clone(),
+                file: context.units[context.unit].path.clone(),
                 line: feature.line,
                 slots: l.slots.iter().map(|(n, k)| (*k, n.clone())).collect(),
                 inputs: l.inputs.clone(),
