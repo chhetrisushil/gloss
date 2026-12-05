@@ -40,9 +40,9 @@ pub fn stmt(s: &Stmt) -> String {
             file,
             inputs,
         } => exprs(&format!("run {feature}{}", of_file(file)), inputs),
-        S::Load(table) => format!("(load {table})"),
-        S::Save(table) => format!("(save {table})"),
-        S::Clear(table) => format!("(clear {table})"),
+        S::Load(table, file) => format!("(load {table}{})", of_file(file)),
+        S::Save(table, file) => format!("(save {table}{})", of_file(file)),
+        S::Clear(table, file) => format!("(clear {table}{})", of_file(file)),
         S::Expect(value) => format!("(expect {})", sexpr(value)),
         S::Input(values) => exprs("input", values),
     }
@@ -67,6 +67,7 @@ fn target(t: &Target) -> String {
         Target::Var(name) => name.clone(),
         Target::Field { field, of } => format!("(of {field} {})", target(of)),
         Target::Item { position, of } => format!("(item {} {})", sexpr(position), target(of)),
+        Target::InFile { name, file } => format!("(in-file {name} {file})"),
     }
 }
 
@@ -219,9 +220,9 @@ mod tests {
             inputs: vec![],
         };
         check(bare_run, "(run go)");
-        check(S::Load("t".into()), "(load t)");
-        check(S::Save("t".into()), "(save t)");
-        check(S::Clear("t".into()), "(clear t)");
+        check(S::Load("t".into(), None), "(load t)");
+        check(S::Save("t".into(), None), "(save t)");
+        check(S::Clear("t".into(), None), "(clear t)");
         check(S::Expect(name("ok")), "(expect ok)");
         check(S::Input(vec![name("a"), num(2)]), "(input a 2)");
     }

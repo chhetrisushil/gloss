@@ -50,9 +50,9 @@ pub fn parts<'a>(kind: &'a StmtKind, exprs: &mut Vec<&'a Expr>, nested: &mut Vec
         StmtKind::Note(_)
         | StmtKind::Skip
         | StmtKind::Stop
-        | StmtKind::Load(_)
-        | StmtKind::Save(_)
-        | StmtKind::Clear(_) => {}
+        | StmtKind::Load(..)
+        | StmtKind::Save(..)
+        | StmtKind::Clear(..) => {}
     }
 }
 
@@ -82,6 +82,7 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         | ExprKind::Text(_)
         | ExprKind::Truth(_)
         | ExprKind::Name(_)
+        | ExprKind::InFile { .. }
         | ExprKind::Shown
         | ExprKind::EmptyList(_)
         | ExprKind::Nothing(_) => Vec::new(),
@@ -138,15 +139,15 @@ pub fn parts_mut<'a>(
         StmtKind::Note(_)
         | StmtKind::Skip
         | StmtKind::Stop
-        | StmtKind::Load(_)
-        | StmtKind::Save(_)
-        | StmtKind::Clear(_) => {}
+        | StmtKind::Load(..)
+        | StmtKind::Save(..)
+        | StmtKind::Clear(..) => {}
     }
 }
 
 fn target_exprs<'a>(target: &'a Target, out: &mut Vec<&'a Expr>) {
     match target {
-        Target::Var(_) => {}
+        Target::Var(_) | Target::InFile { .. } => {}
         Target::Field { of, .. } => target_exprs(of, out),
         Target::Item { position, of } => {
             out.push(position);
@@ -157,7 +158,7 @@ fn target_exprs<'a>(target: &'a Target, out: &mut Vec<&'a Expr>) {
 
 fn target_exprs_mut<'a>(target: &'a mut Target, out: &mut Vec<&'a mut Expr>) {
     match target {
-        Target::Var(_) => {}
+        Target::Var(_) | Target::InFile { .. } => {}
         Target::Field { of, .. } => target_exprs_mut(of, out),
         Target::Item { position, of } => {
             out.push(position);

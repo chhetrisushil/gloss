@@ -42,6 +42,7 @@ impl Lowerer<'_> {
             | ExprKind::BuildList(_)
             | ExprKind::EmptyList(_)
             | ExprKind::Call { .. }
+            | ExprKind::InFile { .. }
             | ExprKind::Shown
             | ExprKind::Convert {
                 to: Conversion::ToText | Conversion::ToTextPlaces(_),

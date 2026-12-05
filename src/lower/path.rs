@@ -62,6 +62,7 @@ impl Lowerer<'_> {
                 self.emit(Inst::AddImm(Reg::A, offset));
                 Ok((Place::Memory, index))
             }
+            Target::InFile { .. } => unreachable!("the checker reports of FILE for now"),
             Target::Item { position, of } => {
                 self.load_target(of)?;
                 let list = self.new_temp();
@@ -126,6 +127,7 @@ impl Lowerer<'_> {
                 };
                 self.field_ty(&record, field)
             }
+            Target::InFile { .. } => unreachable!("the checker reports of FILE for now"),
             Target::Item { of, .. } => match self.step_ty(of) {
                 Ty::List(item) => *item,
                 _ => unreachable!("the checker knows a list here"),
@@ -187,11 +189,11 @@ impl Lowerer<'_> {
 /// is named by its `target`.
 pub(super) fn is_v0_shape(target: &Target) -> bool {
     match target {
-        Target::Var(_) => false,
+        Target::Var(_) | Target::InFile { .. } => false,
         Target::Field { of, .. } => match &**of {
             Target::Var(_) => true,
             Target::Item { of, .. } => matches!(**of, Target::Var(_)),
-            Target::Field { .. } => false,
+            Target::Field { .. } | Target::InFile { .. } => false,
         },
         Target::Item { of, .. } => matches!(**of, Target::Var(_)),
     }

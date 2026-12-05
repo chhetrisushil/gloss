@@ -126,6 +126,11 @@ pub enum ExprKind {
     Text(String),
     Truth(bool),
     Name(String),
+    /// A bare `NAME of FILE`: a table, or a feature with no inputs, in another file.
+    InFile {
+        name: String,
+        file: String,
+    },
     Shown,
     EmptyList(ItemType),
     /// `nothing`, or `nothing as T` when the type is written.

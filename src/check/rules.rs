@@ -75,6 +75,7 @@ fn is_target(t: &Target, e: &Expr) -> bool {
 pub fn target_text(t: &Target) -> String {
     match t {
         Target::Var(name) => name.clone(),
+        Target::InFile { name, file } => format!("{name} of {file}"),
         Target::Field { field, of } => format!("{field} of {}", target_text(of)),
         Target::Item { position, of } => {
             format!("item {} of {}", print::expr(position), target_text(of))

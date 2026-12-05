@@ -157,21 +157,21 @@ impl Lowerer<'_> {
                 }
                 Ok(())
             }
-            StmtKind::Clear(name) => {
+            StmtKind::Clear(name, _) => {
                 self.mark_line(s.line);
                 let index = self.table_index(name).expect("the checker found the table");
                 self.clear_table(index);
                 self.file_event(index, "clear");
                 Ok(())
             }
-            StmtKind::Load(name) => {
+            StmtKind::Load(name, _) => {
                 self.mark_line(s.line);
                 let index = self.table_index(name).expect("the checker found the table");
                 self.read_table(index)?;
                 self.file_event(index, "load");
                 Ok(())
             }
-            StmtKind::Save(name) => {
+            StmtKind::Save(name, _) => {
                 self.mark_line(s.line);
                 let index = self.table_index(name).expect("the checker found the table");
                 self.save_table(index)?;

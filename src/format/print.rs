@@ -94,6 +94,7 @@ fn target(t: &Target) -> String {
         Target::Var(name) => name.clone(),
         Target::Field { field, of } => format!("{field} of {}", target(of)),
         Target::Item { position, of } => format!("item {} of {}", expr(position), target(of)),
+        Target::InFile { name, file } => format!("{name} of {file}"),
     }
 }
 
@@ -126,9 +127,9 @@ fn simple(kind: &S) -> String {
             file,
             inputs,
         } => format!("run {feature}{} with {}", of_file(file), list(inputs)),
-        S::Load(name) => format!("load {name}"),
-        S::Save(name) => format!("save {name}"),
-        S::Clear(name) => format!("clear {name}"),
+        S::Load(name, file) => format!("load {name}{}", of_file(file)),
+        S::Save(name, file) => format!("save {name}{}", of_file(file)),
+        S::Clear(name, file) => format!("clear {name}{}", of_file(file)),
         S::Note(_)
         | S::If { .. }
         | S::ForEachIn { .. }
