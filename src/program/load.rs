@@ -22,6 +22,13 @@ pub struct Loaded {
     pub units: Vec<Unit>,
 }
 
+const MAX_FILES: usize = 1000;
+const MAX_LINES: usize = 1_048_575;
+
+fn lines_of(text: &str) -> usize {
+    text.split('\n').count() - usize::from(text.ends_with('\n'))
+}
+
 /// Lexes and parses one file the way `lib.rs::front_end` does, with ids starting at `first_id`.
 fn build(text: &str, first_id: u32) -> Result<(Program, Source, u32), Diagnostic> {
     let src = Source::new(text);
@@ -71,6 +78,9 @@ pub fn load(
     match build(main_text, next_id) {
         Ok((program, src, next)) => {
             next_id = next;
+            if !program.uses.is_empty() && lines_of(main_text) > MAX_LINES {
+                diags.push(Diagnostic::program(too_long()));
+            }
             units.push(Unit {
                 path: None,
                 src,
@@ -83,7 +93,7 @@ pub fn load(
         }
     }
     let mut k = 0;
-    while k < units.len() {
+    'files: while k < units.len() {
         let tag = units[k].path.clone();
         let own = tag.clone().unwrap_or_else(|| main_name.to_string());
         let uses = units[k].program.uses.clone();
@@ -112,6 +122,10 @@ pub fn load(
             if index.contains_key(&decl.path) {
                 continue;
             }
+            if units.len() >= MAX_FILES {
+                diags.push(error("this program has more than 1000 files".to_string()));
+                break 'files;
+            }
             let text = match folder.read(&decl.path) {
                 Ok(text) => text,
                 Err(e) => {
@@ -124,13 +138,17 @@ pub fn load(
             let in_file = |d: Diagnostic| d.in_file(n as u32, &decl.path);
             let mut unit = placeholder(&text);
             unit.path = Some(decl.path.clone());
-            match build(&text, next_id) {
-                Ok((program, src, next)) => {
-                    next_id = next;
-                    unit.program = program;
-                    unit.src = src;
+            if lines_of(&text) > MAX_LINES {
+                diags.push(in_file(Diagnostic::program(too_long())));
+            } else {
+                match build(&text, next_id) {
+                    Ok((program, src, next)) => {
+                        next_id = next;
+                        unit.program = program;
+                        unit.src = src;
+                    }
+                    Err(d) => diags.push(in_file(d)),
                 }
-                Err(d) => diags.push(in_file(d)),
             }
             units.push(unit);
         }
@@ -139,6 +157,10 @@ pub fn load(
     diag::sort(&mut diags);
     let ok = !diags.iter().any(Diagnostic::is_error);
     (diags, ok.then_some(Loaded { units }))
+}
+
+fn too_long() -> String {
+    format!("this file has more than {MAX_LINES} lines, too many for a program in several files")
 }
 
 #[cfg(test)]
@@ -151,6 +173,11 @@ mod tests {
     fn with(uses: &[&str]) -> String {
         let lines: String = uses.iter().map(|u| format!("use \"{u}\"\n")).collect();
         format!("{lines}\n{FEATURE}")
+    }
+
+    fn messages(main: &str, files: &[(&str, &str)]) -> Vec<String> {
+        let (diags, _) = load("main.gloss", main, &MemFolder::new(files));
+        diags.iter().map(Diagnostic::render).collect()
     }
 
     fn paths(loaded: &Loaded) -> Vec<Option<&str>> {
@@ -181,5 +208,135 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
         let loaded = loaded.unwrap();
         assert_eq!(paths(&loaded), [None, Some("a.gloss"), Some("b.gloss")]);
+    }
+
+    #[test]
+    fn a_file_that_uses_the_main_file_loads_nothing_new() {
+        let folder = MemFolder::new(&[("a.gloss", &with(&["main.gloss"]))]);
+        let (diags, loaded) = load("main.gloss", &with(&["a.gloss"]), &folder);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(paths(&loaded.unwrap()), [None, Some("a.gloss")]);
+    }
+
+    #[test]
+    fn expression_ids_are_unique_across_files() {
+        let folder = MemFolder::new(&[("a.gloss", FEATURE), ("b.gloss", FEATURE)]);
+        let (_, loaded) = load("main.gloss", &with(&["a.gloss", "b.gloss"]), &folder);
+        let mut ids = Vec::new();
+        for unit in loaded.unwrap().units {
+            let text = format!("{:?}", unit.program);
+            ids.extend(text.match_indices("ExprId(").map(|(i, _)| {
+                let rest = &text[i + 7..];
+                rest[..rest.find(')').unwrap()].parse::<u32>().unwrap()
+            }));
+        }
+        assert_eq!(ids.len(), 3);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn load_messages() {
+        let ok = [("a.gloss", FEATURE)];
+        let main = |u: &str| format!("{u}\n{FEATURE}");
+        let cases = [
+            (
+                main("use \"../a.gloss\""),
+                "line 1: use \"../a.gloss\". \"../a.gloss\" leaves the program's folder; a use names a file in the program's folder or below it.",
+            ),
+            (
+                main("use \"a.txt\""),
+                "line 1: use \"a.txt\". \"a.txt\" is not a program file; a use names parts of letters, digits, _ and - joined by /, ending in .gloss.",
+            ),
+            (
+                main("use \"main.gloss\""),
+                "line 1: use \"main.gloss\". a file cannot use itself.",
+            ),
+            (
+                main("use \"a.gloss\"\nuse \"a.gloss\""),
+                "line 2: use \"a.gloss\". \"a.gloss\" is already used on line 1.",
+            ),
+            (
+                main("use \"none.gloss\""),
+                "line 1: use \"none.gloss\". \"none.gloss\" not found in the program's folder.",
+            ),
+            (
+                main("use \"A.gloss\""),
+                "line 1: use \"A.gloss\". \"A.gloss\" is spelled \"a.gloss\" in the program's folder; write it exactly as the file is named.",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(messages(&text, &ok), [expected]);
+        }
+        let own = [("a.gloss", "use \"a.gloss\"\n\nfeature f\n  give 1\n")];
+        assert_eq!(
+            messages(&with(&["a.gloss"]), &own),
+            ["a.gloss line 1: use \"a.gloss\". a file cannot use itself."]
+        );
+        let missing = [("a.gloss", "use \"x/b.gloss\"\n\nfeature f\n  give 1\n")];
+        assert_eq!(
+            messages(&with(&["a.gloss"]), &missing),
+            ["a.gloss line 1: use \"x/b.gloss\". \"x/b.gloss\" not found in the program's folder."]
+        );
+    }
+
+    #[test]
+    fn the_thousand_and_first_file_is_refused() {
+        let names: Vec<String> = (0..1000).map(|i| format!("f{i}.gloss")).collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), FEATURE)).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        // main plus 999 files is 1000 files: allowed.
+        let (diags, loaded) = load("main.gloss", &with(&refs[..999]), &MemFolder::new(&files));
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(loaded.unwrap().units.len(), 1000);
+        let (diags, loaded) = load("main.gloss", &with(&refs), &MemFolder::new(&files));
+        let shown: Vec<String> = diags.iter().map(Diagnostic::render).collect();
+        let want = "line 1000: use \"f999.gloss\". this program has more than 1000 files.";
+        assert_eq!(shown, [want]);
+        assert!(loaded.is_none());
+    }
+
+    #[test]
+    fn a_long_file_is_refused_unless_it_is_a_single_file_program() {
+        let long = format!("{}\n{FEATURE}", "\n".repeat(MAX_LINES));
+        let (diags, loaded) = load("main.gloss", &long, &MemFolder::new(&[]));
+        assert!(diags.is_empty() && loaded.is_some());
+        let want = "a.gloss: this file has more than 1048575 lines, too many for a program in several files.";
+        assert_eq!(messages(&with(&["a.gloss"]), &[("a.gloss", &long)]), [want]);
+        let main = format!("use \"a.gloss\"\n{long}");
+        let want =
+            "this file has more than 1048575 lines, too many for a program in several files.";
+        assert_eq!(messages(&main, &[("a.gloss", FEATURE)]), [want]);
+    }
+
+    #[test]
+    fn a_parse_error_in_one_file_does_not_hide_another() {
+        let bad = "feature\n";
+        let folder = [("a.gloss", bad), ("b.gloss", bad), ("c.gloss", FEATURE)];
+        let shown = messages(&with(&["a.gloss", "b.gloss", "c.gloss"]), &folder);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].starts_with("a.gloss line 1: "), "{shown:?}");
+        assert!(shown[1].starts_with("b.gloss line 1: "), "{shown:?}");
+        let (_, loaded) = load("main.gloss", &with(&["a.gloss"]), &MemFolder::new(&folder));
+        assert!(loaded.is_none());
+    }
+
+    #[test]
+    fn a_main_file_error_has_no_file_prefix() {
+        let shown = messages("feature\n", &[]);
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].starts_with("line 1: "), "{shown:?}");
+    }
+
+    #[test]
+    fn an_invalid_path_is_not_read() {
+        // "A.gloss/../x" would be a Spelling or Missing if read; the path rule answers first.
+        let shown = messages(&with(&["a/../x.gloss"]), &[]);
+        assert_eq!(shown.len(), 1);
+        assert!(
+            shown[0].contains("leaves the program's folder"),
+            "{shown:?}"
+        );
     }
 }
