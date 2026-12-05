@@ -1,7 +1,7 @@
 # Gloss v0 compiler - design spec
 
 - **Date:** 2026-11-22
-- **Status:** built (milestones 1 to 9a, section 6); milestone 9b, the step viewer's terminal view, designed (section 4.13)
+- **Status:** built (milestones 1 to 9b, section 6)
 - **Context:** Implements the language defined in `spec/v0.md` (the *language spec*). This document decides *how* the compiler is built. Where the two disagree about the language, the language spec wins. Where they disagree about the implementation, this document wins.
 - **Plans:** `docs/plans/2026-11-22-compiler-m1-front-end.md` (milestone 1). Milestone 2: `docs/plans/2026-11-23-compiler-m2-codegen.md`. Milestone 3: `docs/plans/2026-11-24-compiler-m3-tables-files.md`. Milestone 4: `docs/plans/2026-11-24-compiler-m4-tests.md`. Later milestones get their own plans.
 
@@ -489,6 +489,8 @@ As built (M9a P18, R9, R11): the model's `Value` is `trace::event::Value` itself
 **Web view (D83).** Panels for source, flowchart, calls, values, condition and output; a toolbar (first, back, next, over, out, last, play and pause, speed, a step slider and a step box) and the terminal's keys. Values are nested boxes; a list is a row of cells, and a long one shows its ends with `… N more`, expanding on a click. Clicking a frame shows its values and chart. The current line and the running box scroll into view. Light and dark follow the system.
 
 **Terminal view (D83).** A status line (step N of M, the caption, play state), then source and flowchart panels, then calls with the condition, and values with the output. Below 120 columns the flowchart and values panels take turns (Tab). Keys: `→`/`n` next, `←`/`b` back, `o` over, `u` out, `g` first, `G` last, `:` and a number to jump, space to play or pause, `+`/`-` for speed, `H` `J` `K` `L` to scroll the chart, `f` to follow the running box, `?` for help, `q` to quit. The chart maps the layout's pixels to cells (9 px a column, 20 px a row), draws rectangles with `┌─┐`, decisions with pointed ends, a call's bars with `║`, and the arrows on the SVG's routes with their labels; the running box is in reverse video.
+
+As built (M9b, see section 6 "Milestone 9b"): the pixels map to cells by rank compression with minimum spans, not plain division (P16, owner-approved); a hint line fills the last row and help fills the body; below 120 columns Tab swaps the chart for values and output together; `Ctrl-C`, `Ctrl-D` and end of input also quit; SIGHUP, SIGINT and SIGTERM restore the terminal and exit 128 + N (P25, owner decision); program text is cleaned of every control, format and bidi character, and the output is held to an escape allow-list (R8); a non-UTF-8 locale is refused (R8).
 
 **Order.** M9a: the `load` values (trace backend, the trace cases); the engine and its sweep; step cases; the CLI and its refusals; the web page, its data and escaping; the JavaScript check under `node`; spec and README. M9b: raw mode and its restore; the screen grid and panels; keys and play; the text-art chart and its invariants; README.
 
@@ -1123,3 +1125,47 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-11-29-compiler-m8b-memory
 - Two amendments (A1, A2) changed the trace format mid-milestone, before the builder that needed them.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-11-30-compiler-m9a-step-web/progress.md`.
+
+### Milestone 9b (the step viewer: terminal view), finished 2026-12-05
+
+**What shipped:**
+- **`gloss step FILE --view terminal` (D77, D83).** It checks the program, replays `NAME.trace` through the shared `load_timeline` (so both views refuse in the same words), then checks the terminal and the locale, and runs a full-screen viewer on the alternate screen. It needs `stty` and a UTF-8 terminal; it runs nothing and never touches the network.
+- **The terminal seam (P1, P2).** A `Terminal` trait (save, raw, restore, size, read, write, and three signal methods) is the only thing that touches `stty` and standard input and output. `StdTerminal` drives `stty` with `raw -echo min 0 time 1`; `FakeTerminal` records every call, so every other line is tested without a terminal. `session` saves the settings, installs the signal handlers, goes raw, enters the alternate screen, runs the viewer under `catch_unwind`, then leaves the screen, restores and uninstalls on every path, writing any error text only after the restore.
+- **Signals (P25).** The crate's only `unsafe` is one `extern "C"` declaration of `signal` in `src/step/term/signals.rs`; its handler stores the signal number in an atomic. The crate is `#![deny(unsafe_code)]`, and `tests/no_unsafe.rs` fails on `unsafe` anywhere else.
+- **The screen (§4.13, D81).** A `Grid` of styled cells that every panel draws into: status line, source with the current and waiting lines, the flowchart with the running box lit, calls with the condition, values with the marked item and the output, a hint line. Goldens compare `Grid::text()` exactly at 80 by 24 and 120 by 40.
+- **The text chart (D82).** `flowchart::text` maps the SVG's layout to cells and draws boxes, decision shapes, call bars, arrow lines with merged joins, heads and words. `Checked::text_charts()` gives one `TextChart` per feature; `TextChart::lit` follows D81's running-box rule.
+- **One engine (D79, D80).** A `Player` moves over the M9a `Timeline` and `Model`; over and out come from `Timeline::over` and `Timeline::out`.
+
+**Pull requests.** M9b is 103 commits, over GitHub's limit of 100 for a rebase-merge, so it lands as two sequential PRs, rebase-merged so each commit reaches `main` on its own. Each commit was made on its own branch of at most 200 changed lines and 10 files, except four accepted overages of up to 228 lines (R2, R5, R19 and wave-b), each one unit with its tests.
+
+**Deviations from D77 to D84 and section 4.13** (plan rulings P1–P25, ledger rulings R1–R20):
+1. **Chart scale (D82, D83).** Cells come from rank compression with minimum spans (a box is its label + 3 columns and lines + 1 rows; 2 cells before a head; room for a word), not plain 9 px and 20 px division; order and topology are kept. P16, owner-approved. The hand-written golden `straight.greet` was wrong by these spans and was replaced by the blessed one after it was re-derived from the SVG (R13).
+2. **Chart glyphs (§4.13).** Start and end are plain rectangles. A decision is `╱─╲` / `< … >` / `╲─╱`, at least its label + 4 wide, with its tips on the upper middle interior row; a calling decision has `║` beside its tips. Heads are `▼▲▶◀`; line joins merge by bit mask; a word starts right of the first line cell, one row down, with n + 2 columns of room (P17, X12, R18).
+3. **Reading (D83).** Every read times out at 0.1 s; there is no blocking mode. Play adds the speed to an accumulator each timeout and steps at 10 (P3, P14). While paused the size is asked once a second, so a resize redraws (R20).
+4. **Restore extended to signals (D83).** SIGHUP, SIGINT and SIGTERM end the viewer with status 128 + N after the restore; nothing is written then except a restore-failure or internal-error line. A signal ignored on entry stays ignored; a partial install is rolled back (P25, R6, R7).
+5. **Hang-up (D83).** 50 consecutive zero-byte reads that each return in under 10 ms count as the end of input, and the viewer quits with 0 (R4).
+6. **Exits.** `q`, `Ctrl-C`, `Ctrl-D` and end of input quit with 0. A panic gives 101 and `gloss: internal error: MSG`; a replay error gives 3 and `gloss: internal error: WHY` (R14); every terminal failure prints `gloss step: cannot use the terminal (WHY)` with 3 (R17); a failed restore prints `run stty sane` and turns 0 into 3. All after the restore.
+7. **Refusals (§4.13).** The terminal is checked after the program and the trace, so both views refuse alike (P4, P23); "a terminal" means standard input and output. A new refusal, `gloss step --view terminal needs a UTF-8 terminal (VAR is VALUE)`, comes from the first set of `LC_ALL`, `LC_CTYPE` and `LANG`; with none set the viewer runs (R8).
+8. **Untrusted text (D83).** Every C0, DEL and C1 control and every format, separator and bidi character becomes `·`; a tab becomes a space. The output is held to an exact escape allow-list (`only_known_escapes`). The alternate screen also turns autowrap off, and after a wide character the cursor is placed again, so the next cell keeps its column (R8, R20). Error text written after the restore is cleaned too (R20).
+9. **Size and colour.** Below 80 by 24 only a notice is drawn and keys still work; an unknown or zero size counts as 80 by 24; a size is capped at 1000 by 500 (P5, R20). `NO_COLOR` keeps bold, dim and reverse (P7).
+10. **Layout (§4.13).** A hint line on the last row; below 120 columns Tab swaps the chart for values and output together, and at 120 or more Tab does nothing; help fills the body; the status line is `step N of M | CAPTION | STATE` (P8, P9, X21, R20).
+11. **Values and calls (D81).** The terminal has no frame selection: values show the top frame and every table; calls show `FEATURE  (line L)` and `… K more`; a long row is cut so the first marked item stays visible (P11, X5, R9).
+12. **Keys (D80, §4.13).** Beyond §4.13's list: `Ctrl-C` and `Ctrl-D` quit; the jump prompt takes at most 12 digits, Backspace and Esc; space at the last step plays from 0; speed 1 to 10, 5 at the start; `H` `J` `K` `L` scroll 8 columns or 4 rows and turn follow off; follow is on at the start and `f` turns it on; any key closes help, `q` quits from it; other keys are ignored (P12, P13, P14). A test reads the spec's key list and checks every listed key acts and every other printable key is ignored.
+13. **Round trip (D84).** The chart's scroll is view state, so after a round trip the chart may be panned differently; the sweep's round-trip check leaves the chart panel out (R16).
+14. **Tests (D84).** The chart invariant check runs over every example and every flowchart case (60 charts) and is cross-checked against the SVG of the same feature: boxes, arrows, words and box shapes (R12). Chart goldens exist per feature of each flowchart case; screen goldens gain a `help` view; the sweep adds 200 by 50 and a real `session` key script per case.
+15. **Public seam.** `FakeTerminal` is `pub` and `#[doc(hidden)]`; `cli::run_in` takes the terminal and an environment lookup; `TextChart`, `ChartBox` and `ChartArrow` are re-exported at the crate root (P1, P4, P18).
+
+**Known limits:**
+- The terminal stays raw after `kill -9` or another signal the viewer does not handle (such as SIGQUIT), after an abort (a stack overflow, a failed allocation, a double panic), after a power loss, and while the viewer is stopped (SIGSTOP, SIGTSTP); then run `stty sane`.
+- A signal that arrives while a write is stalled is seen at the next read.
+- An escape sequence split across two reads is decoded per read and may become one stray key (R15).
+- East Asian wide characters take one cell each. Every cell keeps its column, so nothing moves or escapes its row, but the next cell overwrites a wide character's right half; in a run of wide characters only the last one stays whole (P6, R20).
+- `signal()` restores a previous handler without its `sigaction` flags, which is sound only because nothing else installs one; a signal ignored on entry is briefly handled while the handler is probed (R7, X18).
+
+**Tests:** step cases 13 and trace cases 57 unchanged; new targets `term_charts` (12 chart goldens, the invariant check over 60 charts and the SVG cross-check), `term_screens` (screen goldens at 80 by 24 and 120 by 40 and a help screen), `term_sweep` (every position of every trace case at three sizes, a real session key script per case, hostile text in every channel) and `no_unsafe`. The unit tests in `src/` grew from 1457 to 1754. Each task's bugs were seen failing first.
+
+**Reviews.** The four risky tasks (the restore, the `stty` layer, signals, cleaning) had an Opus first review; every task had a review and every Important finding was fixed before the next task. The final review (Opus, over the whole milestone) found the restore, signal and untrusted-text boundaries sound: "ready after fixes", with one Important finding (a let chain that needs Rust 1.88 against `rust-version` 1.87) and twelve Minor ones, all fixed (R20) and re-reviewed.
+
+**Real terminal.** Tests never run `stty` against a terminal. The owner's check in a real terminal is recorded in the ledger.
+
+The milestone ledger is kept in `~/.gloss/ledgers/2026-12-04-compiler-m9b-step-terminal/progress.md`.
