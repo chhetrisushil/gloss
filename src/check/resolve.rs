@@ -1,6 +1,7 @@
 //! Which file a name written as `NAME of FILE` comes from (P11).
 
 use super::{Ctx, similar};
+use crate::diag::Diagnostic;
 use crate::program::key;
 
 /// What a reference names.
@@ -18,7 +19,8 @@ impl What {
         match self {
             What::Feature => "feature",
             What::Record => "record",
-            What::Table | What::FeatureOrTable => "table",
+            What::Table => "table",
+            What::FeatureOrTable => "feature or table",
         }
     }
 }
@@ -45,8 +47,15 @@ impl<'a> Ctx<'a> {
     fn reject(&mut self, line: u32, problem: String) -> Option<usize> {
         self.rejected.insert((self.current, line));
         let d = self.error(line, problem);
-        self.refused.push(d);
+        self.refuse(d);
         None
+    }
+
+    /// Keeps a refusal once, however many times a line repeats the reference.
+    fn refuse(&mut self, d: Diagnostic) {
+        if !self.refused.contains(&d) {
+            self.refused.push(d);
+        }
     }
 
     /// The unit named by `of P` from the current file, or the P11 message that refuses it.
@@ -61,9 +70,10 @@ impl<'a> Ctx<'a> {
         }
         let units = self.units;
         let main = self.main_name;
-        units
+        let index = units
             .iter()
-            .position(|u| u.path.as_deref().unwrap_or(main) == p)
+            .position(|u| u.path.as_deref().unwrap_or(main) == p);
+        Some(index.expect("the loader loads every file a use names"))
     }
 
     /// The key of the item `name` of kind `what`, found in the current file when `file` is
@@ -92,7 +102,7 @@ impl<'a> Ctx<'a> {
         if let Some(s) = similar::nearest(name, names.iter().copied()) {
             d = d.suggest(s);
         }
-        self.refused.push(d);
+        self.refuse(d);
         None
     }
 

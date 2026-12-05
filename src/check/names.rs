@@ -636,20 +636,78 @@ mod tests {
 
     #[test]
     fn a_missing_item_in_a_used_file_is_an_error() {
+        let a =
+            "record Entry\n  x as number\ntable rows of Entry in \"t.csv\"\nfeature go\n  show 1\n";
         let main = "use \"a.gloss\"\nfeature start\n  run got of a.gloss\n  set e to Entr of a.gloss with x 1\n  load rowz of a.gloss\n";
         assert_eq!(
-            files(
-                main,
-                &[(
-                    "a.gloss",
-                    &A.replace("E", "Entry").replace("t of", "rows of")
-                )]
-            ),
+            files(main, &[("a.gloss", a)]),
             [
                 "line 3: run got of a.gloss. There is no feature named got in a.gloss. Did you mean go?",
                 "line 4: set e to Entr of a.gloss with x 1. There is no record named Entr in a.gloss. Did you mean Entry?",
                 "line 5: load rowz of a.gloss. There is no table named rowz in a.gloss. Did you mean rows?",
             ]
+        );
+    }
+
+    #[test]
+    fn a_missing_bare_name_is_a_feature_or_a_table() {
+        let main = "use \"a.gloss\"\nfeature start\n  show total of a.gloss\n  show t of a.gloss\n  show totl of a.gloss\n";
+        assert_eq!(
+            in_a(main),
+            [
+                "line 3: show total of a.gloss. of FILE is not built yet.",
+                "line 4: show t of a.gloss. of FILE is not built yet.",
+                "line 5: show totl of a.gloss. There is no feature or table named totl in a.gloss. Did you mean total?",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_reference_keeps_the_name_errors_on_its_line() {
+        let main = "record R\n  n as number\ntable t of R in \"a.csv\"\ntable t of E of zz.gloss in \"b.csv\"\ntable u of E of zz.gloss in \"/abs.csv\"\nfeature start\n  show 1\n";
+        let got = files(main, &[]);
+        let at = |n: u32| {
+            got.iter()
+                .filter(|d| d.starts_with(&format!("line {n}:")))
+                .count()
+        };
+        assert_eq!((at(4), at(5)), (2, 2), "{got:?}");
+        assert!(
+            got[0].ends_with("t is already used on line 3 for a table."),
+            "{got:?}"
+        );
+        assert!(
+            got.iter()
+                .any(|d| d.contains("zz.gloss is not used by this file"))
+        );
+    }
+
+    #[test]
+    fn a_refused_reference_replaces_the_body_errors_of_its_line() {
+        let main = "feature start\n  set x to nope + total of zz.gloss\n";
+        assert_eq!(
+            files(main, &[]),
+            [
+                "line 2: set x to nope + total of zz.gloss. zz.gloss is not used by this file; add use \"zz.gloss\" at the top."
+            ]
+        );
+    }
+
+    #[test]
+    fn the_same_refusal_twice_on_a_line_is_said_once() {
+        let main = "feature start\n  set t of b.gloss to t of b.gloss\n";
+        let got = files(main, &[]);
+        assert_eq!(got.len(), 1, "{got:?}");
+    }
+
+    #[test]
+    fn a_refused_reference_names_its_file_so_the_use_is_not_unused() {
+        let main = "use \"a.gloss\"\nfeature start\n  run gox of a.gloss\n";
+        let got = in_a(main);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].contains("There is no feature named gox in a.gloss"),
+            "{got:?}"
         );
     }
 
