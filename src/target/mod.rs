@@ -4,9 +4,55 @@ pub mod elf;
 pub mod listing;
 pub mod x86_64;
 
+/// The targets `--target` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetName {
+    X86_64Linux,
+    Arm64Linux,
+    Arm64Macos,
+}
+
+impl TargetName {
+    /// The target a `--target` flag value names.
+    pub fn parse(text: &str) -> Option<TargetName> {
+        [Self::X86_64Linux, Self::Arm64Linux, Self::Arm64Macos]
+            .into_iter()
+            .find(|n| n.flag() == text)
+    }
+
+    /// The flag value that names the target.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::X86_64Linux => "x86-64-linux",
+            Self::Arm64Linux => "arm64-linux",
+            Self::Arm64Macos => "arm64-macos",
+        }
+    }
+
+    /// The name messages and listings use.
+    pub fn display(self) -> &'static str {
+        match self {
+            Self::X86_64Linux => "x86-64 Linux",
+            Self::Arm64Linux => "arm64 Linux",
+            Self::Arm64Macos => "arm64 macOS",
+        }
+    }
+
+    /// The target of a machine: arm64 Linux on arm64 Linux, else x86-64 Linux (arm64 macOS
+    /// joins in M11b).
+    pub fn host_for(os: &str, arch: &str) -> TargetName {
+        match (os, arch) {
+            ("linux", "aarch64") => Self::Arm64Linux,
+            _ => Self::X86_64Linux,
+        }
+    }
+}
+
 /// A machine the compiler can produce an executable for.
 pub trait Target {
     fn name(&self) -> &'static str;
+    /// How an instruction writes the stack slot at `offset` from the frame pointer.
+    fn place(&self, offset: i64) -> String;
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String>;
     fn listing(&self, m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String>;
 }
@@ -16,6 +62,14 @@ struct X86_64Linux;
 impl Target for X86_64Linux {
     fn name(&self) -> &'static str {
         "x86-64 Linux"
+    }
+
+    fn place(&self, offset: i64) -> String {
+        if offset < 0 {
+            format!("[rbp-{}]", -offset)
+        } else {
+            format!("[rbp+{offset}]")
+        }
     }
 
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String> {
@@ -31,9 +85,69 @@ pub fn x86_64_linux() -> Box<dyn Target> {
     Box::new(X86_64Linux)
 }
 
+/// The target a name stands for, or why gloss cannot build for it yet.
+pub fn for_name(name: TargetName) -> Result<Box<dyn Target>, String> {
+    match name {
+        TargetName::X86_64Linux => Ok(x86_64_linux()),
+        TargetName::Arm64Linux => Err("gloss cannot build for arm64 Linux yet".into()),
+        TargetName::Arm64Macos => Err("gloss cannot build for arm64 macOS yet".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::x86_64_linux;
+    use super::{TargetName, x86_64_linux};
+
+    #[test]
+    fn target_names_parse_and_print() {
+        let all = [
+            (TargetName::X86_64Linux, "x86-64-linux", "x86-64 Linux"),
+            (TargetName::Arm64Linux, "arm64-linux", "arm64 Linux"),
+            (TargetName::Arm64Macos, "arm64-macos", "arm64 macOS"),
+        ];
+        for (name, flag, display) in all {
+            assert_eq!(TargetName::parse(flag), Some(name));
+            assert_eq!((name.flag(), name.display()), (flag, display));
+        }
+        assert_eq!(TargetName::parse("arm64"), None);
+        assert_eq!(TargetName::parse(""), None);
+    }
+
+    #[test]
+    fn the_host_target_is_arm64_linux_only_on_arm64_linux() {
+        assert_eq!(
+            TargetName::host_for("linux", "aarch64"),
+            TargetName::Arm64Linux
+        );
+        assert_eq!(
+            TargetName::host_for("linux", "x86_64"),
+            TargetName::X86_64Linux
+        );
+        assert_eq!(
+            TargetName::host_for("macos", "aarch64"),
+            TargetName::X86_64Linux
+        );
+    }
+
+    #[test]
+    fn places_are_written_as_the_target_writes_them() {
+        assert_eq!(x86_64_linux().place(-8), "[rbp-8]");
+        assert_eq!(x86_64_linux().place(16), "[rbp+16]");
+    }
+
+    #[test]
+    fn only_x86_64_linux_builds_for_now() {
+        assert!(super::for_name(TargetName::X86_64Linux).is_ok());
+        let err = |n| super::for_name(n).err();
+        assert_eq!(
+            err(TargetName::Arm64Linux).as_deref(),
+            Some("gloss cannot build for arm64 Linux yet")
+        );
+        assert_eq!(
+            err(TargetName::Arm64Macos).as_deref(),
+            Some("gloss cannot build for arm64 macOS yet")
+        );
+    }
 
     #[test]
     fn the_x86_64_linux_target_is_named() {

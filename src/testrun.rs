@@ -19,6 +19,12 @@ pub(crate) fn host_can_run(os: &str, arch: &str) -> bool {
     os == "linux" && arch == "x86_64"
 }
 
+/// Whether a host with this operating system and processor runs the executables built for
+/// `target`: only a Linux host runs its own target's.
+pub fn host_runs(os: &str, arch: &str, target: crate::target::TargetName) -> bool {
+    os == "linux" && crate::target::TargetName::host_for(os, arch) == target
+}
+
 /// A fresh private folder (mode 0700) under the system temporary folder, removed on drop.
 pub struct PrivateDir {
     path: PathBuf,
