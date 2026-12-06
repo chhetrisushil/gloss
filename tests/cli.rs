@@ -260,6 +260,62 @@ fn format_write_failure_keeps_original_and_reports_os_error() {
     assert_eq!(names, ["fmtro.gloss"]);
 }
 
+fn leftover_files(p: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(p.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn an_unknown_target_is_refused() {
+    let p = temp_file("badtarget", "feature start\n  show 1\n");
+    let before = leftover_files(&p);
+    for command in ["build", "test", "trace", "explain"] {
+        let (code, out, err) = gloss(&[command, p.to_str().unwrap(), "--target", "arm64"]);
+        assert_eq!((code, out.as_str()), (3, ""), "{command}");
+        assert_eq!(
+            err,
+            "unknown target \"arm64\"; use x86-64-linux, arm64-linux or arm64-macos\n"
+        );
+    }
+    assert_eq!(leftover_files(&p), before);
+}
+
+#[test]
+fn arm64_macos_is_refused_until_m11b() {
+    let p = temp_file("macos", "feature start\n  show 1\n");
+    let before = leftover_files(&p);
+    let (code, out, err) = gloss(&["build", p.to_str().unwrap(), "--target", "arm64-macos"]);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert_eq!(err, "gloss cannot build for arm64 macOS yet\n");
+    assert_eq!(leftover_files(&p), before);
+}
+
+#[test]
+fn arm64_linux_is_refused_until_its_backend_lands() {
+    let p = temp_file("arm", "feature start\n  show 1\n");
+    let before = leftover_files(&p);
+    for command in ["build", "explain"] {
+        let (code, out, err) = gloss(&[command, p.to_str().unwrap(), "--target", "arm64-linux"]);
+        assert_eq!((code, out.as_str()), (3, ""), "{command}");
+        assert_eq!(err, "gloss cannot build for arm64 Linux yet\n", "{command}");
+    }
+    assert_eq!(leftover_files(&p), before);
+}
+
+#[test]
+fn explain_names_the_target() {
+    let p = temp_file("named", "feature start\n  show 1\n");
+    let (code, default, _) = gloss(&["explain", p.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(default.starts_with("Explain named.gloss for x86-64 Linux\n"));
+    let args = ["explain", p.to_str().unwrap(), "--target", "x86-64-linux"];
+    assert_eq!(gloss(&args), (0, default, String::new()));
+}
+
 #[test]
 fn extra_arguments_print_the_usage() {
     let p = temp_file("extra", "feature start\n  show 1\n");
