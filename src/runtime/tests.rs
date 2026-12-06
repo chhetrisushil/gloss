@@ -1468,6 +1468,11 @@ fn the_trace_backend_swaps_only_its_replaced_routines() {
     assert_eq!(routines_for(Backend::Trace), expected);
 }
 
+/// `fail_begin` and `ask` of a trace build of one file, as they were at the base of task 2
+/// (the instructions printed with `{:?}`).
+const SINGLE_FAIL_BEGIN: &str = "[Enter(0), Const(A, 0), AddressOf(B, Global(TraceState)), Store { base: B, offset: 0, from: A }, AddressOf(A, Global(TraceState)), Load { to: A, base: A, offset: 16 }, Const(B, 0), Compare, JumpIf(Eq, Label(1)), AddressOf(A, Text(81)), Push(A), Call(\"out_text\"), Const(A, 0), AddressOf(B, Global(TraceState)), Store { base: B, offset: 16, from: A }, Mark(Label(1)), AddressOf(A, Text(78)), Push(A), Call(\"out_text\"), LoadArg(A, 1), Push(A), Call(\"json_int\"), AddressOf(A, Text(79)), Push(A), Call(\"out_text\"), LoadArg(A, 2), Push(A), Call(\"json_int\"), AddressOf(A, Text(80)), Push(A), Call(\"out_text\"), Const(A, 1), AddressOf(B, Global(TraceState)), Store { base: B, offset: 8, from: A }, Const(A, 1), AddressOf(B, Global(TraceState)), Store { base: B, offset: 0, from: A }, Const(A, 0), Return]";
+const SINGLE_ASK: &str = "[Enter(0), Const(A, 0), AddressOf(B, Global(TraceState)), Store { base: B, offset: 0, from: A }, AddressOf(A, Text(78)), Push(A), Call(\"out_text\"), LoadArg(A, 2), Push(A), Call(\"json_int\"), AddressOf(A, Text(82)), Push(A), Call(\"out_text\"), Const(A, 1), AddressOf(B, Global(TraceState)), Store { base: B, offset: 0, from: A }, LoadArg(A, 1), Push(A), Call(\"out_text\"), Const(A, 0), AddressOf(B, Global(TraceState)), Store { base: B, offset: 0, from: A }, AddressOf(A, Text(81)), Push(A), Call(\"out_text\"), Call(\"flush\"), LoadArg(A, 2), Push(A), Call(\"ask_read\"), Return, Const(A, 0), Return]";
+
 #[test]
 fn single_file_trace_routines_are_unchanged() {
     use super::trace_backend;
@@ -1487,28 +1492,77 @@ fn single_file_trace_routines_are_unchanged() {
             "ask"
         ]
     );
-    let fail_begin = trace_backend::routines().remove(4);
-    assert_eq!(fail_begin.params, 2);
-    // `fail_begin` of one file writes the line argument as it is: no mask, no source.
-    let text = format!("{:?}", fail_begin.body);
-    assert!(
-        !text.contains("trace_source") && !text.contains("1048575"),
-        "{text}"
+    assert_eq!(
+        format!("{:?}", trace_backend::fail_begin(false).body),
+        SINGLE_FAIL_BEGIN
     );
-    let ask = trace_backend::routines().remove(6);
-    assert!(!format!("{:?}", ask.body).contains("trace_source"));
+    assert_eq!(format!("{:?}", trace_backend::ask(false).body), SINGLE_ASK);
+    // A one-file trace program that asks and fails: its whole routine list, and the two
+    // routines it carries are the single-file ones.
     let (_, checked) = crate::check_files(
         "main.gloss",
-        "feature start\n  show 1\n",
+        "feature start\n  ask \"x\" into a\n  set n to 0\n  show 1 / n\n",
         &crate::program::folder::MemFolder::new(&[]),
     );
     let checked = checked.expect("checks clean");
     let m = crate::lower::lower_trace_units(&checked.loaded, &checked.types).unwrap();
-    for f in &m.functions {
-        assert!(
-            f.name != "trace_source" && f.name != "err_file",
-            "{}",
-            f.name
+    let got: Vec<&str> = m.functions.iter().map(|f| f.name.as_str()).collect();
+    let names = [
+        "f_start",
+        "_start",
+        "tables_init",
+        "flush",
+        "write_all",
+        "fail_piece",
+        "out_bytes",
+        "json_bytes",
+        "buf_bytes",
+        "carry_emit",
+        "write_loop",
+        "stack_init",
+        "stack_limit",
+        "heap_init",
+        "fail_end",
+        "out_text",
+        "err_text",
+        "fail_begin",
+        "json_int",
+        "number_format",
+        "out_number",
+        "json_value",
+        "list_push",
+        "free",
+        "alloc",
+        "fail_memory",
+        "json_scalar",
+        "json_text",
+        "work_pop",
+        "list_new",
+        "release",
+        "ask",
+        "ask_read",
+        "grow_text",
+        "drop_text",
+        "in_fill",
+    ];
+    assert_eq!(got, names);
+    for (name, want) in [("fail_begin", SINGLE_FAIL_BEGIN), ("ask", SINGLE_ASK)] {
+        let f = m.functions.iter().find(|f| f.name == name).unwrap();
+        // A module renumbers the texts the routine names, so compare without the numbers.
+        let blind = |t: String| {
+            let mut out = String::new();
+            let mut rest = t.as_str();
+            while let Some(at) = rest.find("Text(") {
+                out.push_str(&rest[..at + 5]);
+                let end = rest[at..].find(')').unwrap() + at;
+                rest = &rest[end..];
+            }
+            out + rest
+        };
+        assert_eq!(
+            blind(format!("{:?}", f.body)),
+            blind(want.to_string()),
+            "{name}"
         );
     }
 }
