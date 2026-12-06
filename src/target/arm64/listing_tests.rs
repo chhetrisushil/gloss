@@ -4,6 +4,7 @@ use super::inst::{A, R, text};
 use super::listing::*;
 use super::program::{Assembled, Assembly, assemble};
 use crate::ir::{Cond, Function, Inst, Label, Module, Reg};
+use crate::target::Sym;
 use crate::target::listing::{Item, Ref};
 
 fn module(src: &str) -> Module {
@@ -219,5 +220,56 @@ fn only_the_frame_pointer_and_memory_forms_have_refs() {
             vec![Ref::Slot(1)],
             vec![]
         ]
+    );
+}
+
+#[test]
+fn a_text_address_is_commented_on_its_add_and_not_its_adrp() {
+    let got = memory_refs(
+        0,
+        0,
+        vec![
+            A::Adrp(R::X(0), Sym::Text(3)),
+            A::AddLo(R::X(0), R::X(0), Sym::Text(3)),
+            A::Adrp(R::X(0), Sym::Desc(3)),
+            A::AddLo(R::X(0), R::X(0), Sym::Desc(3)),
+        ],
+    );
+    assert_eq!(got, vec![vec![], vec![Ref::Text(3)], vec![], vec![]]);
+}
+
+#[test]
+fn a_system_call_names_the_number_in_x8() {
+    let m = module("feature start\n  show 1\n");
+    let routines = listing(&assemble(&m).unwrap(), &m).unwrap();
+    let svcs: Vec<&Vec<Ref>> = routines
+        .iter()
+        .flat_map(|r| &r.items)
+        .filter_map(|i| match i {
+            Item::Inst { text, refs } if text == "svc #0x0" => Some(refs),
+            _ => None,
+        })
+        .collect();
+    assert!(!svcs.is_empty());
+    assert!(
+        svcs.iter()
+            .all(|r| matches!(r.as_slice(), [Ref::System(_)]))
+    );
+    assert!(svcs.contains(&&vec![Ref::System("write")]));
+    assert!(svcs.contains(&&vec![Ref::System("exit_group")]));
+}
+
+#[test]
+fn a_system_call_without_a_known_number_is_an_error() {
+    let a = Assembly {
+        routines: vec![Assembled {
+            name: "f".to_string(),
+            code: vec![A::Label("f".to_string()), A::Svc],
+        }],
+    };
+    assert!(
+        listing(&a, &empty(vec![]))
+            .unwrap_err()
+            .contains("has no name")
     );
 }

@@ -752,6 +752,44 @@ mod tests {
     }
 
     #[test]
+    fn the_arm64_listing_has_every_routine_and_instruction_the_executable_encodes() {
+        use crate::target::TargetName;
+        use crate::target::arm64::inst::{A, text};
+        let mut dirs = programs("examples");
+        dirs.extend(programs("tests/explain_cases"));
+        for (path, source) in dirs {
+            let (diags, checked) = crate::check_program(&source);
+            let checked = checked.unwrap_or_else(|| panic!("{path}: {diags:?}"));
+            let out = checked
+                .explanation_for("x.gloss", TargetName::Arm64Linux)
+                .expect("explains");
+            let module = crate::lower::lower(checked.program(), &checked.types, checked.src())
+                .expect("lowers");
+            let want: Vec<(String, Vec<String>)> = crate::target::arm64::program::assemble(&module)
+                .expect("assembles")
+                .routines
+                .into_iter()
+                .map(|r| {
+                    let texts = r
+                        .code
+                        .iter()
+                        .filter(|x| !matches!(x, A::Label(_) | A::Comment(_)))
+                        .map(text)
+                        .collect();
+                    (r.name, texts)
+                })
+                .collect();
+            let got = printed(&out);
+            let names =
+                |v: &[(String, Vec<String>)]| v.iter().map(|r| r.0.clone()).collect::<Vec<_>>();
+            assert_eq!(names(&got), names(&want), "{path}");
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g.1, w.1, "{path}: routine {}", g.0);
+            }
+        }
+    }
+
+    #[test]
     fn a_comment_is_cut_at_its_semicolon_even_when_it_quotes_one() {
         let line = "    mov [rbp-8], rax                ; \"a; b\"";
         assert_eq!(without_comment(line), "    mov [rbp-8], rax");
