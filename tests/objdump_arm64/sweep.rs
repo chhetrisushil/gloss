@@ -67,6 +67,12 @@ pub fn required() -> Vec<A> {
         A::MovZ(R::X(8), 437, 0),
         A::MovN(R::X(4), 0, 0),
         A::LdrPost(R::X(2), sp, 16),
+        A::MovN(R::X(4), 0, 0),
+        A::MovSp(R::X(1), sp),
+        A::AddsI(R::Xzr, x0, 0xfff),
+        A::Ldr(x0, sp, 0),
+        A::SubI(sp, sp, 16),
+        A::AddI(sp, sp, 16),
         A::Svc,
     ]
 }
