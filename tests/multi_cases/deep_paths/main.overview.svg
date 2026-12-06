@@ -2,7 +2,7 @@
 <title>main.gloss: overview</title>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
 <rect width="100%" height="100%" fill="white"/>
-<rect x="16" y="16" width="101" height="76" fill="none" stroke="black"/>
+<rect x="16" y="16" width="106" height="76" fill="none" stroke="black"/>
 <text x="24" y="33">main.gloss</text>
 <rect x="32" y="40" width="69" height="36" fill="white" stroke="black"/>
 <text x="44" y="63">start</text>
@@ -10,11 +10,11 @@
 <text x="24" y="125">a/top.gloss</text>
 <rect x="32" y="132" width="87" height="36" fill="white" stroke="black"/>
 <text x="44" y="155">through</text>
-<rect x="16" y="200" width="110" height="76" fill="none" stroke="black"/>
+<rect x="16" y="200" width="115" height="76" fill="none" stroke="black"/>
 <text x="24" y="217">a/b/c.gloss</text>
 <rect x="32" y="224" width="78" height="36" fill="white" stroke="black"/>
 <text x="44" y="247">bottom</text>
 <polyline points="101,58 159,58 159,150 119,150" fill="none" stroke="black" marker-end="url(#arrow)"/>
-<polyline points="101,58 175,58 175,242 110,242" fill="none" stroke="black" marker-end="url(#arrow)"/>
-<polyline points="119,150 191,150 191,242 110,242" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="101,58 175,58 175,239 110,239" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="119,150 191,150 191,245 110,245" fill="none" stroke="black" marker-end="url(#arrow)"/>
 </svg>

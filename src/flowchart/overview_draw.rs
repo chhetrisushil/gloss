@@ -12,6 +12,8 @@ const BAND: i32 = 24;
 const LANE_GAP: i32 = 24;
 /// The distance between two lanes.
 const LANE_STEP: i32 = 16;
+/// How far apart two arrows into one box end.
+const ARRIVAL_GAP: i32 = 6;
 /// How far apart a self-call's two ends are.
 const SELF_GAP: i32 = 6;
 
@@ -43,10 +45,12 @@ pub(super) fn place(o: &Overview) -> Placed {
             by += h + MARGIN;
         }
         let h = by - y + if sizes.is_empty() { MARGIN } else { 0 };
+        // The label is drawn 8 pixels in and takes 9 a character, as a box's text does.
+        let label = 9 * f.label.chars().count() as i32 + 16;
         frames.push(Rect {
             x: MARGIN,
             y,
-            w: widest + 2 * MARGIN,
+            w: (widest + 2 * MARGIN).max(label),
             h,
         });
         y += h + MARGIN;
@@ -56,10 +60,16 @@ pub(super) fn place(o: &Overview) -> Placed {
         .map(|(k, &(from, to))| {
             let lane = right + LANE_GAP + LANE_STEP * k as i32;
             let (a, b) = (boxes[from], boxes[to]);
-            let (ya, yb) = if from == to {
-                (a.y + a.h / 2 - SELF_GAP / 2, a.y + a.h / 2 + SELF_GAP / 2)
+            // The arrows into one callee arrive 6 pixels apart, in lane order, centred on its side.
+            let into: Vec<usize> = (0..o.arrows.len())
+                .filter(|&j| o.arrows[j].1 == to)
+                .collect();
+            let rank = into.iter().position(|&j| j == k).unwrap_or(0) as i32;
+            let yb = b.y + b.h / 2 + ARRIVAL_GAP * rank - ARRIVAL_GAP * (into.len() as i32 - 1) / 2;
+            let ya = if from == to {
+                yb - SELF_GAP
             } else {
-                (a.y + a.h / 2, b.y + b.h / 2)
+                a.y + a.h / 2
             };
             vec![(a.x + a.w, ya), (lane, ya), (lane, yb), (b.x + b.w, yb)]
         })
@@ -206,6 +216,41 @@ mod tests {
             assert_eq!(pair[1].y, pair[0].y + pair[0].h + MARGIN);
         }
         assert!(p.size.1 >= p.frames[2].y + p.frames[2].h + MARGIN);
+    }
+
+    #[test]
+    fn overview_frame_is_as_wide_as_its_label() {
+        let o = Overview {
+            frames: vec![
+                frame("util/math_helpers.gloss", &["go"]),
+                frame("models.gloss", &[]),
+            ],
+            arrows: vec![(0, 0)],
+        };
+        let p = place(&o);
+        // Nine pixels a character and eight on each side, as for a box's label.
+        for (f, r) in o.frames.iter().zip(&p.frames) {
+            let label = 9 * f.label.chars().count() as i32 + 16;
+            assert!(r.w >= label, "{r:?} for {}", f.label);
+        }
+        let right = p.frames.iter().map(|f| f.x + f.w).max().unwrap();
+        assert_eq!(p.routes[0][1].0, right + 24, "{:?}", p.routes);
+    }
+
+    #[test]
+    fn overview_arrows_into_one_callee_arrive_six_pixels_apart() {
+        let mut o = three_files();
+        o.arrows = vec![(0, 2), (1, 2), (3, 2)];
+        let p = place(&o);
+        let ends: Vec<(i32, i32)> = p.routes.iter().map(|r| r[3]).collect();
+        let b = p.boxes[2];
+        assert!(ends.iter().all(|e| e.0 == b.x + b.w), "{ends:?}");
+        let ys: Vec<i32> = ends.iter().map(|e| e.1).collect();
+        let mid = b.y + b.h / 2;
+        assert_eq!(ys, [mid - 6, mid, mid + 6], "{ends:?}");
+        // A lone arrival still ends at the middle of the callee's side.
+        let one = place(&three_files());
+        assert_eq!(one.routes[0][3].1, one.boxes[1].y + one.boxes[1].h / 2);
     }
 
     #[test]
