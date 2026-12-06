@@ -38,26 +38,65 @@ const IMM12: [u16; 4] = [0, 1, 0xfff, 0x123];
 /// The registers that are not `sp` and not `xzr`, for forms an alias would change.
 const PLAIN: [R; 4] = [R::X(0), R::X(9), R::X(17), R::X(30)];
 
-/// The sweep, and how many candidate forms the encoder refuses (they are left out, and the
-/// encoder's unit tests pin each refusal).
-pub fn sweep() -> (Vec<A>, usize) {
-    let all = candidates();
-    let total = all.len();
-    let keep: Vec<A> = all
-        .into_iter()
-        .filter(|a| match a {
+/// The forms the lowering needs (rulings P6 to P9), written as the lowering writes them. Each
+/// must encode and be in the sweep.
+pub fn required() -> Vec<A> {
+    let (sp, fp, lr, x0) = (R::Sp, R::X(29), R::X(30), R::X(0));
+    vec![
+        A::AddLo(x0, x0, Sym::Text(3)),
+        A::Adrp(x0, Sym::Text(3)),
+        A::MovSp(fp, sp),
+        A::MovSp(sp, fp),
+        A::StrPre(x0, sp, -16),
+        A::LdrPost(x0, sp, 16),
+        A::StpPre(fp, lr, sp, -16),
+        A::LdpPost(fp, lr, sp, 16),
+        A::SubI(sp, sp, 48),
+        A::AddI(sp, sp, 32),
+        A::Ldr(x0, fp, -8),
+        A::Str(x0, fp, -8),
+        A::Ldr(x0, fp, 16),
+        A::Str(x0, fp, 16),
+    ]
+}
+
+/// The sweep, and the candidate forms the encoder refuses with its error (they are left out;
+/// the test pins how many there are of each kind).
+pub fn sweep() -> (Vec<A>, Vec<(A, String)>) {
+    let (mut keep, mut refused) = (Vec::new(), Vec::new());
+    for a in candidates() {
+        let branch_or_marker = matches!(
+            a,
             A::Label(_)
-            | A::Comment(_)
-            | A::B(_)
-            | A::Bl(_)
-            | A::Bcc(..)
-            | A::Cbz(..)
-            | A::Cbnz(..) => true,
-            _ => encode(std::slice::from_ref(a)).is_ok(),
-        })
-        .collect();
-    let rejected = total - keep.len();
-    (keep, rejected)
+                | A::Comment(_)
+                | A::B(_)
+                | A::Bl(_)
+                | A::Bcc(..)
+                | A::Cbz(..)
+                | A::Cbnz(..)
+        );
+        match encode(std::slice::from_ref(&a)) {
+            Err(e) if !branch_or_marker => refused.push((a, e)),
+            _ => keep.push(a),
+        }
+    }
+    (keep, refused)
+}
+
+/// The kind of a refusal: `sp` in `AddLo`, a base that is also a transfer register, an
+/// offset out of range, or `xzr`/`sp` where the field cannot name it.
+pub fn kind(a: &A, err: &str) -> &'static str {
+    if matches!(a, A::AddLo(R::Sp, ..) | A::AddLo(_, R::Sp, _)) {
+        "addlo names sp"
+    } else if err.contains("transfer register") {
+        "writeback base is a transfer register"
+    } else if err.contains("offset") {
+        "offset out of range"
+    } else if err.contains("xzr") || err.contains("sp") {
+        "xzr or sp misuse"
+    } else {
+        "other"
+    }
 }
 
 fn candidates() -> Vec<A> {
@@ -130,6 +169,7 @@ fn candidates() -> Vec<A> {
     for &d in &WITH_SP {
         xs.extend(WITH_SP.iter().map(|&s| A::MovSp(d, s)));
     }
+    xs.extend(required());
     xs.extend([A::Blr(R::X(8)), A::Blr(R::X(30)), A::Ret, A::Svc]);
     xs.push(A::Label("back".into()));
     xs.push(A::Ret);

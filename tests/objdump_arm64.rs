@@ -16,8 +16,9 @@ use std::process::Command;
 
 /// The command prefix that reaches an arm64 Linux machine with objdump.
 fn arm64_runner() -> Option<Vec<String>> {
-    if let Ok(r) = std::env::var("GLOSS_RUNNER_ARM64") {
-        return Some(r.split(' ').map(String::from).collect());
+    match std::env::var("GLOSS_RUNNER_ARM64") {
+        Ok(r) if !r.is_empty() => return Some(r.split(' ').map(String::from).collect()),
+        _ => {}
     }
     if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         return Some(vec![]);
@@ -27,6 +28,44 @@ fn arm64_runner() -> Option<Vec<String>> {
         .lines()
         .any(|l| l.starts_with("gloss-arm64"));
     has.then(|| vec!["orb".into(), "-m".into(), "gloss-arm64".into()])
+}
+
+/// What the encoder refuses among the sweep's candidates, by kind. A change in what is
+/// refused changes these counts, so it cannot pass unnoticed.
+const REFUSALS: [(&str, usize); 4] = [
+    ("addlo names sp", 12),
+    ("writeback base is a transfer register", 145),
+    ("offset out of range", 72),
+    ("xzr or sp misuse", 400),
+];
+
+fn assert_refusals_pinned(refused: &[(gloss::target::arm64::inst::A, String)]) {
+    let got: Vec<(&str, usize)> = REFUSALS
+        .iter()
+        .map(|(k, _)| {
+            let n = refused
+                .iter()
+                .filter(|(a, e)| sweep::kind(a, e) == *k)
+                .count();
+            (*k, n)
+        })
+        .collect();
+    assert_eq!(got, REFUSALS.to_vec(), "refusals by kind");
+    assert_eq!(refused.len(), 629, "all refusals");
+}
+
+#[test]
+fn the_forms_the_lowering_needs_encode_and_are_swept_and_the_refusals_are_pinned() {
+    let (xs, refused) = sweep::sweep();
+    for a in sweep::required() {
+        gloss::target::arm64::encode::encode(std::slice::from_ref(&a))
+            .unwrap_or_else(|e| panic!("{a:?} must encode: {e}"));
+        assert!(
+            xs.contains(&a),
+            "required form missing from the sweep: {a:?}"
+        );
+    }
+    assert_refusals_pinned(&refused);
 }
 
 #[test]
@@ -40,7 +79,8 @@ fn objdump_agrees_with_the_encoder_on_every_arm64_instruction() {
             "GLOSS_OBJDUMP=1 asks for the check, but there is no arm64 Linux runner (set GLOSS_RUNNER_ARM64)"
         );
     };
-    let (xs, rejected) = sweep::sweep();
+    let (xs, refused) = sweep::sweep();
+    let rejected = refused.len();
     let mut seen = [0usize; cmp::VARIANTS];
     for x in &xs {
         seen[cmp::index(x)] += 1;
