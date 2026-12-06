@@ -1144,15 +1144,29 @@ fn nothing_says_the_visual_commands_refuse_several_files() {
     files_under(&root.join("spec"), &mut files);
     files_under(&root.join("src"), &mut files);
     assert!(files.len() > 50, "too few files seen: {}", files.len());
+    // Lower-case needles, so a paraphrase in other capitals is caught too.
+    let needles = [
+        "does not handle programs in several files",
+        "until m10b",
+        "refuses a program of several files",
+        "refuse a program of several files",
+        "refuses programs of several files",
+        "refuse programs of several files",
+    ];
     for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text.to_lowercase(),
+            // A file that is not text cannot say it.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(e) => panic!("{} cannot be read: {e}", file.display()),
         };
-        assert!(
-            !text.contains("does not handle programs in several files"),
-            "{} still says a visual command refuses several files",
-            file.display()
-        );
+        for needle in needles {
+            assert!(
+                !text.contains(needle),
+                "{} still says a visual command refuses several files ({needle:?})",
+                file.display()
+            );
+        }
     }
 }
 
@@ -1160,6 +1174,9 @@ fn nothing_says_the_visual_commands_refuse_several_files() {
 fn the_spec_quotes_the_step_messages_about_several_files() {
     let cli = include_str!("../src/cli.rs");
     let build = include_str!("../src/step/build.rs");
+    let viewer = include_str!("../src/step/term/viewer.rs");
+    let view_js = include_str!("../src/step/web/view.js");
+    let lib = include_str!("../src/lib.rs");
     for (quoted, in_code, code) in [
         (
             "main.trace is older than reports.gloss; run gloss trace main.gloss again",
@@ -1171,11 +1188,21 @@ fn the_spec_quotes_the_step_messages_about_several_files() {
             "line {line} is not in {place}",
             build,
         ),
+        ("line L is not in the program", "\"the program\"", build),
         (
-            "line L is not in the program",
-            "unwrap_or(\"the program\")",
+            "the program has no file PATH",
+            "the program has no file {}",
             build,
         ),
+        (
+            "main.trace line N does not fit main.gloss (",
+            "line {} does not fit {name} ({})",
+            cli,
+        ),
+        ("`source PATH`", "\"source {}\"", viewer),
+        ("`Source PATH`", "\"Source \" + files[unit].path", view_js),
+        ("`main.overview.svg`", "\"overview\"", lib),
+        ("`main.overview-of-files.svg`", "\"overview-of-files\"", lib),
     ] {
         assert!(
             SPEC.contains(quoted),
