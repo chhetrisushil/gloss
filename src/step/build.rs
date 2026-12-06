@@ -28,26 +28,31 @@ fn list_key(at: &Loc) -> ListKey {
 }
 
 /// The loops of the program by their line: the last line of the body, and the list walked.
-type Loops<'p> = HashMap<u32, (u32, Option<&'p Expr>)>;
+type Loops<'p> = HashMap<(usize, u32), (u32, Option<&'p Expr>)>;
 
-fn collect_loops<'p>(stmts: &'p [Stmt], into: &mut Loops<'p>) {
+fn collect_loops<'p>(unit: usize, stmts: &'p [Stmt], into: &mut Loops<'p>) {
     for s in stmts {
         match &s.kind {
             StmtKind::ForEachIn { list, body, .. } => {
-                into.insert(s.line, (body_last_line(body).max(s.line), Some(list)));
-                collect_loops(body, into);
+                into.insert(
+                    (unit, s.line),
+                    (body_last_line(body).max(s.line), Some(list)),
+                );
+                collect_loops(unit, body, into);
             }
             StmtKind::ForEachRange { body, .. } => {
-                into.insert(s.line, (body_last_line(body).max(s.line), None));
-                collect_loops(body, into);
+                into.insert((unit, s.line), (body_last_line(body).max(s.line), None));
+                collect_loops(unit, body, into);
             }
-            StmtKind::RepeatWhile { body, .. } => collect_loops(body, into),
+            StmtKind::RepeatWhile { body, .. } => collect_loops(unit, body, into),
             StmtKind::If {
                 branches,
                 otherwise,
             } => {
                 let bodies = branches.iter().map(|(_, b)| b);
-                bodies.chain(otherwise).for_each(|b| collect_loops(b, into));
+                bodies
+                    .chain(otherwise)
+                    .for_each(|b| collect_loops(unit, b, into));
             }
             _ => {}
         }
@@ -93,19 +98,50 @@ fn spine(e: &Expr) -> Option<(String, Vec<Option<String>>)> {
     Some((name, steps))
 }
 
+/// One file of the program: `path` is none for the main file.
+pub(super) struct Part<'a> {
+    pub path: Option<&'a str>,
+    pub program: &'a Program,
+    pub written: &'a Source,
+}
+
+/// The name a trace event gives `name` of a file: bare in the main file.
+fn shown(path: Option<&str>, name: &str) -> String {
+    path.map_or(name.to_string(), |p| format!("{name} of {p}"))
+}
+
+/// The lines of a file as written. The empty piece after a final newline is not a line.
+fn written_lines(source: &Source) -> Vec<String> {
+    let count = source.line_count();
+    let last = if source.line(count).is_empty() {
+        count - 1
+    } else {
+        count
+    };
+    (1..=last).map(|n| source.line(n).to_string()).collect()
+}
+
 pub(super) fn build(
-    program: &Program,
-    source: &Source,
+    parts: &[Part],
+    _main_name: &str,
+    narrator: Narrator,
     trace: &str,
 ) -> Result<Timeline, StepError> {
-    let features: Vec<FeatureInfo> = program
-        .features()
-        .map(|f| FeatureInfo {
-            name: f.name.clone(),
-            line: f.line,
+    let features: Vec<FeatureInfo> = parts
+        .iter()
+        .enumerate()
+        .flat_map(|(unit, p)| {
+            p.program.features().map(move |f| FeatureInfo {
+                name: shown(p.path, &f.name),
+                line: f.line,
+                unit,
+            })
         })
         .collect();
-    let tables: Vec<String> = program.tables().map(|t| t.name.clone()).collect();
+    let tables: Vec<String> = parts
+        .iter()
+        .flat_map(|p| p.program.tables().map(|t| shown(p.path, &t.name)))
+        .collect();
     let Some(start) = features.iter().find(|f| f.name == "start") else {
         return Err(StepError {
             line: 0,
@@ -113,25 +149,25 @@ pub(super) fn build(
             why: "the program has no feature start".to_string(),
         });
     };
-    // The empty piece after a final newline is not a line of the program.
-    let count = source.line_count();
-    let last_line = if source.line(count).is_empty() {
-        count - 1
-    } else {
-        count
-    };
+    let mut lines: Vec<Vec<String>> = parts.iter().map(|p| written_lines(p.written)).collect();
     let mut loops = Loops::new();
-    program
-        .features()
-        .for_each(|f| collect_loops(&f.body, &mut loops));
+    for (unit, p) in parts.iter().enumerate() {
+        let each = p.program.features();
+        each.for_each(|f| collect_loops(unit, &f.body, &mut loops));
+    }
     let mut builder = Builder {
         model: Model::new(start.line, &tables),
-        narrator: Narrator::new(program),
+        narrator,
         features: &features,
         loops,
         open: vec![vec![]],
         by_list: HashMap::new(),
-        last_line,
+        files: parts
+            .iter()
+            .zip(&lines)
+            .map(|(p, l)| (p.path, l.len() as u32))
+            .collect(),
+        unit: 0,
         at: 0,
     };
     let mut steps = vec![];
@@ -139,14 +175,17 @@ pub(super) fn build(
         builder.at = i + 1;
         steps.push(builder.step(raw)?);
     }
-    let source = (1..=last_line)
-        .map(|n| source.line(n).to_string())
+    let used = parts[1..]
+        .iter()
+        .zip(lines.split_off(1))
+        .map(|(p, l)| (p.path.unwrap_or_default().to_string(), l))
         .collect();
     Ok(Timeline {
         steps,
         features,
         tables,
-        source,
+        source: lines.remove(0),
+        used,
     })
 }
 
@@ -233,7 +272,10 @@ struct Builder<'p> {
     /// The open loops by the list they walk: `(frame, position in open[frame])`, oldest first.
     /// Loops close newest first, so a list's entries are a stack (M11).
     by_list: HashMap<ListKey, Vec<(usize, usize)>>,
-    last_line: u32,
+    /// Each file's path (none for the main file) and its last line.
+    files: Vec<(Option<&'p str>, u32)>,
+    /// The file the event being read is in.
+    unit: usize,
     /// The 1-based number of the trace line being read.
     at: usize,
 }
@@ -290,8 +332,9 @@ impl Builder<'_> {
         | Event::Show { line, .. }
         | Event::Ask { line, .. }
         | Event::File { line, .. }
-        | Event::Fail { line, .. }) = event;
-        if line == 0 || line > self.last_line {
+        | Event::Fail { line, .. }) = &event;
+        let line = *line;
+        if line == 0 || line > self.files[0].1 {
             return Err(self.error(
                 ErrorKind::NoFit,
                 format!("line {line} is not in the program"),
@@ -623,7 +666,7 @@ impl Builder<'_> {
         value: Value,
     ) -> Result<(), StepError> {
         let frame = self.open();
-        let Some(&(last, list)) = self.loops.get(&line) else {
+        let Some(&(last, list)) = self.loops.get(&(self.unit, line)) else {
             return Err(self.error(ErrorKind::NoFit, format!("no loop at line {line}")));
         };
         let turn = usize::try_from(turn)

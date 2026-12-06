@@ -203,7 +203,7 @@ impl Checked {
 
     /// The steps of a trace of this program.
     pub fn timeline(&self, trace: &str) -> Result<step::Timeline, step::StepError> {
-        step::Timeline::build(self.program(), self.written(), trace)
+        step::Timeline::build_units(&self.loaded, trace)
     }
 
     /// How many tests the program has.

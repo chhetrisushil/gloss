@@ -337,6 +337,7 @@ mod tests {
             features,
             tables,
             source,
+            used: vec![],
         };
         assert!(t.data_json().contains(r#""tables":["a","b"]"#));
     }
@@ -366,6 +367,7 @@ mod tests {
             features: vec![],
             tables: vec![],
             source: vec![],
+            used: vec![],
         }
     }
 
