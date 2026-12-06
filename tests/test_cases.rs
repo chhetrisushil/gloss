@@ -6,7 +6,7 @@ mod run_support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use run_support::{DEADLINE, TempDir, run_within, skip};
+use run_support::{DEADLINE, TempDir, count_cases, each_target, run_within};
 
 include!("test_sweep.inc");
 
@@ -66,35 +66,39 @@ fn beside(case: &Path, ext: &str) -> Option<Vec<u8>> {
 
 #[test]
 fn every_test_case_gives_the_expected_output() {
-    let dir = TempDir::new("test-cases");
-    for case in cases() {
-        let name = case.file_stem().unwrap().to_str().unwrap();
-        let text = std::fs::read_to_string(&case).unwrap();
-        let checked = gloss::check_program(&text)
-            .1
-            .unwrap_or_else(|| panic!("{name}: does not check clean"));
-        let module = checked.test_module().unwrap();
-        assert!(
-            !module.has_file_primitive(),
-            "{name} reaches a file primitive"
-        );
-        let bytes = checked
-            .test_executable()
-            .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
-        let exe = dir.0.join(name);
-        std::fs::write(&exe, bytes).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let Some(ran) = run_within(&exe, b"", DEADLINE) else {
-            skip();
-            return;
-        };
-        let status = beside(&case, "status")
-            .map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
-        let want = (
-            status,
-            beside(&case, "out").expect("every case has an .out file"),
-            beside(&case, "err").unwrap_or_default(),
-        );
-        assert_eq!(ran.unwrap(), want, "{name}");
-    }
+    // `gloss test` runs the executable on the host, which refuses on a Mac; the same test
+    // executable is built for each target with the library and run through that target's runner.
+    each_target(|target| {
+        let dir = TempDir::new(&format!("test-cases-{}", target.flag()));
+        let mut ran_cases = 0;
+        for case in cases() {
+            let name = case.file_stem().unwrap().to_str().unwrap();
+            let text = std::fs::read_to_string(&case).unwrap();
+            let checked = gloss::check_program(&text)
+                .1
+                .unwrap_or_else(|| panic!("{name}: does not check clean"));
+            let module = checked.test_module().unwrap();
+            assert!(
+                !module.has_file_primitive(),
+                "{name} reaches a file primitive"
+            );
+            let bytes = checked
+                .test_executable_for(target)
+                .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
+            let exe = dir.0.join(name);
+            std::fs::write(&exe, bytes).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let ran = run_within(&exe, b"", DEADLINE).expect("a runner");
+            let status = beside(&case, "status")
+                .map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
+            let want = (
+                status,
+                beside(&case, "out").expect("every case has an .out file"),
+                beside(&case, "err").unwrap_or_default(),
+            );
+            assert_eq!(ran.unwrap(), want, "case {name}");
+            ran_cases += 1;
+        }
+        count_cases("test_cases", target, ran_cases, MIN_TEST_CASES);
+    });
 }
