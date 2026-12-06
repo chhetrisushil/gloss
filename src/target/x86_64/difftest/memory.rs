@@ -40,6 +40,23 @@ fn stack(name: &str, delta: Option<i32>, abs: i64, bytes: u32) -> Function {
     f(name, b)
 }
 
+/// The distance one `Push` moves the stack pointer: the stack pointer before the push minus the
+/// one after it.
+pub fn push_stride() -> Function {
+    f(
+        "push_stride",
+        vec![
+            Enter(0),
+            StackPointer(A),
+            Push(A),
+            StackPointer(B),
+            Pop(A),
+            Int(IntOp::Sub),
+            Return,
+        ],
+    )
+}
+
 pub fn cases() -> Vec<Function> {
     let mut c = vec![
         f(

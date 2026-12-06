@@ -105,8 +105,13 @@ fn pop(n: u8, out: &mut Vec<A>) {
 }
 
 /// `r` = the constant `v`: `movz` then a `movk` per other non-zero 16-bit chunk (up to 32 bits),
-/// or one `movn` for -1.
-fn imm(r: u8, v: i64, out: &mut Vec<A>) {
+/// or one `movn` for -1. Its domain is -1 and 0..2^32; any other value would give a wrong
+/// constant, so a debug build refuses it.
+pub(super) fn imm(r: u8, v: i64, out: &mut Vec<A>) {
+    debug_assert!(
+        v == -1 || (0..1 << 32).contains(&v),
+        "imm cannot build {v}: only -1 and 0..2^32"
+    );
     if v == -1 {
         out.push(A::MovN(x(r), 0, 0));
         return;
