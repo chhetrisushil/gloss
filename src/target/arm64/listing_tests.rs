@@ -273,3 +273,71 @@ fn a_system_call_without_a_known_number_is_an_error() {
             .contains("has no name")
     );
 }
+
+#[test]
+fn compare_and_branch_on_zero_are_renamed_and_calls_are_not() {
+    let got = memory_refs(
+        0,
+        0,
+        vec![
+            A::Cbz(R::X(0), "Lf_4".to_string()),
+            A::Cbnz(R::X(0), "Lg_4".to_string()),
+            A::Bl("Lf_4".to_string()),
+        ],
+    );
+    assert_eq!(got, vec![vec![Ref::Jump(4)], vec![], vec![]]);
+    let m = module("feature start\n  show 1\n");
+    let routines = listing(&assemble(&m).unwrap(), &m).unwrap();
+    let calls: Vec<&String> = routines
+        .iter()
+        .flat_map(|r| &r.items)
+        .filter_map(|i| match i {
+            Item::Inst { text, .. } if text.starts_with("bl ") => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|t| !t.starts_with("bl .L")));
+}
+
+#[test]
+fn helper_labels_stay_as_they_are() {
+    let m = module("feature start\n  show 1\n");
+    let routines = listing(&assemble(&m).unwrap(), &m).unwrap();
+    let labels: Vec<&Item> = routines
+        .iter()
+        .filter(|r| r.name.starts_with("arm64."))
+        .flat_map(|r| &r.items)
+        .filter(|i| matches!(i, Item::Label { .. }))
+        .collect();
+    assert!(!labels.is_empty());
+    assert!(
+        labels
+            .iter()
+            .all(|i| matches!(i, Item::Label { local: None, .. }))
+    );
+}
+
+#[test]
+fn an_unknown_comment_is_an_error() {
+    let a = Assembly {
+        routines: vec![Assembled {
+            name: "f".to_string(),
+            code: vec![A::Label("f".to_string()), A::Comment("hi".to_string())],
+        }],
+    };
+    assert!(
+        listing(&a, &empty(vec![]))
+            .unwrap_err()
+            .contains("unexpected comment")
+    );
+}
+
+#[test]
+fn only_a_routines_own_numbered_labels_are_local() {
+    assert_eq!(local("f_a", "Lf_a_3"), Some(3));
+    assert_eq!(local("f_a", "Lf_a_b_3"), None);
+    assert_eq!(local("f_a", "Lf_a_"), None);
+    assert_eq!(local("f_a", "Lf_a3"), None);
+    assert_eq!(local("f_a", "Lf_b_3"), None);
+}
