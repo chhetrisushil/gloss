@@ -121,6 +121,43 @@ fn a_source_the_program_does_not_have_is_refused() {
     assert_eq!(e.why, "the program has no file other.gloss");
 }
 
+#[test]
+fn two_files_with_a_loop_at_the_same_line_keep_their_own_bodies() {
+    // Both loops start on line 5; the main file's body ends on line 6, the used file's on 7.
+    let main = "use \"loops.gloss\"\n\nfeature start\n  set xs to list of 1, 2\n  for each a in xs\n    run go of loops.gloss\n";
+    let used = "feature go\n  set ys to list of 7, 8\n  show 0\n  show 0\n  for each b in ys\n    show 1\n    show 2\n";
+    let folder = MemFolder::new(&[("loops.gloss", used)]);
+    let (_, checked) = crate::check_files("main.gloss", main, &folder);
+    let set = |line: u32, source: &str, name: &str, a: &str, b: &str| {
+        format!(
+            r#"{{"line":{line}{source},"event":"set","name":"{name}","to":{{"list":[{{"number":"{a}"}},{{"number":"{b}"}}]}}}}"#
+        )
+    };
+    let at = |line: u32| format!(r#"{line},"source":"loops.gloss""#);
+    let lp = |line: &str, name: &str, value: i32| {
+        format!(
+            r#"{{"line":{line},"event":"loop","name":"{name}","turn":1,"value":{{"number":"{value}"}}}}"#
+        )
+    };
+    let show = |line: u32, text: &str| {
+        format!(r#"{{"line":{},"event":"show","text":"{text}"}}"#, at(line))
+    };
+    let trace = [
+        set(4, "", "xs", "1", "2"),
+        lp("5", "a", 1),
+        r#"{"line":6,"event":"enter","feature":"go of loops.gloss","inputs":{}}"#.to_string(),
+        set(2, r#","source":"loops.gloss""#, "ys", "7", "8"),
+        show(3, "0"),
+        show(4, "0"),
+        lp(&at(5), "b", 7),
+        show(6, "1"),
+        show(7, "2"),
+    ];
+    let t = checked.unwrap().timeline(&trace.join("\n")).unwrap();
+    // After the last show, line 7, both loops are still open: line 7 is in the used file's body.
+    assert_eq!(after(&t, trace.len()).marks.len(), 2);
+}
+
 /// The timeline of a recorded case of `tests/multi_cases`, replayed from its own `main.trace`.
 fn case(name: &str) -> Timeline {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");

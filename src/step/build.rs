@@ -111,9 +111,10 @@ pub(super) struct Part<'a> {
     pub written: &'a Source,
 }
 
-/// The name a trace event gives `name` of a file: bare in the main file.
-fn shown(path: Option<&str>, name: &str) -> String {
-    path.map_or(name.to_string(), |p| format!("{name} of {p}"))
+/// The name a trace event gives `name` of the file at `path` (`None` is the main file, named
+/// `main`): bare in the main file.
+fn shown(path: Option<&str>, name: &str, main: &str) -> String {
+    crate::program::shown(&crate::program::key(path, name), None, main)
 }
 
 /// The lines of a file as written. The empty piece after a final newline is not a line.
@@ -138,7 +139,7 @@ pub(super) fn build(
         .enumerate()
         .flat_map(|(unit, p)| {
             p.program.features().map(move |f| FeatureInfo {
-                name: shown(p.path, &f.name),
+                name: shown(p.path, &f.name, main_name),
                 line: f.line,
                 unit,
             })
@@ -146,7 +147,7 @@ pub(super) fn build(
         .collect();
     let tables: Vec<String> = parts
         .iter()
-        .flat_map(|p| p.program.tables().map(|t| shown(p.path, &t.name)))
+        .flat_map(|p| (p.program.tables()).map(|t| shown(p.path, &t.name, main_name)))
         .collect();
     let Some(start) = features.iter().find(|f| f.name == "start") else {
         return Err(StepError {

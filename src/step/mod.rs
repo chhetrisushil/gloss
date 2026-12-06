@@ -67,7 +67,7 @@ pub struct StepError {
 
 impl Timeline {
     /// Replays `trace` over `program`; `source` is the program as written. The one-file form.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn build(
         program: &Program,
         source: &Source,
