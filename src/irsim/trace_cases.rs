@@ -241,6 +241,26 @@ fn trace_names_a_used_files_table() {
 }
 
 #[test]
+fn trace_names_a_used_files_table_on_load() {
+    let main = "use \"data.gloss\"\n\nfeature start\n  load rows of data.gloss\n  run read of data.gloss\n";
+    let data = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\nfeature read\n  load rows\n";
+    let trace = trace_of(main, &[("data.gloss", data)]);
+    let files: Vec<&str> = trace
+        .lines()
+        .filter(|l| l.contains("\"event\":\"file\""))
+        .collect();
+    assert_eq!(files.len(), 2, "{trace}");
+    assert!(
+        files[0].starts_with("{\"line\":4,\"event\":\"file\",\"table\":\"rows of data.gloss\",\"file\":\"rows.csv\",\"action\":\"load\""),
+        "{trace}"
+    );
+    assert!(
+        files[1].starts_with("{\"line\":7,\"source\":\"data.gloss\",\"event\":\"file\",\"table\":\"rows of data.gloss\",\"file\":\"rows.csv\",\"action\":\"load\""),
+        "{trace}"
+    );
+}
+
+#[test]
 fn single_file_trace_module_is_unchanged() {
     for case in cases() {
         let text = std::fs::read_to_string(&case).unwrap();
@@ -279,6 +299,7 @@ fn trace_fail_in_a_used_file_names_its_source() {
 fn trace_fail_in_the_main_file_has_no_source() {
     let main = "use \"calc.gloss\"\n\nfeature start\n  set n to 0\n  show 1 / n\n";
     let o = trace_run(main, &[("calc.gloss", "feature go\n  show 1\n")], b"");
+    assert_eq!(o.status, 2);
     let out = String::from_utf8(o.stdout).unwrap();
     assert!(
         out.lines()
