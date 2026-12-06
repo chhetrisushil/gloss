@@ -571,6 +571,7 @@ pub fn lower_tests_units(loaded: &Loaded, types: &TypeInfo) -> Result<Module, Di
 }
 
 /// Lowers a checked program for `gloss trace`: the real program, with a `_start` of its own.
+#[cfg(test)]
 pub fn lower_trace(
     program: &Program,
     types: &TypeInfo,

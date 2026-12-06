@@ -266,7 +266,7 @@ fn multi_cases_trace_as_written() {
 #[test]
 fn multi_cases_narrate_as_written() {
     for (name, case, checked) in trace_cases() {
-        let mut narrator = Narrator::for_units(checked.units(), "main.gloss");
+        let mut narrator = Narrator::for_units(checked.units());
         let trace = std::fs::read_to_string(case.with_extension("trace")).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         for line in trace.lines() {

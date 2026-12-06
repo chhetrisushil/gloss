@@ -142,7 +142,11 @@ impl Viewer {
         // where the cursor is on the callee's first line, in the callee's file. A leave has
         // its callee as the cursor's feature but the caller's line.
         let unit = match (self.player.pos(), cursor.end) {
-            (n, true) => timeline.steps[n.saturating_sub(1)].unit,
+            (n, true) => {
+                // `build` never ends a cursor at a leave before the first step.
+                debug_assert!(n > 0, "a leave cursor at position 0");
+                timeline.steps[n - 1].unit
+            }
             _ => unit_of(&cursor.feature),
         };
         // A frame's call line is in its caller's file, the frame below it.

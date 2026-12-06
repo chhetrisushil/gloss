@@ -23,27 +23,26 @@ fn compare(case: &Path, trace: &[u8]) -> Result<(), String> {
 
 /// `compare`, after `change` alters the lowered module.
 fn compare_with(case: &Path, trace: &[u8], change: fn(&mut Module)) -> Result<(), String> {
-    let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
     let text = std::fs::read_to_string(case).unwrap();
     let src = Source::new(&text);
     let program = crate::parse_source(&src).expect("parses");
     let types = check(&program, &src).types.expect("checks clean");
     let mut module = lower_trace(&program, &types, &src).expect("lowers");
     change(&mut module);
+    run_module(case, trace, &module)
+}
+
+/// Runs a lowered trace `module` of `case` under irsim and compares it with `trace`, the way
+/// `compare` does.
+fn run_module(case: &Path, trace: &[u8], module: &Module) -> Result<(), String> {
+    let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
     let mut files = Files::default();
     let seeded = case.with_extension("files");
     if seeded.is_dir() {
         super::cases::seed_files(&mut files, &seeded);
     }
     let input = beside("in").unwrap_or_default();
-    let o = run_with(
-        &module,
-        "_start",
-        &input,
-        &[],
-        Faults::default(),
-        &mut files,
-    );
+    let o = run_with(module, "_start", &input, &[], Faults::default(), &mut files);
     let status =
         beside("status").map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
     let want = (status, trace.to_vec(), beside("err").unwrap_or_default());
@@ -75,6 +74,8 @@ fn every_trace_case_matches_in_irsim() {
 fn the_irsim_trace_harness_is_not_vacuous() {
     let case = cases().into_iter().next().expect("a case");
     assert!(compare(&case, b"not what the case prints\n").is_err());
+    let module = units_module(&case);
+    assert!(run_module(&case, b"not what the case prints\n", &module).is_err());
 }
 
 #[test]
@@ -260,8 +261,29 @@ fn trace_names_a_used_files_table_on_load() {
     );
 }
 
+/// What `gloss trace` lowers: a trace module of a checked program, through `lower_trace_units`.
+fn units_module(case: &Path) -> Module {
+    let text = std::fs::read_to_string(case).unwrap();
+    let folder = crate::program::folder::MemFolder::new(&[]);
+    let (_, checked) = crate::check_files("main.gloss", &text, &folder);
+    let checked = checked.expect("checks clean");
+    crate::lower::lower_trace_units(&checked.loaded, &checked.types).unwrap()
+}
+
+/// The proof that a single-file trace is unchanged by M10b: every case's goldens predate it
+/// (`.trace`, `.err`, `.status`), and the module `gloss trace` lowers still writes them.
 #[test]
-fn single_file_trace_module_is_unchanged() {
+fn every_trace_case_matches_its_older_goldens_through_lower_trace_units() {
+    for case in cases() {
+        let trace = std::fs::read(case.with_extension("trace")).unwrap();
+        if let Err(problem) = run_module(&case, &trace, &units_module(&case)) {
+            panic!("{problem}");
+        }
+    }
+}
+
+#[test]
+fn lower_trace_and_lower_trace_units_agree_on_one_file() {
     for case in cases() {
         let text = std::fs::read_to_string(&case).unwrap();
         let src = Source::new(&text);
