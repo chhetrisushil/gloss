@@ -38,8 +38,15 @@ pub fn encode(xs: &[A]) -> Result<Encoded, String> {
         labels: HashMap::new(),
         refs: Vec::new(),
     };
+    // Branches waiting for their label: word index, label, field width in bits, field position.
+    let mut waiting: Vec<(usize, &str, u32, u32)> = Vec::new();
     for a in xs {
         match a {
+            A::B(t) | A::Bl(t) | A::Bcc(_, t) | A::Cbz(_, t) | A::Cbnz(_, t) => {
+                let (base, bits, at) = branch(a).map_err(|m| format!("{m} in {}", text(a)))?;
+                waiting.push((e.words.len(), t, bits, at));
+                e.words.push(base);
+            }
             A::Label(l) => {
                 if e.labels.insert(l.clone(), e.words.len() * 4).is_some() {
                     return Err(format!("label {l} defined twice"));
@@ -58,7 +65,38 @@ pub fn encode(xs: &[A]) -> Result<Encoded, String> {
             }
         }
     }
+    for (i, label, bits, at) in waiting {
+        let Some(&target) = e.labels.get(label) else {
+            return Err(format!("label {label} is not defined"));
+        };
+        let delta = (target / 4) as i64 - i as i64;
+        let Some(f) = field(delta, bits) else {
+            return Err(format!("label {label} is out of range"));
+        };
+        e.words[i] |= f << at;
+    }
     Ok(e)
+}
+
+/// A branch with its label field left zero: the word, the field's width and its position.
+fn branch(a: &A) -> Result<(u32, u32, u32), String> {
+    Ok(match a {
+        A::B(_) => (0x1400_0000, 26, 0),
+        A::Bl(_) => (0x9400_0000, 26, 0),
+        A::Bcc(c, _) => (0x5400_0000 | cond(*c), 19, 5),
+        A::Cbz(r, _) => (0xb400_0000 | zr(*r)?, 19, 5),
+        A::Cbnz(r, _) => (0xb500_0000 | zr(*r)?, 19, 5),
+        _ => unreachable!("not a branch"),
+    })
+}
+
+/// A signed distance in words as a `bits`-wide field, or `None` when it does not fit.
+pub(super) fn field(delta: i64, bits: u32) -> Option<u32> {
+    let half = 1i64 << (bits - 1);
+    if !(-half..half).contains(&delta) {
+        return None;
+    }
+    Some((delta & ((1i64 << bits) - 1)) as u32)
 }
 
 /// A register number where 31 is the zero register: `sp` is refused.

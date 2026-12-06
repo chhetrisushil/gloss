@@ -125,3 +125,140 @@ fn registers_that_memory_forms_cannot_name_are_refused() {
     assert!(refuses(A::Str(X0, R::X(31), 0)).contains("x31"));
     assert!(encode(&[A::Ldr(X0, X1, 0), A::Ret]).is_ok());
 }
+
+fn l(s: &str) -> String {
+    s.to_string()
+}
+
+#[test]
+fn branches_resolve_forward_and_backward_in_words() {
+    use super::inst::Cc;
+    let mut xs = vec![
+        A::Label(l("back")),
+        A::Ret,
+        A::B(l("back")),
+        A::Bl(l("back")),
+        A::Bcc(Cc::Ne, l("back")),
+        A::Cbz(X2, l("back")),
+        A::Cbnz(X3, l("back")),
+        A::B(l("fwd")),
+        A::Bl(l("fwd")),
+        A::Bcc(Cc::Lt, l("fwd")),
+        A::Cbz(X0, l("fwd")),
+        A::Cbnz(X30, l("fwd")),
+        A::Cbz(ZR, l("fwd")),
+        A::Ret,
+        A::Label(l("fwd")),
+        A::Ret,
+        A::B(l("fwd")),
+        A::Label(l("self")),
+        A::B(l("self")),
+    ];
+    xs.push(A::Label(l("end")));
+    let e = encode(&xs).unwrap();
+    let golden = [
+        0xd65f03c0, 0x17ffffff, 0x97fffffe, 0x54ffffa1, 0xb4ffff82, 0xb5ffff63, 0x14000007,
+        0x94000006, 0x540000ab, 0xb4000080, 0xb500007e, 0xb400005f, 0xd65f03c0, 0xd65f03c0,
+        0x17ffffff, 0x14000000,
+    ];
+    assert_eq!(e.words, golden);
+    // labels are byte offsets; branch fields count words
+    assert_eq!(e.labels["back"], 0);
+    assert_eq!(e.labels["fwd"], 0x34);
+    assert_eq!(e.labels["self"], 0x3c);
+    assert_eq!(e.labels["end"], 0x40);
+}
+
+#[test]
+fn every_condition_branches() {
+    use super::inst::Cc::*;
+    let all = [Eq, Ne, Hs, Lo, Mi, Pl, Vs, Vc, Hi, Ls, Ge, Lt, Gt, Le];
+    let mut xs: Vec<A> = all.iter().map(|c| A::Bcc(*c, l("c0"))).collect();
+    xs.push(A::Label(l("c0")));
+    let e = encode(&xs).unwrap();
+    let golden = [
+        0x540001c0, 0x540001a1, 0x54000182, 0x54000163, 0x54000144, 0x54000125, 0x54000106,
+        0x540000e7, 0x540000c8, 0x540000a9, 0x5400008a, 0x5400006b, 0x5400004c, 0x5400002d,
+    ];
+    assert_eq!(e.words, golden);
+}
+
+#[test]
+fn nineteen_bit_branches_reach_exactly_a_megabyte_either_way() {
+    use super::inst::Cc::Eq;
+    let filler = |n: usize| vec![A::Ret; n];
+    let build = |first: A, n: usize, label_first: bool, last: A| {
+        let mut xs = Vec::new();
+        if label_first {
+            xs.push(A::Label(l("t")));
+        }
+        xs.push(first);
+        xs.extend(filler(n));
+        if !label_first {
+            xs.push(A::Label(l("t")));
+        }
+        xs.push(last);
+        encode(&xs)
+    };
+    let word_at = |r: Result<super::encode::Encoded, String>, i: usize| r.map(|e| e.words[i]);
+    let fwd = |n| word_at(build(A::Bcc(Eq, l("t")), n, false, A::Ret), 0);
+    assert_eq!(fwd(262142).unwrap(), 0x547fffe0);
+    let e = fwd(262143).unwrap_err();
+    assert!(e.contains("label t is out of range"), "{e}");
+    let fz = |n| word_at(build(A::Cbz(R::X(4), l("t")), n, false, A::Ret), 0);
+    assert_eq!(fz(262142).unwrap(), 0xb47fffe4);
+    assert!(fz(262143).unwrap_err().contains("label t"));
+    // backward: the branch is the last word
+    let back = |n, a: A| {
+        let mut xs = vec![A::Label(l("t")), A::Ret];
+        xs.extend(filler(n));
+        xs.push(a);
+        encode(&xs).map(|e| *e.words.last().unwrap())
+    };
+    assert_eq!(back(262143, A::Bcc(Eq, l("t"))).unwrap(), 0x54800000);
+    assert!(
+        back(262144, A::Bcc(Eq, l("t")))
+            .unwrap_err()
+            .contains("label t is out of range")
+    );
+    assert_eq!(back(262143, A::Cbnz(R::X(4), l("t"))).unwrap(), 0xb5800004);
+    assert!(back(262144, A::Cbnz(R::X(4), l("t"))).is_err());
+}
+
+#[test]
+fn twenty_six_bit_displacements_reach_128_mebibytes_either_way() {
+    use super::encode::field;
+    let max = (1i64 << 25) - 1;
+    assert_eq!(field(max, 26), Some(0x01ff_ffff));
+    assert_eq!(field(-max - 1, 26), Some(0x0200_0000));
+    assert_eq!(field(-1, 26), Some(0x03ff_ffff));
+    assert_eq!(field(max + 1, 26), None);
+    assert_eq!(field(-max - 2, 26), None);
+    assert_eq!(field(262143, 19), Some(0x3ffff));
+    assert_eq!(field(262144, 19), None);
+    assert_eq!(field(-262144, 19), Some(0x40000));
+    assert_eq!(field(-262145, 19), None);
+}
+
+#[test]
+fn a_missing_label_is_refused_naming_it() {
+    for a in [
+        A::B(l("nowhere")),
+        A::Bl(l("nowhere")),
+        A::Bcc(super::inst::Cc::Eq, l("nowhere")),
+        A::Cbz(X0, l("nowhere")),
+        A::Cbnz(X0, l("nowhere")),
+    ] {
+        let e = refuses(a);
+        assert!(e.contains("label nowhere is not defined"), "{e}");
+    }
+}
+
+#[test]
+fn a_branch_register_that_cannot_be_tested_is_refused() {
+    assert!(
+        encode(&[A::Cbz(SP, l("x")), A::Label(l("x"))])
+            .unwrap_err()
+            .contains("sp")
+    );
+}
