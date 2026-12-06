@@ -98,6 +98,25 @@ fn addsub(base: u32, flags: bool, d: R, n: R, m: R) -> Result<u32, String> {
     Ok(base | 0x0020_6000 | zr(m)? << 16 | spr(n)? << 5 | rd)
 }
 
+/// A three-register form (logic, multiply, divide): no `sp`, `xzr` reads as zero.
+fn three(base: u32, d: R, n: R, m: R) -> Result<u32, String> {
+    Ok(base | zr(m)? << 16 | zr(n)? << 5 | zr(d)?)
+}
+
+/// `ubfm` or `sbfm` (`base`) for a shift by `n`; `left` makes it `lsl`.
+fn bitfield(base: u32, d: R, s: R, n: u8, left: bool) -> Result<u32, String> {
+    if n > 63 {
+        return Err(format!("shift {n} is not in 0..=63"));
+    }
+    let n = u32::from(n);
+    let (immr, imms) = if left {
+        ((64 - n) % 64, 63 - n)
+    } else {
+        (n, 63)
+    };
+    Ok(base | immr << 16 | imms << 10 | zr(s)? << 5 | zr(d)?)
+}
+
 /// The condition field of `c`.
 fn cond(c: Cc) -> u32 {
     match c {
@@ -152,6 +171,19 @@ fn one(a: &A) -> Result<u32, String> {
         A::Cmp(n, m) => addsub(0xeb00_0000, true, R::Xzr, *n, *m)?,
         // `csinc d, xzr, xzr, !c`
         A::Cset(d, c) => 0x9a9f_07e0 | (cond(*c) ^ 1) << 12 | zr(*d)?,
+        A::And(d, n, m) => three(0x8a00_0000, *d, *n, *m)?,
+        A::Orr(d, n, m) => three(0xaa00_0000, *d, *n, *m)?,
+        A::Eor(d, n, m) => three(0xca00_0000, *d, *n, *m)?,
+        // `madd d, n, m, xzr`
+        A::Mul(d, n, m) => three(0x9b00_7c00, *d, *n, *m)?,
+        A::Smulh(d, n, m) => three(0x9b40_7c00, *d, *n, *m)?,
+        A::Umulh(d, n, m) => three(0x9bc0_7c00, *d, *n, *m)?,
+        A::Sdiv(d, n, m) => three(0x9ac0_0c00, *d, *n, *m)?,
+        A::Udiv(d, n, m) => three(0x9ac0_0800, *d, *n, *m)?,
+        A::Msub(d, n, m, a) => three(0x9b00_8000, *d, *n, *m)? | zr(*a)? << 10,
+        A::Lsl(d, s, n) => bitfield(0xd340_0000, *d, *s, *n, true)?,
+        A::Lsr(d, s, n) => bitfield(0xd340_0000, *d, *s, *n, false)?,
+        A::Asr(d, s, n) => bitfield(0x9340_0000, *d, *s, *n, false)?,
         _ => return Err(NOT_YET.to_string()),
     })
 }
