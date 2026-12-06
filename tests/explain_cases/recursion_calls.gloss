@@ -1,0 +1,8 @@
+feature down
+  needs n as number
+  if n is 0
+    give 0
+  give down with n - 1
+
+feature start
+  show (down with 3)
