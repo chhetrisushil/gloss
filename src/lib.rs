@@ -186,9 +186,19 @@ impl Checked {
         flowchart::step_charts(self.program(), self.written(), &self.types, name)
     }
 
-    /// The text-art flowcharts of the terminal step view: one per feature, in source order.
+    /// The text-art flowcharts of the terminal step view: one per feature, in source order,
+    /// the main file's then each used file's, named as a trace names the feature (`NAME of PATH`).
     pub fn text_charts(&self) -> Vec<flowchart::TextChart> {
-        flowchart::text_charts(self.program(), self.written(), &self.types)
+        let mut out = Vec::new();
+        for unit in self.units() {
+            for mut chart in flowchart::text_charts(&unit.program, &unit.written, &self.types) {
+                if let Some(path) = &unit.path {
+                    chart.feature = format!("{} of {path}", chart.feature);
+                }
+                out.push(chart);
+            }
+        }
+        out
     }
 
     /// The step page of `timeline`, named `name`: one self-contained HTML file.
