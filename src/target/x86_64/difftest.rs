@@ -207,6 +207,22 @@ fn a_program_that_never_ends_times_out() {
     }
 }
 
+/// A runner list that silently dropped arm64 would leave its difftest running nothing: with
+/// `GLOSS_RUNNER_ARM64` set, arm64 Linux must be a target and a program must really run on it.
+#[test]
+fn a_set_arm64_runner_is_used() {
+    if std::env::var("GLOSS_RUNNER_ARM64").is_ok_and(|v| !v.is_empty()) {
+        assert!(targets().contains(&TargetName::Arm64Linux));
+    }
+    let mut m = Module::default();
+    program(&mut m, vec![Inst::Const(A, 7), Inst::Push(A)]);
+    m.functions[0].body.push(Inst::System(Prim::Exit));
+    if targets().contains(&TargetName::Arm64Linux) {
+        let got = real(TargetName::Arm64Linux, &m, b"").expect("arm64 has a runner");
+        assert_eq!(got.0, 7);
+    }
+}
+
 #[test]
 fn the_temporary_folder_is_removed_when_dropped() {
     let dir = TempDir::new();
