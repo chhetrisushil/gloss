@@ -2,11 +2,14 @@
 //! every text is the one objdump printed for it, so these also check `inst::text`.
 
 use super::encode::encode;
-use super::inst::{A, R, text};
+use super::inst::{A, Cc, R, text};
 
 pub(super) const X0: R = R::X(0);
 pub(super) const X1: R = R::X(1);
 pub(super) const X2: R = R::X(2);
+pub(super) const X10: R = R::X(10);
+pub(super) const X15: R = R::X(15);
+pub(super) const X16: R = R::X(16);
 pub(super) const X9: R = R::X(9);
 pub(super) const X17: R = R::X(17);
 pub(super) const X29: R = R::X(29);
@@ -109,6 +112,69 @@ fn add_and_subtract_an_immediate() {
     check(A::CmpI(X0, 7), "cmp x0, #0x7", 0xf1001c1f);
     check(A::CmpI(SP, 4095), "cmp sp, #0xfff", 0xf13fffff);
     check(A::CmpI(X30, 0), "cmp x30, #0x0", 0xf10003df);
+}
+
+#[test]
+fn add_and_subtract_registers() {
+    check(A::Add(X0, X1, X2), "add x0, x1, x2", 0x8b020020);
+    check(A::Add(X17, X16, X15), "add x17, x16, x15", 0x8b0f0211);
+    check(A::Add(X0, SP, X1), "add x0, sp, x1", 0x8b2163e0);
+    check(A::Add(SP, SP, X1), "add sp, sp, x1", 0x8b2163ff);
+    check(A::Sub(X0, X1, X2), "sub x0, x1, x2", 0xcb020020);
+    check(A::Sub(X0, SP, X2), "sub x0, sp, x2", 0xcb2263e0);
+    check(A::Sub(SP, X1, X2), "sub sp, x1, x2", 0xcb22603f);
+    check(A::Adds(X0, X1, X2), "adds x0, x1, x2", 0xab020020);
+    check(A::Adds(X0, SP, X1), "adds x0, sp, x1", 0xab2163e0);
+    check(A::Subs(X0, X1, X2), "subs x0, x1, x2", 0xeb020020);
+    check(A::Subs(X9, SP, X10), "subs x9, sp, x10", 0xeb2a63e9);
+}
+
+#[test]
+fn negate_compare_and_set() {
+    check(A::Neg(X0, X1), "neg x0, x1", 0xcb0103e0);
+    check(A::Neg(X9, X9), "neg x9, x9", 0xcb0903e9);
+    check(A::Neg(X0, ZR), "neg x0, xzr", 0xcb1f03e0);
+    check(A::Negs(X0, X1), "negs x0, x1", 0xeb0103e0);
+    check(A::Negs(X0, X0), "negs x0, x0", 0xeb0003e0);
+    check(A::Negs(X0, ZR), "negs x0, xzr", 0xeb1f03e0);
+    check(A::Cmp(X0, X1), "cmp x0, x1", 0xeb01001f);
+    check(A::Cmp(X9, X10), "cmp x9, x10", 0xeb0a013f);
+    check(A::Cmp(SP, X1), "cmp sp, x1", 0xeb2163ff);
+    check(A::Cmp(X0, ZR), "cmp x0, xzr", 0xeb1f001f);
+    let all = [
+        (Cc::Eq, "eq", 0x9a9f17e0),
+        (Cc::Ne, "ne", 0x9a9f07e0),
+        (Cc::Hs, "cs", 0x9a9f37e0),
+        (Cc::Lo, "cc", 0x9a9f27e0),
+        (Cc::Mi, "mi", 0x9a9f57e0),
+        (Cc::Pl, "pl", 0x9a9f47e0),
+        (Cc::Vs, "vs", 0x9a9f77e0),
+        (Cc::Vc, "vc", 0x9a9f67e0),
+        (Cc::Hi, "hi", 0x9a9f97e0),
+        (Cc::Ls, "ls", 0x9a9f87e0),
+        (Cc::Ge, "ge", 0x9a9fb7e0),
+        (Cc::Lt, "lt", 0x9a9fa7e0),
+        (Cc::Gt, "gt", 0x9a9fd7e0),
+        (Cc::Le, "le", 0x9a9fc7e0),
+    ];
+    for (c, name, word) in all {
+        check(A::Cset(X0, c), &format!("cset x0, {name}"), word);
+    }
+    check(A::Cset(X17, Cc::Lt), "cset x17, lt", 0x9a9fa7f1);
+    check(A::Cset(X9, Cc::Hi), "cset x9, hi", 0x9a9f97e9);
+}
+
+#[test]
+fn registers_a_register_form_cannot_name_are_refused() {
+    assert!(refuses(A::Add(X0, X1, SP)).contains("sp"));
+    assert!(refuses(A::Add(ZR, SP, X1)).contains("xzr"));
+    assert!(refuses(A::Adds(SP, X1, X2)).contains("sp"));
+    assert!(refuses(A::Subs(SP, SP, X2)).contains("sp"));
+    assert!(refuses(A::Neg(SP, X1)).contains("sp"));
+    assert!(refuses(A::Negs(X0, SP)).contains("sp"));
+    assert!(refuses(A::Cmp(X0, SP)).contains("sp"));
+    assert!(refuses(A::Cset(SP, Cc::Eq)).contains("sp"));
+    assert!(refuses(A::Add(X0, X1, R::X(32))).contains("x32"));
 }
 
 #[test]
