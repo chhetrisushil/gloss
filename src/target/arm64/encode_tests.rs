@@ -3,6 +3,7 @@
 
 use super::encode::encode;
 use super::inst::{A, Cc, R, text};
+use crate::target::Sym;
 
 pub(super) const X0: R = R::X(0);
 pub(super) const X1: R = R::X(1);
@@ -274,7 +275,8 @@ fn a_label_defined_twice_is_refused() {
 
 #[test]
 fn forms_that_belong_to_task_five_say_so() {
-    assert_eq!(refuses(A::B("x".to_string())), "not yet encoded");
+    assert_eq!(refuses(A::Adrp(X0, Sym::Text(0))), "not yet encoded");
+    assert_eq!(refuses(A::AddLo(X0, X0, Sym::Text(0))), "not yet encoded");
 }
 
 #[test]
