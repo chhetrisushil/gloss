@@ -1,5 +1,49 @@
-use super::arith::{DIVIDE, ENTRIES, MULTIPLY, PREFIX, REMAINDER, call};
-use super::inst::A;
+use super::arith::{DIVIDE, ENTRIES, MULTIPLY, PREFIX, REMAINDER, call, helpers};
+use super::encode::encode;
+use super::inst::{A, R, text};
+
+#[test]
+fn every_helper_instruction_encodes() {
+    encode(&helpers()).unwrap();
+}
+
+#[test]
+fn every_helper_label_starts_with_the_prefix() {
+    for a in helpers() {
+        if let A::Label(l) = a {
+            assert!(l.starts_with(PREFIX), "{l}");
+        }
+    }
+}
+
+#[test]
+fn the_status_is_set_in_x9_and_x1_is_never_written() {
+    let xs = helpers();
+    let status = |n: u16| A::MovZ(R::X(9), n, 0);
+    assert!(xs.contains(&status(0)) && xs.contains(&status(1)));
+    let x1 = R::X(1);
+    for a in &xs {
+        let written = match a {
+            A::MovZ(d, ..) | A::MovN(d, ..) | A::MovK(d, ..) | A::MovR(d, _) => *d,
+            A::AddI(d, ..) | A::SubI(d, ..) | A::AddsI(d, ..) | A::SubsI(d, ..) => *d,
+            A::Add(d, ..) | A::Sub(d, ..) | A::Adds(d, ..) | A::Subs(d, ..) => *d,
+            A::And(d, ..) | A::Orr(d, ..) | A::Eor(d, ..) | A::Mul(d, ..) => *d,
+            A::Smulh(d, ..) | A::Umulh(d, ..) | A::Sdiv(d, ..) | A::Udiv(d, ..) => *d,
+            A::Msub(d, ..) | A::Lsl(d, ..) | A::Lsr(d, ..) | A::Asr(d, ..) | A::Neg(d, _) => *d,
+            _ => R::Xzr,
+        };
+        assert_ne!(written, x1, "{}", text(a));
+        // Only x0 (the result) and x9-x17 are written.
+        if let R::X(n) = written {
+            assert!(n == 0 || (9..=17).contains(&n), "{}", text(a));
+        }
+    }
+}
+
+#[test]
+fn the_helpers_start_with_the_multiply_entry() {
+    assert_eq!(text(&helpers()[0]), format!("{MULTIPLY}:"));
+}
 
 #[test]
 fn the_entries_are_the_three_helpers_with_the_prefix() {
