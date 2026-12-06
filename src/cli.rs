@@ -12,6 +12,7 @@ use crate::step::term::run::run_loop;
 use crate::step::term::session::session;
 use crate::step::term::std_tty::StdTerminal;
 use crate::step::term::tty::Terminal;
+use crate::target::TargetName;
 
 const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step)\n";
 
@@ -397,8 +398,9 @@ fn test(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn W
         return 0;
     }
     // After the errors above, so a Mac user still sees them.
-    if !crate::testrun::host_runs_tests() {
-        let _ = writeln!(err, "gloss test runs tests on Linux only");
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    if let Some(refusal) = refusal_to_run(os, arch, TargetName::X86_64Linux, "test") {
+        let _ = writeln!(err, "{refusal}");
         return 3;
     }
     match checked.test_executable() {
@@ -543,9 +545,26 @@ impl Write for Shared<'_, '_> {
     }
 }
 
-/// Whether `gloss trace` can run programs on this host (the same rule as `gloss test`).
-fn host_traces(os: &str, arch: &str) -> bool {
-    crate::testrun::host_can_run(os, arch)
+/// Why `gloss <command>` cannot run a program built for `target` on this machine, if it
+/// cannot (P3): the machine runs nothing, or runs another target's programs.
+fn refusal_to_run(os: &str, arch: &str, target: TargetName, command: &str) -> Option<String> {
+    use crate::testrun::host_runs;
+    if !host_runs(os, arch, TargetName::X86_64Linux) && !host_runs(os, arch, TargetName::Arm64Linux)
+    {
+        let what = if command == "test" {
+            "tests"
+        } else {
+            "programs"
+        };
+        return Some(format!("gloss {command} runs {what} on Linux only"));
+    }
+    if host_runs(os, arch, target) {
+        return None;
+    }
+    let machine = TargetName::host_for(os, arch).display();
+    Some(format!(
+        "gloss {command} runs programs for this machine only ({machine})"
+    ))
 }
 
 /// What the event lines showed so far.
@@ -633,8 +652,9 @@ fn trace(
         Err(status) => return status,
     };
     // After the errors above, so a Mac user still sees them.
-    if !host_traces(std::env::consts::OS, std::env::consts::ARCH) {
-        let _ = writeln!(err, "gloss trace runs programs on Linux only");
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    if let Some(refusal) = refusal_to_run(os, arch, TargetName::X86_64Linux, "trace") {
+        let _ = writeln!(err, "{refusal}");
         return 3;
     }
     let Some(bytes) = rendered_or_none(checked.trace_executable(), err) else {
@@ -1012,9 +1032,47 @@ mod tests {
 
     #[test]
     fn trace_refuses_on_a_host_that_cannot_run_it() {
-        assert!(host_traces("linux", "x86_64"));
-        assert!(!host_traces("macos", "aarch64"));
-        assert!(!host_traces("linux", "aarch64"));
+        assert!(crate::testrun::host_runs(
+            "linux",
+            "x86_64",
+            TargetName::X86_64Linux
+        ));
+        assert!(!crate::testrun::host_runs(
+            "macos",
+            "aarch64",
+            TargetName::X86_64Linux
+        ));
+        assert!(!crate::testrun::host_runs(
+            "linux",
+            "aarch64",
+            TargetName::X86_64Linux
+        ));
+    }
+
+    #[test]
+    fn running_is_refused_for_a_target_the_machine_does_not_run() {
+        use TargetName::{Arm64Linux, Arm64Macos, X86_64Linux};
+        let refusal = |os, arch, target, cmd| refusal_to_run(os, arch, target, cmd);
+        assert_eq!(refusal("linux", "x86_64", X86_64Linux, "test"), None);
+        assert_eq!(refusal("linux", "aarch64", Arm64Linux, "trace"), None);
+        let only =
+            |m: &str, cmd: &str| format!("gloss {cmd} runs programs for this machine only ({m})");
+        assert_eq!(
+            refusal("linux", "x86_64", Arm64Linux, "test"),
+            Some(only("x86-64 Linux", "test"))
+        );
+        assert_eq!(
+            refusal("linux", "aarch64", X86_64Linux, "trace"),
+            Some(only("arm64 Linux", "trace"))
+        );
+        assert_eq!(
+            refusal("macos", "aarch64", Arm64Macos, "test").as_deref(),
+            Some("gloss test runs tests on Linux only")
+        );
+        assert_eq!(
+            refusal("macos", "x86_64", X86_64Linux, "trace").as_deref(),
+            Some("gloss trace runs programs on Linux only")
+        );
     }
 
     /// A program with a show, to give the narrator something real.
