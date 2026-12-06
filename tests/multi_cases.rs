@@ -20,7 +20,9 @@ use golden_support::{blessing, first_difference};
 
 use gloss::program::folder::StdFolder;
 use gloss::trace::narrate::Narrator;
-use run_support::{DEADLINE, Ran, TempDir, copy_tree, run_case};
+use run_support::{
+    DEADLINE, Ran, TempDir, copy_tree, count_cases, current_target, each_target, run_case,
+};
 
 include!("run_sweep.inc");
 include!("multi_sweep.inc");
@@ -145,7 +147,7 @@ fn build(case: &Path) -> Result<gloss::Checked, String> {
 /// Runs `executable` in a fresh folder seeded like the case says: its `main.files` and links.
 /// `None` when there is no runner.
 fn run_in_work(case: &Path, name: &str, executable: Vec<u8>, args: &[&str]) -> Option<Ran> {
-    let dir = TempDir::new(&format!("multi-{name}"));
+    let dir = TempDir::new(&format!("multi-{name}-{}", current_target().flag()));
     let program = dir.0.join("main");
     std::fs::write(&program, executable).unwrap();
     std::fs::set_permissions(
@@ -173,12 +175,26 @@ fn run_in_work(case: &Path, name: &str, executable: Vec<u8>, args: &[&str]) -> O
 }
 
 #[test]
-fn every_multi_case_builds_and_runs() {
+fn every_multi_case_builds_and_runs_on_every_target() {
+    each_target(|target| {
+        let (ran, left_out) = run_every_case();
+        // Only the cases that do not build (status 3) or need links the checkout lacks may be
+        // left out.
+        let least = MIN_MULTI_CASES.saturating_sub(left_out);
+        count_cases("multi_cases", target, ran, least);
+    });
+}
+
+/// Builds every case for the current target and runs it (and its tests); how many programs
+/// ran, and how many cases were left out without a run.
+fn run_every_case() -> (usize, usize) {
+    let (mut ran_cases, mut left_out) = (0, 0);
     for case in cases() {
         let name = case_name(&case);
         let name = name.as_str();
         let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
         if skipped_without_links(&case) {
+            left_out += 1;
             continue;
         }
         let built = build(&case);
@@ -189,40 +205,41 @@ fn every_multi_case_builds_and_runs() {
                 beside("err").unwrap_or_default(),
                 "{name}"
             );
+            left_out += 1;
             continue;
         }
         let checked = built.unwrap_or_else(|e| panic!("{name}: {e}"));
         let executable = checked
-            .executable()
-            .unwrap_or_else(|d| panic!("{}", d.render()));
+            .executable_for(current_target())
+            .unwrap_or_else(|d| panic!("{name}: {}", d.render()));
         let args = case_lines(&case, "args");
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        if let Some(ran) = run_in_work(&case, name, executable, &args) {
-            let want = (
-                case_status(&case),
-                beside("out").unwrap(),
-                beside("err").unwrap_or_default(),
-            );
+        let ran = run_in_work(&case, name, executable, &args).expect("a runner");
+        let want = (
+            case_status(&case),
+            beside("out").unwrap(),
+            beside("err").unwrap_or_default(),
+        );
+        assert_eq!(
+            ran.unwrap_or_else(|e| panic!("{name}: {e}")),
+            want,
+            "{name}"
+        );
+        ran_cases += 1;
+        if let Some(want) = beside("tests.out") {
+            let tests = checked
+                .test_executable_for(current_target())
+                .unwrap_or_else(|d| panic!("{name}: {}", d.render()));
+            let ran = run_in_work(&case, name, tests, &[]).expect("a runner");
+            let want = (tests_status(&want), want, Vec::new());
             assert_eq!(
                 ran.unwrap_or_else(|e| panic!("{name}: {e}")),
                 want,
-                "{name}"
+                "{name} tests"
             );
         }
-        if let Some(want) = beside("tests.out") {
-            let tests = checked
-                .test_executable()
-                .unwrap_or_else(|d| panic!("{}", d.render()));
-            if let Some(ran) = run_in_work(&case, name, tests, &[]) {
-                let want = (tests_status(&want), want, Vec::new());
-                assert_eq!(
-                    ran.unwrap_or_else(|e| panic!("{name}: {e}")),
-                    want,
-                    "{name} tests"
-                );
-            }
-        }
     }
+    (ran_cases, left_out)
 }
 
 /// The cases that hold a `main.trace`, built (they all build).
@@ -241,26 +258,33 @@ fn trace_cases() -> Vec<(String, PathBuf, gloss::Checked)> {
 
 #[test]
 fn multi_cases_trace_as_written() {
-    for (name, case, checked) in trace_cases() {
-        let bytes = checked
-            .trace_executable()
-            .unwrap_or_else(|d| panic!("{}", d.render()));
-        // The trace run's standard error is empty: a failure is the trace's last event, and
-        // the narrator (not the trace program) writes it to standard error.
-        let want = (
-            case_status(&case),
-            std::fs::read(case.with_extension("trace")).unwrap(),
-            Vec::new(),
-        );
-        match run_in_work(&case, &format!("{name}-trace"), bytes, &[]) {
-            Some(ran) => assert_eq!(
+    let cases = trace_cases();
+    each_target(|target| {
+        for (name, case, checked) in &cases {
+            let bytes = checked
+                .trace_executable_for(target)
+                .unwrap_or_else(|d| panic!("{name}: {}", d.render()));
+            // The trace run's standard error is empty: a failure is the trace's last event,
+            // and the narrator (not the trace program) writes it to standard error.
+            let want = (
+                case_status(case),
+                std::fs::read(case.with_extension("trace")).unwrap(),
+                Vec::new(),
+            );
+            let ran = run_in_work(case, &format!("{name}-trace"), bytes, &[]).expect("a runner");
+            assert_eq!(
                 ran.unwrap_or_else(|e| panic!("{name}: {e}")),
                 want,
                 "{name}"
-            ),
-            None => eprintln!("skipped {name}: the traced program runs on Linux x86-64 only"),
+            );
         }
-    }
+        count_cases(
+            "multi_cases trace",
+            target,
+            cases.len(),
+            MIN_MULTI_TRACE_CASES,
+        );
+    });
 }
 
 #[test]
