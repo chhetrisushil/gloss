@@ -10,24 +10,14 @@ mod run_support;
 #[path = "objdump_arm64/sweep.rs"]
 mod sweep;
 
+use gloss::target::TargetName;
 use run_support::TempDir;
 use std::io::Write;
 use std::process::Command;
 
-/// The command prefix that reaches an arm64 Linux machine with objdump.
+/// The command prefix that reaches an arm64 Linux machine with objdump (ruling P14).
 fn arm64_runner() -> Option<Vec<String>> {
-    match std::env::var("GLOSS_RUNNER_ARM64") {
-        Ok(r) if !r.is_empty() => return Some(r.split(' ').map(String::from).collect()),
-        _ => {}
-    }
-    if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        return Some(vec![]);
-    }
-    let list = Command::new("orb").arg("list").output().ok()?;
-    let has = String::from_utf8_lossy(&list.stdout)
-        .lines()
-        .any(|l| l.starts_with("gloss-arm64"));
-    has.then(|| vec!["orb".into(), "-m".into(), "gloss-arm64".into()])
+    run_support::runner_for(TargetName::Arm64Linux)
 }
 
 /// What the encoder refuses among the sweep's candidates, by kind. A change in what is

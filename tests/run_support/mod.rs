@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gloss::ir::Global;
+use gloss::target::TargetName;
 use gloss::target::elf::{EM_X86_64, Image, write};
+use gloss::target::runners::{host_runners, skip_lines};
 use gloss::target::x86_64::encode::encode;
 use gloss::target::x86_64::inst::{Sym, X};
 
@@ -21,30 +23,31 @@ pub const DEADLINE: Duration = Duration::from_secs(10);
 /// Exit status, standard output and standard error; or why the program did not exit.
 pub type Ran = Result<(i32, Vec<u8>, Vec<u8>), String>;
 
-fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+/// The command prefix that runs an x86-64 Linux executable, empty to run it directly, `None`
+/// for no runner. Split on spaces by design (ruling M2-R11): a runner path with a space is
+/// unsupported.
+pub fn runner() -> Option<Vec<String>> {
+    runner_for(TargetName::X86_64Linux)
 }
 
-/// The command prefix that runs an executable, empty to run it directly, `None` for no runner.
-pub fn runner() -> Option<Vec<String>> {
-    if let Some(v) = std::env::var_os("GLOSS_RUNNER") {
-        let v = v.into_string().expect("GLOSS_RUNNER must be valid UTF-8");
-        // Split on spaces by design (ruling M2-R11): a runner path with a space is unsupported.
-        return Some(
-            v.split(' ')
-                .filter(|w| !w.is_empty())
-                .map(String::from)
-                .collect(),
-        );
-    }
-    if cfg!(target_os = "macos") && on_path("orb") {
-        return Some(["orb", "-m", "gloss-amd64"].map(String::from).to_vec());
-    }
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Some(Vec::new());
-    }
-    None
+/// Like `runner()` for any target, without a skip message.
+pub fn runner_for(target: TargetName) -> Option<Vec<String>> {
+    host_runners()
+        .iter()
+        .find(|(t, _)| *t == target)
+        .map(|(_, r)| r.clone())
+}
+
+/// Every target with a runner and its command prefix (ruling P14). The skip line of a target
+/// with no runner (arm64 Linux) is printed once, here, to standard error past the harness.
+pub fn runners() -> Vec<(TargetName, Vec<String>)> {
+    static NOTE: std::sync::Once = std::sync::Once::new();
+    NOTE.call_once(|| {
+        for line in skip_lines(host_runners()) {
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }
+    });
+    host_runners().to_vec()
 }
 
 /// Prints the skip message straight to standard error, past the test harness's capture.
