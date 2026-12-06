@@ -81,6 +81,7 @@ impl Machine<'_> {
                 self.set(*r, addr as i64);
             }
             Inst::StackPointer(r) => self.set(*r, self.sp as i64),
+            Inst::PushedWord(r, k) => self.set(*r, self.sp as i64 + 8 * i64::from(*k)),
             Inst::Load { to, base, offset } => {
                 let addr = self.effective(*base, *offset);
                 self.check(addr, 8, false);

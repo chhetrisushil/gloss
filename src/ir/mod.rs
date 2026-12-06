@@ -261,6 +261,8 @@ pub enum Inst {
     Pop(Reg),
     AddressOf(Reg, Data),
     StackPointer(Reg),
+    /// The address of the k-th most recently pushed word; k = 0 is the top.
+    PushedWord(Reg, u32),
     Load {
         to: Reg,
         base: Reg,

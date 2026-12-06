@@ -200,8 +200,7 @@ fn err_text() -> Function {
 fn emit_byte(s: &mut Asm) {
     s.i(Push(A));
     s.push_const(2);
-    s.i(StackPointer(A));
-    s.i(AddImm(A, 8));
+    s.i(PushedWord(A, 1));
     s.i(Push(A));
     s.push_const(1);
     s.call("write_all");

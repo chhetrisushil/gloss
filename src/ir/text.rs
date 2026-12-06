@@ -79,6 +79,7 @@ pub fn inst_text(inst: &Inst) -> String {
         Inst::Pop(r) => format!("  pop {}", reg(r)),
         Inst::AddressOf(r, d) => format!("  {} = address of {}", reg(r), data(d)),
         Inst::StackPointer(r) => format!("  {} = stack pointer", reg(r)),
+        Inst::PushedWord(r, k) => format!("  {} = pushed word {k}", reg(r)),
         Inst::Load { to, base, offset } => format!("  {} = {}", reg(to), at(base, offset)),
         Inst::Store { base, offset, from } => format!("  {} = {}", at(base, offset), reg(from)),
         Inst::LoadByte { to, base, offset } => format!("  {} = byte {}", reg(to), at(base, offset)),
@@ -253,6 +254,7 @@ L3:
             Inst::AddressOf(A, Data::Global(Global::TestState)),
             Inst::AddressOf(A, Data::Global(Global::TraceState)),
             Inst::StackPointer(A),
+            Inst::PushedWord(B, 1),
             Inst::Load {
                 to: A,
                 base: B,
@@ -372,6 +374,7 @@ line 4
   a = address of test_state
   a = address of trace_state
   a = stack pointer
+  b = pushed word 1
   a = [b + 8]
   a = [b]
   a = [b - 8]
