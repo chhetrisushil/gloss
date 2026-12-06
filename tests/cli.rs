@@ -295,15 +295,41 @@ fn arm64_macos_is_refused_until_m11b() {
 }
 
 #[test]
-fn arm64_linux_is_refused_until_its_backend_lands() {
+fn arm64_linux_builds() {
     let p = temp_file("arm", "feature start\n  show 1\n");
+    let (code, out, err) = gloss(&["build", p.to_str().unwrap(), "--target", "arm64-linux"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "Built arm\n", ""));
+    let bytes = std::fs::read(p.with_extension("")).unwrap();
+    assert_eq!(&bytes[..4], b"\x7fELF");
+    // e_machine 183 is arm64
+    assert_eq!(u16::from_le_bytes([bytes[18], bytes[19]]), 183);
+}
+
+#[test]
+fn trace_refuses_a_target_this_machine_does_not_run_before_writing_anything() {
+    let text = "record Row\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  show 1\n";
+    let p = temp_file("tracerefuse", text);
     let before = leftover_files(&p);
-    for command in ["build", "explain"] {
-        let (code, out, err) = gloss(&[command, p.to_str().unwrap(), "--target", "arm64-linux"]);
-        assert_eq!((code, out.as_str()), (3, ""), "{command}");
-        assert_eq!(err, "gloss cannot build for arm64 Linux yet\n", "{command}");
-    }
+    // a target no machine that can run programs runs here: this one never builds for arm64
+    // macOS, so use the Linux target the host is not
+    let other = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "x86-64-linux"
+    } else {
+        "arm64-linux"
+    };
+    let args = [
+        "trace",
+        p.to_str().unwrap(),
+        "--allow",
+        "rows.csv",
+        "--target",
+        other,
+    ];
+    let (code, out, err) = gloss(&args);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(err.starts_with("gloss trace runs "), "{err}");
     assert_eq!(leftover_files(&p), before);
+    assert!(!p.with_extension("allow").exists());
 }
 
 #[test]
@@ -688,7 +714,8 @@ fn trace_of_a_failure_exits_2() {
     assert!(events.ends_with("}\n"));
 }
 
-/// Approval comes before the host check, so this runs on every host.
+/// On a host that runs the default target; elsewhere the host check comes first.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn trace_with_a_table_asks_for_approval() {
     let p = tabled("tracenoapproval", "feature start\n  load es\n");
@@ -723,17 +750,15 @@ fn trace_refuses_off_linux() {
     assert!(!p.with_extension("trace").exists());
 }
 
-/// Off Linux the approval is still recorded before the refusal.
+/// Off Linux the refusal comes first: no approval is asked for or recorded.
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 #[test]
-fn trace_records_the_approval_before_refusing_off_linux() {
+fn trace_refuses_off_linux_before_recording_an_approval() {
     let p = tabled("traceoffallow", "feature start\n  load es\n");
-    let (code, _, err) = gloss(&["trace", p.to_str().unwrap(), "--allow", "e.csv"]);
-    assert_eq!(
-        (code, err.as_str()),
-        (3, "gloss trace runs programs on Linux only\n")
-    );
-    assert!(p.with_extension("allow").exists());
+    let (code, out, err) = gloss(&["trace", p.to_str().unwrap(), "--allow", "e.csv"]);
+    assert_eq!((code, out.as_str()), (3, ""));
+    assert!(err.starts_with("gloss trace runs "), "{err}");
+    assert!(!p.with_extension("allow").exists());
 }
 
 /// A folder where the private folder for a run cannot be made, so setup fails.
