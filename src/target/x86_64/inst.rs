@@ -1,7 +1,5 @@
 //! Typed x86-64 instructions and their Intel-syntax text.
 
-use crate::ir::Global;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum R {
     Rax,
@@ -52,13 +50,7 @@ pub enum Mem {
     Rip(Sym),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Sym {
-    Text(u32),
-    Desc(u32),
-    Global(Global),
-    Label(String),
-}
+pub use crate::target::Sym;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum X {

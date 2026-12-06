@@ -4,6 +4,17 @@ pub mod elf;
 pub mod listing;
 pub mod x86_64;
 
+use crate::ir::Global;
+
+/// A named address: a text or descriptor in the read-only data, a global, or a code label.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Sym {
+    Text(u32),
+    Desc(u32),
+    Global(Global),
+    Label(String),
+}
+
 /// The targets `--target` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetName {
