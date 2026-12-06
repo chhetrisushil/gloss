@@ -567,6 +567,15 @@ fn prepare(
         return Err(3);
     }
     let checked = outcome.map_err(|_| 3)?;
+    // After the errors above, so a Mac user still sees them, and before the approval can
+    // write an `.allow` file.
+    if options.command == Command::Trace {
+        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        if let Some(refusal) = refusal_to_run(os, arch, options.target, "trace") {
+            let _ = writeln!(err, "{refusal}");
+            return Err(3);
+        }
+    }
     let entries = checked.permissions();
     crate::approve::check_flags(&entries, &options.allow, err).map_err(|_| 3)?;
     if !entries.is_empty() {
@@ -706,12 +715,7 @@ fn trace(
         Ok(checked) => checked,
         Err(status) => return status,
     };
-    // After the errors above, so a Mac user still sees them.
-    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    if let Some(refusal) = refusal_to_run(os, arch, options.target, "trace") {
-        let _ = writeln!(err, "{refusal}");
-        return 3;
-    }
+    // `prepare` has refused a target this machine does not run.
     let Some(bytes) = rendered_or_none(checked.trace_executable_for(options.target), err) else {
         return 3;
     };

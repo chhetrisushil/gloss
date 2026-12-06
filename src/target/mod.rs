@@ -98,11 +98,35 @@ pub fn x86_64_linux() -> Box<dyn Target> {
     Box::new(X86_64Linux)
 }
 
+struct Arm64Linux;
+
+impl Target for Arm64Linux {
+    fn name(&self) -> &'static str {
+        "arm64 Linux"
+    }
+
+    fn place(&self, offset: i64) -> String {
+        if offset < 0 {
+            format!("[x29, #-{}]", -offset)
+        } else {
+            format!("[x29, #{offset}]")
+        }
+    }
+
+    fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String> {
+        arm64::program::executable(m)
+    }
+
+    fn listing(&self, _m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
+        Err("arm64 listing arrives in task 13".into())
+    }
+}
+
 /// The target a name stands for, or why gloss cannot build for it yet.
 pub fn for_name(name: TargetName) -> Result<Box<dyn Target>, String> {
     match name {
         TargetName::X86_64Linux => Ok(x86_64_linux()),
-        TargetName::Arm64Linux => Err("gloss cannot build for arm64 Linux yet".into()),
+        TargetName::Arm64Linux => Ok(Box::new(Arm64Linux)),
         TargetName::Arm64Macos => Err("gloss cannot build for arm64 macOS yet".into()),
     }
 }
@@ -149,13 +173,10 @@ mod tests {
     }
 
     #[test]
-    fn only_x86_64_linux_builds_for_now() {
+    fn only_the_linux_targets_build_for_now() {
         assert!(super::for_name(TargetName::X86_64Linux).is_ok());
+        assert!(super::for_name(TargetName::Arm64Linux).is_ok());
         let err = |n| super::for_name(n).err();
-        assert_eq!(
-            err(TargetName::Arm64Linux).as_deref(),
-            Some("gloss cannot build for arm64 Linux yet")
-        );
         assert_eq!(
             err(TargetName::Arm64Macos).as_deref(),
             Some("gloss cannot build for arm64 macOS yet")

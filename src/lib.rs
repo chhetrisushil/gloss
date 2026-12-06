@@ -328,6 +328,22 @@ pub fn build_test_executable(text: &str) -> Result<Vec<u8>, Vec<Diagnostic>> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn executables_are_built_for_both_linux_targets_and_not_for_macos() {
+        use crate::target::TargetName::{Arm64Linux, Arm64Macos, X86_64Linux};
+        let (_, checked) = super::check_program("feature start\n  show 1\n");
+        let checked = checked.unwrap();
+        let machine = |t| {
+            u16::from_le_bytes(
+                checked.executable_for(t).unwrap()[18..20]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        assert_eq!((machine(X86_64Linux), machine(Arm64Linux)), (62, 183));
+        assert!(checked.executable_for(Arm64Macos).is_err());
+    }
+
+    #[test]
     fn flowcharts_label_a_continued_statement_on_two_lines() {
         let text = "feature start\n  show 1,\n    2\n";
         let (_, checked) = super::check_program(text);
