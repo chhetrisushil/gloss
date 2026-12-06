@@ -1,9 +1,9 @@
 //! Tests of the arm64 assembly listing.
 
-use super::inst::{A, text};
+use super::inst::{A, R, text};
 use super::listing::*;
-use super::program::assemble;
-use crate::ir::{Cond, Function, Inst, Label, Module};
+use super::program::{Assembled, Assembly, assemble};
+use crate::ir::{Cond, Function, Inst, Label, Module, Reg};
 use crate::target::listing::{Item, Ref};
 
 fn module(src: &str) -> Module {
@@ -98,5 +98,126 @@ fn line_markers_labels_and_jumps() {
         !items
             .iter()
             .any(|i| matches!(i, Item::Label { text, .. } if text == "f"))
+    );
+}
+
+fn empty(functions: Vec<Function>) -> Module {
+    Module {
+        functions,
+        texts: vec![],
+        descs: vec![],
+        table_records: vec![],
+    }
+}
+
+/// The refs of each instruction of routine `f`, which has `params` and `slots`.
+fn memory_refs(params: u32, slots: u32, code: Vec<A>) -> Vec<Vec<Ref>> {
+    let m = empty(vec![Function {
+        name: "f".to_string(),
+        params,
+        slots,
+        body: vec![],
+    }]);
+    let mut all = vec![A::Label("f".to_string())];
+    all.extend(code);
+    let a = Assembly {
+        routines: vec![Assembled {
+            name: "f".to_string(),
+            code: all,
+        }],
+    };
+    listing(&a, &m)
+        .unwrap()
+        .remove(0)
+        .items
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::Inst { refs, .. } => Some(refs),
+            _ => None,
+        })
+        .collect()
+}
+
+const FP: R = R::X(29);
+
+#[test]
+fn slot_and_input_refs() {
+    let items = shaped(
+        2,
+        3,
+        vec![
+            Inst::LoadSlot(Reg::A, 2),
+            Inst::LoadArg(Reg::A, 1),
+            Inst::Return,
+        ],
+    );
+    // A negative offset is the unscaled `ldur`.
+    assert_eq!(refs_of(&items, "ldur x0, [x29, #-16]"), vec![Ref::Slot(2)]);
+    assert_eq!(refs_of(&items, "ldr x0, [x29, #32]"), vec![Ref::Input(1)]);
+    // The saved `b` word, `[x29, #-32]`, is not a slot.
+    assert_eq!(refs_of(&items, "ldur x1, [x29, #-32]"), vec![]);
+}
+
+#[test]
+fn slot_and_input_bounds() {
+    let load = |o| A::Ldr(R::X(0), FP, o);
+    let got = memory_refs(
+        2,
+        3,
+        vec![
+            load(-8),  // first slot
+            load(-24), // last slot
+            load(-32), // saved b
+            load(-4),  // misaligned
+            load(0),   // saved x29
+            load(8),   // saved x30
+            load(16),  // input 2
+            load(32),  // input 1
+            load(48),  // past the inputs
+            load(24),  // misaligned for an input
+        ],
+    );
+    let none: Vec<Ref> = vec![];
+    assert_eq!(
+        got,
+        vec![
+            vec![Ref::Slot(1)],
+            vec![Ref::Slot(3)],
+            none.clone(),
+            none.clone(),
+            none.clone(),
+            none.clone(),
+            vec![Ref::Input(2)],
+            vec![Ref::Input(1)],
+            none.clone(),
+            none,
+        ]
+    );
+}
+
+#[test]
+fn only_the_frame_pointer_and_memory_forms_have_refs() {
+    let got = memory_refs(
+        1,
+        1,
+        vec![
+            A::Ldr(R::X(0), R::X(1), -8),
+            A::Ldr(R::X(0), R::Sp, 16),
+            A::Ldrb(R::X(0), FP, -8),
+            A::Strb(R::X(0), FP, 16),
+            A::Str(R::X(0), FP, -8),
+            A::AddI(R::X(0), FP, 8),
+        ],
+    );
+    assert_eq!(
+        got,
+        vec![
+            vec![],
+            vec![],
+            vec![Ref::Slot(1)],
+            vec![Ref::Input(1)],
+            vec![Ref::Slot(1)],
+            vec![]
+        ]
     );
 }
