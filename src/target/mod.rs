@@ -1,6 +1,7 @@
 //! Code generation targets.
 
 pub mod elf;
+pub(crate) mod layout;
 pub mod listing;
 pub mod x86_64;
 
