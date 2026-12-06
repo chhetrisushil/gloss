@@ -682,6 +682,51 @@ function listCheck(GlossModel, GlossView) {
 
 // More list cases: several marks on one list, one name in two frames, edge lengths, a list in a
 // record, a move that does not move, a jump, and a list that shrinks.
+// R7: the source panel shows the file of the cursor's line: the callee's while it runs, the
+// caller's again at the leave step (whose own `u` is the caller's, 0 for the main file).
+function filesCheck(GlossModel, GlossView) {
+  const frame = { f: "hello of greet.gloss", c: 3, v: [] };
+  const data = { source: ["feature start", "  show 1", "  run hello of greet.gloss"],
+    files: [{ path: "greet.gloss", source: ["feature hello", "  show 2"] }],
+    features: [{ name: "start", line: 1 }, { name: "hello of greet.gloss", line: 1, unit: 1 }],
+    tables: [],
+    steps: [
+      { c: "", d: 0, ch: [["line", [1, "start", 0], [1, "hello of greet.gloss", 0]], ["push", frame]] },
+      { c: "", d: 1, u: 1, ch: [["line", [1, "hello of greet.gloss", 0], [2, "hello of greet.gloss", 0]]] },
+      { c: "", d: 0, ch: [["line", [2, "hello of greet.gloss", 0], [3, "hello of greet.gloss", 1]], ["pop", frame]] },
+    ] };
+  const { app, doc } = fakeDocument("");
+  GlossView.mount(doc, GlossModel, data);
+  const p = parts(app, 3);
+  const heading = () => p.source.parent.children[0].textContent;
+  const shown = () => p.source.children.map((r) => r.children[1].textContent + "|" + r.attrs.class);
+  assert.deepStrictEqual([heading(), shown()],
+    ["Source", ["feature start|row current", "  show 1|row", "  run hello of greet.gloss|row"]]);
+  p.next.dispatch("click");
+  assert.deepStrictEqual([heading(), shown()],
+    ["Source greet.gloss", ["feature hello|row current", "  show 2|row"]], "inside the used file");
+  p.next.dispatch("click");
+  assert.deepStrictEqual([heading(), shown()],
+    ["Source greet.gloss", ["feature hello|row", "  show 2|row current"]]);
+  p.next.dispatch("click");
+  assert.deepStrictEqual([heading(), shown()],
+    ["Source", ["feature start|row", "  show 1|row", "  run hello of greet.gloss|row current"]],
+    "the leave step shows the call line in the main file");
+  // A frame's call line waits in the caller's file: not in the file shown inside the callee, and
+  // not any more once the frame is gone.
+  const go = (n) => { p.slider.value = String(n); p.slider.dispatch("input"); };
+  go(2);
+  assert.deepStrictEqual([heading(), shown()],
+    ["Source greet.gloss", ["feature hello|row", "  show 2|row current"]], "no waiting row in the used file");
+  go(0);
+  assert.deepStrictEqual([heading(), shown()],
+    ["Source", ["feature start|row current", "  show 1|row", "  run hello of greet.gloss|row"]],
+    "the call line does not wait after a jump back");
+  go(1);
+  go(3);
+  assert.deepStrictEqual(shown()[2], "  run hello of greet.gloss|row current");
+}
+
 function listCheck2(GlossModel, GlossView) {
   const nums = (n) => ({ list: Array.from({ length: n }, (_, i) => ({ number: String(i + 1) })) });
   const full = (n, at) => "[" + nums(n).list.map((c, i) => (i + 1 === at ? "*" : "") + c.number).join(", ") + "]";
@@ -1210,6 +1255,7 @@ function main() {
   callRowsCheck(GlossModel, GlossView);
   listCheck(GlossModel, GlossView);
   listCheck2(GlossModel, GlossView);
+  filesCheck(GlossModel, GlossView);
   console.log("frames most " + most);
   console.log("view ok");
 }

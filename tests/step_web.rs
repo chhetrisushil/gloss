@@ -289,8 +289,8 @@ fn waiting_rows_are_every_open_calls_line_not_only_the_top() {
     // position 3 the open calls are on lines 8 and 5, and the top one marks only line 5.
     let msg = mutated_view(
         "call_recursion",
-        "        wait(f.c, 1);\n",
-        "        wait(f.c, 1);\n        if (i > 1) wait(callLines[i - 1], -1);\n",
+        "        wait(unit, f.c, 1);\n",
+        "        wait(unit, f.c, 1);\n        if (i > 1) wait(callUnits[i - 1], callLines[i - 1], -1);\n",
     );
     assert!(
         msg.contains("view differs at position 3: row 8 classes (current 1, waiting 8,5)"),
@@ -757,4 +757,26 @@ fn marker_ids_are_unique_across_files() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 4, "{ids:?}");
+}
+
+#[test]
+fn view_switches_source_to_the_running_file() {
+    if !node_runs() {
+        return;
+    }
+    // The view check's hand-made two-file data runs with every case; a view that never leaves
+    // the main file fails it at the step inside the used file.
+    view_fails(
+        "show_markup",
+        "if (unit === shownUnit) return;",
+        "return;",
+        "inside the used file",
+    );
+    // So does one that takes the cursor feature's file at a leave, where the line is the caller's.
+    view_fails(
+        "show_markup",
+        "cur[2] && m.pos > 0 ?",
+        "false ?",
+        "the leave step shows the call line in the main file",
+    );
 }
