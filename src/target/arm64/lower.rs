@@ -7,8 +7,9 @@
 
 use std::collections::HashMap;
 
-use super::inst::{A, R, scaled_word_offset};
-use crate::ir::{Function, Inst, Reg};
+use super::inst::{A, R, scaled_byte_offset, scaled_word_offset};
+use crate::ir::{Data, Function, Global, Inst, Reg};
+use crate::target::Sym;
 
 const FP: R = R::X(29);
 const LR: R = R::X(30);
@@ -18,6 +19,12 @@ const FAR: R = R::X(16);
 /// Lowers one function; `params` maps every callable function to its parameter count.
 pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec<A>, String> {
     let mut out = vec![A::Label(f.name.clone())];
+    if f.name == "_start" {
+        // The kernel enters `_start` with `sp` at `argc`; keep it for the stack limit (P12).
+        out.push(A::MovSp(R::X(9), R::Sp));
+        address(R::X(10), Sym::Global(Global::EntrySp), &mut out);
+        out.push(A::Str(R::X(9), R::X(10), 0));
+    }
     for inst in &f.body {
         inst_a(f, params, inst, &mut out)?;
     }
@@ -36,11 +43,21 @@ fn word_reach(offset: i32) -> bool {
     scaled_word_offset(offset) || (-256..=255).contains(&offset)
 }
 
+/// Whether a byte load or store can name `offset` directly.
+fn byte_reach(offset: i32) -> bool {
+    scaled_byte_offset(offset) || (-256..=255).contains(&offset)
+}
+
 /// The base and offset a word access at `base + offset` uses: as given when it fits, else
 /// `x16` holds the address and the offset is 0.
 fn word_at(base: R, offset: i64, out: &mut Vec<A>) -> (R, i32) {
+    at(base, offset, word_reach, out)
+}
+
+/// As `word_at`, for the access whose direct offsets `reach` accepts.
+fn at(base: R, offset: i64, reach: fn(i32) -> bool, out: &mut Vec<A>) -> (R, i32) {
     match i32::try_from(offset) {
-        Ok(o) if word_reach(o) => return (base, o),
+        Ok(o) if reach(o) => return (base, o),
         _ => {}
     }
     constant(FAR, offset.unsigned_abs() as i64, out);
@@ -69,6 +86,12 @@ fn arg(f: &Function, k: u32, out: &mut Vec<A>) -> Result<(R, i32), String> {
         ));
     }
     Ok(word_at(FP, 16 + 16 * i64::from(f.params - k), out))
+}
+
+/// `d = address of sym`: `adrp` then the low 12 bits (ruling P9).
+fn address(d: R, sym: Sym, out: &mut Vec<A>) {
+    out.push(A::Adrp(d, sym.clone()));
+    out.push(A::AddLo(d, d, sym));
 }
 
 /// `d = v` as the shortest of `movz`, `movn`, or either followed by `movk`s (ruling P8).
@@ -145,6 +168,31 @@ fn inst_a(
             out.push(A::Ret);
         }
         Inst::Enter(n) => enter(f, *n, out)?,
+        Inst::StackPointer(r) => out.push(A::MovSp(reg(*r), R::Sp)),
+        Inst::AddressOf(r, d) => {
+            let sym = match d {
+                Data::Text(n) => Sym::Text(*n),
+                Data::Desc(n) => Sym::Desc(*n),
+                Data::Global(g) => Sym::Global(*g),
+            };
+            address(reg(*r), sym, out);
+        }
+        Inst::Load { to, base, offset } => {
+            let (b, o) = word_at(reg(*base), i64::from(*offset), out);
+            out.push(A::Ldr(reg(*to), b, o));
+        }
+        Inst::Store { base, offset, from } => {
+            let (b, o) = word_at(reg(*base), i64::from(*offset), out);
+            out.push(A::Str(reg(*from), b, o));
+        }
+        Inst::LoadByte { to, base, offset } => {
+            let (b, o) = at(reg(*base), i64::from(*offset), byte_reach, out);
+            out.push(A::Ldrb(reg(*to), b, o));
+        }
+        Inst::StoreByte { base, offset, from } => {
+            let (b, o) = at(reg(*base), i64::from(*offset), byte_reach, out);
+            out.push(A::Strb(reg(*from), b, o));
+        }
         Inst::Const(r, v) => constant(reg(*r), *v, out),
         Inst::Call(name) => {
             let Some(p) = params.get(name) else {

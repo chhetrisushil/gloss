@@ -4,7 +4,7 @@ use super::encode::encode;
 use super::inst::{A, R, text};
 use super::lower::lower_function;
 use crate::ir::Reg::{A as RA, B as RB};
-use crate::ir::{Function, Inst};
+use crate::ir::{Data, Function, Global, Inst, Reg};
 
 fn func(params: u32, slots: u32, body: Vec<Inst>) -> Function {
     Function {
@@ -239,6 +239,103 @@ fn calls_drop_their_arguments_sixteen_bytes_each() {
     let xs = lower_function(&f, &many).unwrap();
     let t: Vec<String> = xs.iter().skip(1).map(text).collect();
     assert_eq!(t, ["bl many", "mov x16, #0x12c0", "add sp, sp, x16"]);
+}
+
+#[test]
+fn the_stack_pointer_and_data_addresses() {
+    assert_eq!(one(Inst::StackPointer(RA)), ["mov x0, sp"]);
+    assert_eq!(
+        one(Inst::AddressOf(RA, Data::Text(2))),
+        ["adrp x0, text_2", "add x0, x0, :lo12:text_2"]
+    );
+    assert_eq!(
+        one(Inst::AddressOf(RB, Data::Desc(1))),
+        ["adrp x1, desc_1", "add x1, x1, :lo12:desc_1"]
+    );
+    assert_eq!(
+        one(Inst::AddressOf(RA, Data::Global(Global::HeapNext))),
+        ["adrp x0, heap_next", "add x0, x0, :lo12:heap_next"]
+    );
+}
+
+#[test]
+fn start_saves_the_entry_stack_pointer() {
+    let mut f = func(0, 0, vec![]);
+    f.name = "_start".to_string();
+    assert_eq!(
+        lines(&f),
+        [
+            "mov x9, sp",
+            "adrp x10, entry_sp",
+            "add x10, x10, :lo12:entry_sp",
+            "str x9, [x10]",
+        ]
+    );
+}
+
+fn load(to: Reg, base: Reg, offset: i32) -> Inst {
+    Inst::Load { to, base, offset }
+}
+
+#[test]
+fn word_loads_and_stores_use_the_offset_when_it_fits() {
+    assert_eq!(one(load(RA, RB, 8)), ["ldr x0, [x1, #8]"]);
+    assert_eq!(one(load(RA, RB, 0)), ["ldr x0, [x1]"]);
+    assert_eq!(one(load(RA, RB, 4)), ["ldur x0, [x1, #4]"]);
+    assert_eq!(one(load(RA, RB, 32760)), ["ldr x0, [x1, #32760]"]);
+    let store = Inst::Store {
+        base: RA,
+        offset: -8,
+        from: RB,
+    };
+    assert_eq!(one(store), ["stur x1, [x0, #-8]"]);
+}
+
+#[test]
+fn word_accesses_out_of_reach_go_through_x16() {
+    assert_eq!(
+        one(load(RA, RB, 300)),
+        ["mov x16, #0x12c", "add x16, x1, x16", "ldr x0, [x16]"]
+    );
+    assert_eq!(
+        one(load(RB, RA, -300)),
+        ["mov x16, #0x12c", "sub x16, x0, x16", "ldr x1, [x16]"]
+    );
+    let store = Inst::Store {
+        base: RB,
+        offset: i32::MIN,
+        from: RA,
+    };
+    assert_eq!(
+        one(store),
+        ["mov x16, #0x80000000", "sub x16, x1, x16", "str x0, [x16]"]
+    );
+}
+
+#[test]
+fn byte_loads_and_stores() {
+    let lb = |offset| Inst::LoadByte {
+        to: RB,
+        base: RA,
+        offset,
+    };
+    assert_eq!(one(lb(1)), ["ldrb w1, [x0, #1]"]);
+    assert_eq!(one(lb(4095)), ["ldrb w1, [x0, #4095]"]);
+    assert_eq!(one(lb(-256)), ["ldurb w1, [x0, #-256]"]);
+    assert_eq!(
+        one(lb(5000)),
+        ["mov x16, #0x1388", "add x16, x0, x16", "ldrb w1, [x16]"]
+    );
+    assert_eq!(
+        one(lb(-257)),
+        ["mov x16, #0x101", "sub x16, x0, x16", "ldrb w1, [x16]"]
+    );
+    let sb = Inst::StoreByte {
+        base: RB,
+        offset: 0,
+        from: RA,
+    };
+    assert_eq!(one(sb), ["strb w0, [x1]"]);
 }
 
 #[test]
