@@ -3,6 +3,7 @@
 
 use super::encode::encode;
 use super::inst::{A, Cc, R, text};
+use crate::target::Sym;
 
 pub(super) const X0: R = R::X(0);
 pub(super) const X1: R = R::X(1);
@@ -297,6 +298,24 @@ fn wide_move_shifts_out_of_range_are_refused() {
     }
     assert!(refuses(A::MovN(X0, 1, 8)).contains("shift"));
     assert!(refuses(A::MovK(X0, 1, 64)).contains("shift"));
+}
+
+#[test]
+fn a_writeback_that_also_transfers_its_base_is_refused() {
+    assert!(refuses(A::StrPre(X1, X1, -16)).contains("base"));
+    assert!(refuses(A::LdrPost(X1, X1, 16)).contains("base"));
+    assert!(refuses(A::StpPre(X0, X1, X1, -16)).contains("base"));
+    assert!(refuses(A::LdpPost(X1, X0, X1, 16)).contains("base"));
+    assert!(encode(&[A::StpPre(X29, X30, SP, -16)]).is_ok());
+    assert!(encode(&[A::StrPre(X0, X1, -16)]).is_ok());
+}
+
+#[test]
+fn a_low_twelve_bit_add_naming_sp_is_refused() {
+    let s = Sym::Text(3);
+    assert!(refuses(A::AddLo(SP, X0, s.clone())).contains("sp"));
+    assert!(refuses(A::AddLo(X0, SP, s.clone())).contains("sp"));
+    assert!(refuses(A::AddLo(X0, ZR, s)).contains("xzr"));
 }
 
 #[test]

@@ -203,11 +203,21 @@ fn mem(scaled: u32, unscaled: u32, unit: i32, t: R, b: R, o: i32) -> Result<u32,
     Err(format!("offset {o} is not encodable"))
 }
 
+/// A load or store that writes its base back may not also transfer the base register
+/// (the architecture leaves the result unpredictable).
+fn writeback_base(transfer: &[R], b: R) -> Result<(), String> {
+    if b != R::Sp && transfer.contains(&b) {
+        return Err("the base is also a transfer register".to_string());
+    }
+    Ok(())
+}
+
 /// `str` pre-indexed or `ldr` post-indexed: a 9-bit signed offset.
 fn indexed(base: u32, t: R, b: R, o: i32) -> Result<u32, String> {
     if !(-256..=255).contains(&o) {
         return Err(format!("offset {o} is not in -256..=255"));
     }
+    writeback_base(&[t], b)?;
     Ok(base | ((o & 0x1ff) as u32) << 12 | spr(b)? << 5 | zr(t)?)
 }
 
@@ -216,6 +226,7 @@ fn pair(base: u32, t: R, u: R, b: R, o: i32) -> Result<u32, String> {
     if o % 8 != 0 || !(-512..=504).contains(&o) {
         return Err(format!("offset {o} is not a multiple of 8 in -512..=504"));
     }
+    writeback_base(&[t, u], b)?;
     Ok(base | (((o / 8) & 0x7f) as u32) << 15 | zr(u)? << 10 | spr(b)? << 5 | zr(t)?)
 }
 
@@ -273,6 +284,11 @@ fn one(a: &A) -> Result<u32, String> {
         // `adrp d, 0` and `add d, n, #0`: the address bits are filled in after layout
         A::Adrp(R::Xzr, _) => return Err("xzr is not allowed here".to_string()),
         A::Adrp(d, _) => 0x9000_0000 | zr(*d)?,
+        // objdump prints `add x0, sp, #0` as `mov`, so `sp` is refused (the lowering adds a
+        // symbol's low bits to a scratch register only)
+        A::AddLo(R::Sp, ..) | A::AddLo(_, R::Sp, _) => {
+            return Err("sp is not allowed here".to_string());
+        }
         A::AddLo(d, n, _) => 0x9100_0000 | spr(*n)? << 5 | spr(*d)?,
         A::B(_)
         | A::Bl(_)
