@@ -1,8 +1,10 @@
-//! Placing the program overview: a frame per file, a box per feature, an arrow per calling pair
-//! on its own vertical lane (D95, D98).
+//! Drawing the program overview as SVG: a frame per file, a box per feature, an arrow per
+//! calling pair on its own vertical lane (D95, D98).
 
 use super::layout::{MARGIN, Rect, box_size};
 use super::overview::Overview;
+use super::svg::{escape, header};
+use std::fmt::Write;
 
 /// The height of the label band at the top of a frame.
 const BAND: i32 = 24;
@@ -75,6 +77,52 @@ pub(super) fn place(o: &Overview) -> Placed {
     }
 }
 
+/// The overview as SVG, in the flowchart's look.
+pub(crate) fn overview_svg(title: &str, o: &Overview) -> String {
+    let p = place(o);
+    let mut s = header(title, p.size, "arrow");
+    let mut boxes = p.boxes.iter();
+    for (f, r) in o.frames.iter().zip(&p.frames) {
+        let _ = writeln!(
+            s,
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"black\"/>",
+            r.x, r.y, r.w, r.h
+        );
+        let _ = writeln!(
+            s,
+            "<text x=\"{}\" y=\"{}\">{}</text>",
+            r.x + 8,
+            r.y + 17,
+            escape(&f.label)
+        );
+        for name in &f.features {
+            let b = boxes.next().expect("a box per feature");
+            let _ = writeln!(
+                s,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"white\" stroke=\"black\"/>",
+                b.x, b.y, b.w, b.h
+            );
+            let _ = writeln!(
+                s,
+                "<text x=\"{}\" y=\"{}\">{}</text>",
+                b.x + 12,
+                b.y + 23,
+                escape(name)
+            );
+        }
+    }
+    for route in &p.routes {
+        let points: Vec<String> = route.iter().map(|(x, y)| format!("{x},{y}")).collect();
+        let _ = writeln!(
+            s,
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"black\" marker-end=\"url(#arrow)\"/>",
+            points.join(" ")
+        );
+    }
+    s.push_str("</svg>\n");
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::overview::Frame;
@@ -136,5 +184,33 @@ mod tests {
         let r = &p.routes[3];
         assert_eq!(r[0].0, r[3].0);
         assert_eq!(r[3].1 - r[0].1, 6, "{r:?}");
+        let s = overview_svg("t", &three_files());
+        assert_eq!(s.matches("<polyline").count(), 4, "{s}");
+    }
+
+    #[test]
+    fn overview_three_files_matches_its_golden() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/flowchart/overview_tests/three_files.svg"
+        );
+        let got = overview_svg("main.gloss: overview", &three_files());
+        if std::env::var_os("GLOSS_BLESS").is_some_and(|v| v == "1") {
+            std::fs::write(path, &got).expect("write the golden");
+            panic!("blessed {path}, rerun without GLOSS_BLESS");
+        }
+        let want = std::fs::read_to_string(path).expect("the golden exists");
+        if got != want {
+            let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+            let at = (0..g.len().max(w.len()))
+                .find(|&i| g.get(i) != w.get(i))
+                .unwrap_or(0);
+            panic!(
+                "{path} differs at line {}:\n  got:  {:?}\n  want: {:?}",
+                at + 1,
+                g.get(at),
+                w.get(at)
+            );
+        }
     }
 }
