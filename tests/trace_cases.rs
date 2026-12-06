@@ -9,7 +9,7 @@ mod run_support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use run_support::{DEADLINE, TempDir, copy_tree, run_case};
+use run_support::{DEADLINE, TempDir, copy_tree, count_cases, each_target, run_case};
 
 include!("trace_sweep.inc");
 
@@ -71,44 +71,61 @@ fn beside(case: &Path, ext: &str) -> Option<Vec<u8>> {
 #[test]
 fn every_trace_case_matches_on_linux() {
     assert!(cases().len() >= MIN_TRACE_CASES, "too few trace cases");
-    let dir = TempDir::new("trace-cases");
-    for case in cases() {
-        let name = case.file_stem().unwrap().to_str().unwrap();
-        let text = std::fs::read_to_string(&case).unwrap();
-        let bytes = gloss::build_trace_executable(&text)
-            .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
-        let exe = dir.0.join(name);
-        std::fs::write(&exe, bytes).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let work = dir.0.join(format!("{name}-work"));
-        std::fs::create_dir_all(&work).unwrap();
-        if case.with_extension("files").is_dir() {
-            copy_tree(&case.with_extension("files"), &work);
+    // `gloss trace` runs the program on the host; here the library builds the same trace
+    // executable for each target and the target's runner runs it.
+    each_target(|target| {
+        let dir = TempDir::new(&format!("trace-cases-{}", target.flag()));
+        let mut ran_cases = 0;
+        for case in cases() {
+            let name = case.file_stem().unwrap().to_str().unwrap();
+            let text = std::fs::read_to_string(&case).unwrap();
+            let bytes = trace_executable(&text, target)
+                .unwrap_or_else(|d| panic!("{name}: does not build: {d}"));
+            let exe = dir.0.join(name);
+            std::fs::write(&exe, bytes).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let work = dir.0.join(format!("{name}-work"));
+            std::fs::create_dir_all(&work).unwrap();
+            if case.with_extension("files").is_dir() {
+                copy_tree(&case.with_extension("files"), &work);
+            }
+            let input = beside(&case, "in").unwrap_or_default();
+            let ran = run_case(&exe, &input, DEADLINE, &work, &[], None).expect("a runner");
+            let status = beside(&case, "status")
+                .map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
+            let want = (
+                status,
+                beside(&case, "trace").expect("every case has a .trace file"),
+                beside(&case, "err").unwrap_or_default(),
+            );
+            assert_eq!(ran.unwrap(), want, "case {name}");
+            ran_cases += 1;
         }
-        let input = beside(&case, "in").unwrap_or_default();
-        let Some(ran) = run_case(&exe, &input, DEADLINE, &work, &[], None) else {
-            return;
-        };
-        let status = beside(&case, "status")
-            .map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
-        let want = (
-            status,
-            beside(&case, "trace").expect("every case has a .trace file"),
-            beside(&case, "err").unwrap_or_default(),
-        );
-        assert_eq!(ran.unwrap(), want, "{name}");
+        count_cases("trace_cases", target, ran_cases, MIN_TRACE_CASES);
+    });
+}
+
+/// The trace executable of a program for `target`, or the messages that stop it building.
+fn trace_executable(text: &str, target: gloss::target::TargetName) -> Result<Vec<u8>, String> {
+    match gloss::check_program(text) {
+        (_, Some(checked)) => checked.trace_executable_for(target).map_err(|d| d.render()),
+        (diagnostics, None) => Err(diagnostics
+            .iter()
+            .map(|d| d.render())
+            .collect::<Vec<_>>()
+            .join("; ")),
     }
 }
 
 #[test]
 fn a_call_nested_too_deep_ends_on_the_enter_then_the_failure_on_linux() {
-    let dir = TempDir::new("trace-deep");
-    let exe = dir.0.join("deep");
-    std::fs::write(&exe, gloss::build_trace_executable(DEEP_PROGRAM).unwrap()).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let Some(ran) = run_case(&exe, b"", DEADLINE, &dir.0, &[], None) else {
-        return;
-    };
-    let (status, stdout, _) = ran.unwrap();
-    assert_eq!((status, deep_ending(&stdout)), (2, DEEP_ENDING.to_string()));
+    each_target(|target| {
+        let dir = TempDir::new(&format!("trace-deep-{}", target.flag()));
+        let exe = dir.0.join("deep");
+        std::fs::write(&exe, trace_executable(DEEP_PROGRAM, target).unwrap()).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ran = run_case(&exe, b"", DEADLINE, &dir.0, &[], None).expect("a runner");
+        let (status, stdout, _) = ran.unwrap();
+        assert_eq!((status, deep_ending(&stdout)), (2, DEEP_ENDING.to_string()));
+    });
 }
