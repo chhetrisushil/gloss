@@ -64,8 +64,12 @@ pub enum A {
     Cmp(R, R),
     CmpI(R, u16),
     Cset(R, Cc),
-    /// `ldr` when `scaled_word_offset` holds, else `ldur`.
+    /// `ldr` when `scaled_word_offset` holds, else `ldur`. The encoder accepts only a scaled
+    /// offset (a non-negative multiple of 8 up to 32760) or one in -256..=255; any other offset
+    /// (such as 12 000 000, or 300 that is not a multiple of 8) is an `Err`, so the lowering
+    /// moves it through a scratch register first.
     Ldr(R, R, i32),
+    /// `str` or `stur`, with the same encodable offsets as `Ldr`.
     Str(R, R, i32),
     /// `ldrb` when `scaled_byte_offset` holds, else `ldurb`.
     Ldrb(R, R, i32),
@@ -107,6 +111,10 @@ pub fn text(a: &A) -> String {
         A::MovK(d, v, 0) => format!("movk {}, #{v:#x}", reg(*d)),
         A::MovK(d, v, s) => format!("movk {}, #{v:#x}, lsl #{s}", reg(*d)),
         A::MovR(d, s) | A::MovSp(d, s) => format!("mov {}, {}", reg(*d), reg(*s)),
+        // objdump prints `add x0, sp, #0` (and every `add` of 0 that touches sp) as `mov`.
+        A::AddI(d, n, 0) if *d == R::Sp || *n == R::Sp => {
+            format!("mov {}, {}", reg(*d), reg(*n))
+        }
         A::AddI(d, n, v) => format!("add {}, {}, #{v:#x}", reg(*d), reg(*n)),
         A::SubI(d, n, v) => format!("sub {}, {}, #{v:#x}", reg(*d), reg(*n)),
         A::AddsI(d, n, v) => format!("adds {}, {}, #{v:#x}", reg(*d), reg(*n)),
@@ -126,6 +134,8 @@ pub fn text(a: &A) -> String {
         A::Sdiv(d, n, m) => three("sdiv", *d, *n, *m),
         A::Udiv(d, n, m) => three("udiv", *d, *n, *m),
         A::Msub(d, n, m, a) => format!("msub {}, {}, {}, {}", reg(*d), reg(*n), reg(*m), reg(*a)),
+        // `lsl #0` is `ubfm #0, #63`, which objdump prints as `lsr #0`.
+        A::Lsl(d, s, 0) => format!("lsr {}, {}, #0", reg(*d), reg(*s)),
         A::Lsl(d, s, n) => format!("lsl {}, {}, #{n}", reg(*d), reg(*s)),
         A::Lsr(d, s, n) => format!("lsr {}, {}, #{n}", reg(*d), reg(*s)),
         A::Asr(d, s, n) => format!("asr {}, {}, #{n}", reg(*d), reg(*s)),

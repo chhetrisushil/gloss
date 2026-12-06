@@ -83,6 +83,20 @@ fn logic_multiply_divide_and_shifts() {
 }
 
 #[test]
+fn objdump_spells_lsl_zero_as_lsr_and_add_zero_of_sp_as_mov() {
+    // GNU as and objdump in gloss-arm64: d340fc20 `lsr x0, x1, #0`, 910003e0 `mov x0, sp`,
+    // 9100003f `mov sp, x1`, 91000041 `add x1, x2, #0x0`, d10003e0 `sub x0, sp, #0x0`.
+    assert_eq!(text(&A::Lsl(X0, X1, 0)), "lsr x0, x1, #0");
+    assert_eq!(text(&A::Lsl(X0, X1, 3)), "lsl x0, x1, #3");
+    assert_eq!(text(&A::AddI(X0, R::Sp, 0)), "mov x0, sp");
+    assert_eq!(text(&A::AddI(R::Sp, X1, 0)), "mov sp, x1");
+    assert_eq!(text(&A::AddI(FP, R::Sp, 0)), "mov x29, sp");
+    assert_eq!(text(&A::AddI(X1, X2, 0)), "add x1, x2, #0x0");
+    assert_eq!(text(&A::AddI(X0, R::Sp, 16)), "add x0, sp, #0x10");
+    assert_eq!(text(&A::SubI(X0, R::Sp, 0)), "sub x0, sp, #0x0");
+}
+
+#[test]
 fn compares_and_condition_codes() {
     assert_eq!(text(&A::Cmp(X0, X1)), "cmp x0, x1");
     assert_eq!(text(&A::CmpI(X0, 7)), "cmp x0, #0x7");
