@@ -20,7 +20,7 @@ fn every_helper_label_starts_with_the_prefix() {
 fn the_status_is_set_in_x9_and_x1_is_never_written() {
     let xs = helpers();
     let status = |n: u16| A::MovZ(R::X(9), n, 0);
-    assert!(xs.contains(&status(0)) && xs.contains(&status(1)));
+    assert!(xs.contains(&status(0)) && xs.contains(&status(1)) && xs.contains(&status(2)));
     let x1 = R::X(1);
     for a in &xs {
         let written = match a {
@@ -41,7 +41,15 @@ fn the_status_is_set_in_x9_and_x1_is_never_written() {
 }
 
 #[test]
-fn the_helpers_start_with_the_multiply_entry() {
+fn the_entries_are_laid_out_in_order() {
+    let labels: Vec<String> = helpers()
+        .into_iter()
+        .filter_map(|a| match a {
+            A::Label(l) if ENTRIES.contains(&l.as_str()) => Some(l),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ENTRIES);
     assert_eq!(text(&helpers()[0]), format!("{MULTIPLY}:"));
 }
 

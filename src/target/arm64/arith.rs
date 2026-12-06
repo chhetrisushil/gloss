@@ -60,6 +60,8 @@ pub fn call(name: &str, out: &mut Vec<A>) -> Result<(), String> {
 pub fn helpers() -> Vec<A> {
     let mut xs = Vec::new();
     multiply(&mut xs);
+    divide(&mut xs);
+    remainder(&mut xs);
     finish(&mut xs);
     xs
 }
@@ -108,6 +110,80 @@ fn multiply(out: &mut Vec<A>) {
         A::Lsl(q1, q1, 32),
         A::Orr(q_lo, q1, lo),
         A::B(FINISH.into()),
+    ]);
+}
+
+/// Model `divide`. Registers: x15 |b|, x10:x11 the dividend then the quotient, x12 the
+/// remainder, x13 and x17 scratch, x14 the step count, x16 the quotient's sign.
+fn divide(out: &mut Vec<A>) {
+    let (d, hi, lo, rem) = (x(15), x(10), x(11), x(12));
+    let (t, u, count, sign) = (x(13), x(17), x(14), x(16));
+    out.extend([
+        label(DIVIDE),
+        // if b == 0 { return (0, ZERO) }
+        A::Cbz(x(1), ZERO.into()),
+        // let (sa, sb) = (a >> 63, b >> 63): the signs as 0 or -1 (rem and count hold them).
+        A::Asr(rem, x(0), 63),
+        A::Asr(count, x(1), 63),
+        // let magnitude_a = (a ^ sa) - sa; let d = (b ^ sb) - sb
+        A::Eor(t, x(0), rem),
+        A::Sub(t, t, rem),
+        A::Eor(d, x(1), count),
+        A::Sub(d, d, count),
+        // let sign = (sa ^ sb) >> 63
+        A::Eor(sign, rem, count),
+        A::Lsr(sign, sign, 63),
+        // lo = magnitude_a * SCALE; hi = umulh(magnitude_a, SCALE); rem = 0
+        mov(u, SCALE as u16),
+        A::Mul(lo, t, u),
+        A::Umulh(hi, t, u),
+        mov(rem, 0),
+        // for _ in 0..128 {
+        mov(count, 128),
+        label("arm64.divide_step"),
+        //     let top = hi >> 63; let carry = lo >> 63
+        A::Lsr(t, hi, 63),
+        A::Lsr(u, lo, 63),
+        //     hi = (hi << 1) | carry; lo <<= 1
+        A::Lsl(hi, hi, 1),
+        A::Orr(hi, hi, u),
+        A::Lsl(lo, lo, 1),
+        //     rem = (rem << 1) | top
+        A::Lsl(rem, rem, 1),
+        A::Orr(rem, rem, t),
+        //     if rem >= d { rem -= d; lo += 1 }
+        A::Cmp(rem, d),
+        A::Bcc(Cc::Lo, "arm64.divide_next".into()),
+        A::Sub(rem, rem, d),
+        A::AddI(lo, lo, 1),
+        label("arm64.divide_next"),
+        // }
+        A::SubsI(count, count, 1),
+        A::Bcc(Cc::Ne, "arm64.divide_step".into()),
+        // if rem >= d - rem { lo.overflowing_add(1); carry into hi }
+        A::Sub(t, d, rem),
+        A::Cmp(rem, t),
+        A::Bcc(Cc::Lo, FINISH.into()),
+        A::AddsI(lo, lo, 1),
+        A::Bcc(Cc::Lo, FINISH.into()),
+        A::AddI(hi, hi, 1),
+        A::B(FINISH.into()),
+    ]);
+}
+
+/// Model `remainder`: the remainder keeps the dividend's sign. `sdiv` of `i64::MIN / -1`
+/// gives `i64::MIN` without trapping and `msub` then gives 0, so -1 needs no case.
+fn remainder(out: &mut Vec<A>) {
+    let q = x(10);
+    out.extend([
+        label(REMAINDER),
+        // if b == 0 { return (0, ZERO) }
+        A::Cbz(x(1), ZERO.into()),
+        // let q = a / b; a - q * b
+        A::Sdiv(q, x(0), x(1)),
+        A::Msub(x(0), q, x(1), x(0)),
+        mov(x(9), 0),
+        A::Ret,
     ]);
 }
 
