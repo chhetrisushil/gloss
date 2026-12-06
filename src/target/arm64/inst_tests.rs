@@ -1,10 +1,36 @@
-use super::inst::{A, R, scaled_byte_offset, scaled_word_offset, text};
+use super::inst::{A, Cc, R, scaled_byte_offset, scaled_word_offset, text};
+use crate::target::Sym;
 
 const X0: R = R::X(0);
 const X1: R = R::X(1);
 const X2: R = R::X(2);
 const X3: R = R::X(3);
 const FP: R = R::X(29);
+const LR: R = R::X(30);
+
+fn l(s: &str) -> String {
+    s.to_string()
+}
+
+#[test]
+fn word_loads_and_stores_are_scaled_for_a_non_negative_multiple_of_eight() {
+    for o in [0, 8, 16, 264, 32760] {
+        assert!(scaled_word_offset(o), "{o}");
+    }
+    for o in [-8, -256, 4, 255, 12, 32768, 32761] {
+        assert!(!scaled_word_offset(o), "{o}");
+    }
+}
+
+#[test]
+fn byte_loads_and_stores_are_scaled_for_zero_to_4095() {
+    for o in [0, 1, 5, 4095] {
+        assert!(scaled_byte_offset(o), "{o}");
+    }
+    for o in [-1, -256, 4096] {
+        assert!(!scaled_byte_offset(o), "{o}");
+    }
+}
 
 #[test]
 fn wide_moves_print_as_objdump_prints_them() {
@@ -57,21 +83,91 @@ fn logic_multiply_divide_and_shifts() {
 }
 
 #[test]
-fn word_loads_and_stores_are_scaled_for_a_non_negative_multiple_of_eight() {
-    for o in [0, 8, 16, 264, 32760] {
-        assert!(scaled_word_offset(o), "{o}");
-    }
-    for o in [-8, -256, 4, 255, 12, 32768, 32761] {
-        assert!(!scaled_word_offset(o), "{o}");
+fn compares_and_condition_codes() {
+    assert_eq!(text(&A::Cmp(X0, X1)), "cmp x0, x1");
+    assert_eq!(text(&A::CmpI(X0, 7)), "cmp x0, #0x7");
+    assert_eq!(text(&A::CmpI(X0, 4095)), "cmp x0, #0xfff");
+    let all = [
+        (Cc::Eq, "eq"),
+        (Cc::Ne, "ne"),
+        (Cc::Hs, "cs"),
+        (Cc::Lo, "cc"),
+        (Cc::Mi, "mi"),
+        (Cc::Pl, "pl"),
+        (Cc::Vs, "vs"),
+        (Cc::Vc, "vc"),
+        (Cc::Hi, "hi"),
+        (Cc::Ls, "ls"),
+        (Cc::Ge, "ge"),
+        (Cc::Lt, "lt"),
+        (Cc::Gt, "gt"),
+        (Cc::Le, "le"),
+    ];
+    for (c, name) in all {
+        assert_eq!(text(&A::Cset(X0, c)), format!("cset x0, {name}"));
+        assert_eq!(text(&A::Bcc(c, l(".L3"))), format!("b.{name} .L3"));
     }
 }
 
 #[test]
-fn byte_loads_and_stores_are_scaled_for_zero_to_4095() {
-    for o in [0, 1, 5, 4095] {
-        assert!(scaled_byte_offset(o), "{o}");
-    }
-    for o in [-1, -256, 4096] {
-        assert!(!scaled_byte_offset(o), "{o}");
-    }
+fn loads_and_stores_pick_ldr_or_ldur_by_offset() {
+    assert_eq!(text(&A::Ldr(X0, FP, 0)), "ldr x0, [x29]");
+    assert_eq!(text(&A::Ldr(X0, FP, 8)), "ldr x0, [x29, #8]");
+    assert_eq!(text(&A::Ldr(X0, FP, 32760)), "ldr x0, [x29, #32760]");
+    assert_eq!(text(&A::Ldr(X0, R::Sp, 16)), "ldr x0, [sp, #16]");
+    assert_eq!(text(&A::Ldr(X0, FP, -8)), "ldur x0, [x29, #-8]");
+    assert_eq!(text(&A::Ldr(X0, FP, 4)), "ldur x0, [x29, #4]");
+    assert_eq!(text(&A::Ldr(X0, FP, -256)), "ldur x0, [x29, #-256]");
+    assert_eq!(text(&A::Str(X0, FP, 8)), "str x0, [x29, #8]");
+    assert_eq!(text(&A::Str(X0, FP, -8)), "stur x0, [x29, #-8]");
+    assert_eq!(text(&A::Str(R::Xzr, FP, -16)), "stur xzr, [x29, #-16]");
+    assert_eq!(text(&A::Str(R::Xzr, FP, 16)), "str xzr, [x29, #16]");
+}
+
+#[test]
+fn byte_loads_and_stores_name_the_word_register() {
+    assert_eq!(text(&A::Ldrb(X0, X1, 0)), "ldrb w0, [x1]");
+    assert_eq!(text(&A::Ldrb(X0, X1, 5)), "ldrb w0, [x1, #5]");
+    assert_eq!(text(&A::Ldrb(X0, X1, -1)), "ldurb w0, [x1, #-1]");
+    assert_eq!(text(&A::Strb(X0, X1, 5)), "strb w0, [x1, #5]");
+    assert_eq!(text(&A::Strb(X0, X1, -1)), "sturb w0, [x1, #-1]");
+    assert_eq!(text(&A::Strb(R::Xzr, X1, 0)), "strb wzr, [x1]");
+}
+
+#[test]
+fn the_frame_record_and_stack_forms() {
+    assert_eq!(text(&A::StrPre(X0, R::Sp, -16)), "str x0, [sp, #-16]!");
+    assert_eq!(text(&A::LdrPost(X0, R::Sp, 16)), "ldr x0, [sp], #16");
+    assert_eq!(
+        text(&A::StpPre(FP, LR, R::Sp, -16)),
+        "stp x29, x30, [sp, #-16]!"
+    );
+    assert_eq!(
+        text(&A::LdpPost(FP, LR, R::Sp, 16)),
+        "ldp x29, x30, [sp], #16"
+    );
+}
+
+#[test]
+fn data_addresses_and_branches_are_symbolic() {
+    assert_eq!(text(&A::Adrp(X0, Sym::Text(3))), "adrp x0, text_3");
+    assert_eq!(
+        text(&A::AddLo(X0, X0, Sym::Text(3))),
+        "add x0, x0, :lo12:text_3"
+    );
+    assert_eq!(text(&A::Adrp(X0, Sym::Desc(2))), "adrp x0, desc_2");
+    assert_eq!(text(&A::B(l(".L3"))), "b .L3");
+    assert_eq!(text(&A::Bl(l("main"))), "bl main");
+    assert_eq!(text(&A::Bcc(Cc::Vs, l(".L3"))), "b.vs .L3");
+    assert_eq!(text(&A::Cbz(X0, l(".L3"))), "cbz x0, .L3");
+    assert_eq!(text(&A::Cbnz(X0, l(".L3"))), "cbnz x0, .L3");
+    assert_eq!(text(&A::Blr(R::X(16))), "blr x16");
+}
+
+#[test]
+fn control_and_markers() {
+    assert_eq!(text(&A::Ret), "ret");
+    assert_eq!(text(&A::Svc), "svc #0x0");
+    assert_eq!(text(&A::Label(l(".L3"))), ".L3:");
+    assert_eq!(text(&A::Comment(l("note"))), "; note");
 }
