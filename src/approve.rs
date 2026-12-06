@@ -187,7 +187,12 @@ mod tests {
         prompt: &mut Fake,
     ) -> Ran {
         let allow: Vec<String> = flags.iter().map(|s| s.to_string()).collect();
-        let options = BuildOptions { allow, command };
+        let target = crate::TargetName::X86_64Linux;
+        let options = BuildOptions {
+            allow,
+            command,
+            target,
+        };
         let entries: Vec<Entry> = files.iter().map(|f| entry(f)).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let source = dir.join("t.gloss");

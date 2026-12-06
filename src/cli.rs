@@ -30,6 +30,8 @@ pub struct BuildOptions {
     pub allow: Vec<String>,
     /// The command, which the refusal to approve names.
     pub command: Command,
+    /// The machine the program is built for.
+    pub target: TargetName,
 }
 
 /// The commands that list and approve file permissions.
@@ -114,6 +116,45 @@ fn parse_args(args: &[String]) -> Option<Args<'_>> {
     })
 }
 
+/// The target `--target` names, or the message that refuses it (P2). Without the flag it is
+/// x86-64 Linux on every host (R1).
+fn target_of(flag: Option<&str>) -> Result<TargetName, String> {
+    let Some(text) = flag else {
+        return Ok(TargetName::X86_64Linux);
+    };
+    match TargetName::parse(text) {
+        None => Err(format!(
+            "unknown target \"{text}\"; use x86-64-linux, arm64-linux or arm64-macos"
+        )),
+        // A target gloss cannot build for yet is refused here, before anything is read or
+        // written, in `for_name`'s own words.
+        Some(name) => crate::target::for_name(name).map(|_| name),
+    }
+}
+
+/// Why `gloss <command>` cannot run a program built for `target` on this machine, if it
+/// cannot (P3): the machine runs nothing, or runs another target's programs.
+fn refusal_to_run(os: &str, arch: &str, target: TargetName, command: &str) -> Option<String> {
+    use crate::testrun::host_runs;
+    let host = TargetName::host_for(os, arch);
+    if !host_runs(os, arch, TargetName::X86_64Linux) && !host_runs(os, arch, TargetName::Arm64Linux)
+    {
+        let what = if command == "test" {
+            "tests"
+        } else {
+            "programs"
+        };
+        return Some(format!("gloss {command} runs {what} on Linux only"));
+    }
+    if host_runs(os, arch, target) {
+        return None;
+    }
+    let machine = host.display();
+    Some(format!(
+        "gloss {command} runs programs for this machine only ({machine})"
+    ))
+}
+
 /// Runs one command; returns the exit status (0 success, 3 anything else).
 pub fn run(
     args: &[String],
@@ -140,7 +181,7 @@ pub fn run_in(
         file,
         allow,
         view,
-        target: _,
+        target,
     }) = parse_args(args)
     else {
         let _ = err.write_all(USAGE.as_bytes());
@@ -150,6 +191,13 @@ pub fn run_in(
         let _ = err.write_all(USAGE.as_bytes());
         return 3;
     }
+    let target = match target_of(target.as_deref()) {
+        Ok(target) => target,
+        Err(message) => {
+            let _ = writeln!(err, "{message}");
+            return 3;
+        }
+    };
     // The view is checked before the file is looked at (P14, X22).
     if command == "step" {
         if let Err(code) = check_view(view.as_deref(), err) {
@@ -176,16 +224,18 @@ pub fn run_in(
             let options = BuildOptions {
                 allow,
                 command: Command::Build,
+                target,
             };
             build(Path::new(file), &name, &text, &options, prompt, out, err)
         }
-        "test" => test(file, &name, &text, out, err),
-        "explain" => explain(file, &name, &text, out, err),
+        "test" => test(file, &name, &text, target, out, err),
+        "explain" => explain(file, &name, &text, target, out, err),
         "flowchart" => flowchart(file, &name, &text, out, err),
         "trace" => {
             let options = BuildOptions {
                 allow,
                 command: Command::Trace,
+                target,
             };
             trace(Path::new(file), &name, &text, &options, prompt, out, err)
         }
@@ -401,7 +451,14 @@ fn checked_or_status(
 
 /// `gloss test`: check, then build and run the program's tests from a private folder.
 /// Nothing is written beside the source, and `.allow` is never read.
-fn test(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn test(
+    path: &str,
+    name: &str,
+    text: &str,
+    target: TargetName,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let checked = match checked_or_status(Path::new(path), name, text, err) {
         Ok(checked) => checked,
         Err(status) => return status,
@@ -412,11 +469,11 @@ fn test(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn W
     }
     // After the errors above, so a Mac user still sees them.
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    if let Some(refusal) = refusal_to_run(os, arch, TargetName::X86_64Linux, "test") {
+    if let Some(refusal) = refusal_to_run(os, arch, target, "test") {
         let _ = writeln!(err, "{refusal}");
         return 3;
     }
-    match checked.test_executable() {
+    match checked.test_executable_for(target) {
         Ok(bytes) => crate::testrun::run_test_executable(&bytes, out, err),
         Err(d) => {
             let _ = writeln!(err, "{}", d.render());
@@ -427,12 +484,19 @@ fn test(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn W
 
 /// `gloss explain`: check, then write the listing of what the compiler made. Nothing is
 /// written beside the source and nothing is asked.
-fn explain(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn explain(
+    path: &str,
+    name: &str,
+    text: &str,
+    target: TargetName,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let checked = match checked_or_status(Path::new(path), name, text, err) {
         Ok(checked) => checked,
         Err(status) => return status,
     };
-    let listing = match checked.explanation(name) {
+    let listing = match checked.explanation_for(name, target) {
         Ok(listing) => listing,
         Err(d) => {
             let _ = writeln!(err, "{}", d.render());
@@ -525,7 +589,7 @@ fn build(
         Ok(checked) => checked,
         Err(status) => return status,
     };
-    let Some(bytes) = rendered_or_none(checked.executable(), err) else {
+    let Some(bytes) = rendered_or_none(checked.executable_for(options.target), err) else {
         return 3;
     };
     let executable = path.with_extension("");
@@ -556,28 +620,6 @@ impl Write for Shared<'_, '_> {
     fn flush(&mut self) -> std::io::Result<()> {
         self.0.borrow_mut().flush()
     }
-}
-
-/// Why `gloss <command>` cannot run a program built for `target` on this machine, if it
-/// cannot (P3): the machine runs nothing, or runs another target's programs.
-fn refusal_to_run(os: &str, arch: &str, target: TargetName, command: &str) -> Option<String> {
-    use crate::testrun::host_runs;
-    if !host_runs(os, arch, TargetName::X86_64Linux) && !host_runs(os, arch, TargetName::Arm64Linux)
-    {
-        let what = if command == "test" {
-            "tests"
-        } else {
-            "programs"
-        };
-        return Some(format!("gloss {command} runs {what} on Linux only"));
-    }
-    if host_runs(os, arch, target) {
-        return None;
-    }
-    let machine = TargetName::host_for(os, arch).display();
-    Some(format!(
-        "gloss {command} runs programs for this machine only ({machine})"
-    ))
 }
 
 /// What the event lines showed so far.
@@ -666,11 +708,11 @@ fn trace(
     };
     // After the errors above, so a Mac user still sees them.
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    if let Some(refusal) = refusal_to_run(os, arch, TargetName::X86_64Linux, "trace") {
+    if let Some(refusal) = refusal_to_run(os, arch, options.target, "trace") {
         let _ = writeln!(err, "{refusal}");
         return 3;
     }
-    let Some(bytes) = rendered_or_none(checked.trace_executable(), err) else {
+    let Some(bytes) = rendered_or_none(checked.trace_executable_for(options.target), err) else {
         return 3;
     };
     let trace_path = path.with_extension("trace");
@@ -1072,21 +1114,13 @@ mod tests {
 
     #[test]
     fn trace_refuses_on_a_host_that_cannot_run_it() {
-        assert!(crate::testrun::host_runs(
-            "linux",
-            "x86_64",
-            TargetName::X86_64Linux
-        ));
-        assert!(!crate::testrun::host_runs(
-            "macos",
-            "aarch64",
-            TargetName::X86_64Linux
-        ));
-        assert!(!crate::testrun::host_runs(
-            "linux",
-            "aarch64",
-            TargetName::X86_64Linux
-        ));
+        use crate::target::TargetName::{Arm64Linux, X86_64Linux};
+        let runs = crate::testrun::host_runs;
+        assert!(runs("linux", "x86_64", X86_64Linux));
+        assert!(!runs("macos", "aarch64", X86_64Linux));
+        assert!(!runs("linux", "aarch64", X86_64Linux));
+        assert!(runs("linux", "aarch64", Arm64Linux));
+        assert!(!runs("linux", "x86_64", Arm64Linux));
     }
 
     #[test]
@@ -1344,6 +1378,7 @@ mod tests {
             "x.gloss",
             "x.gloss",
             "feature start\n  show 1\n",
+            TargetName::X86_64Linux,
             &mut Broken,
             &mut err,
         );
