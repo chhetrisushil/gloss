@@ -392,7 +392,6 @@ const ILLUSTRATIVE: &[&str] = &[
     "\"real.gloss\" is the main file, which this program names \"link.gloss\"; write it that way",
     "this program has more than 1000 files",
     "this file has more than 1048575 lines, too many for a program in several files",
-    "gloss trace does not handle programs in several files yet",
     "reports.gloss line 12: failure 1: dividing by zero (people is 0)",
     "reports.gloss line 12: ...",
     "reports.gloss: ...",
