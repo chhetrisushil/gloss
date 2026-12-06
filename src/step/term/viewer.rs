@@ -176,9 +176,7 @@ impl Viewer {
             panels::draw_output(g, r, model);
         }
         if let Some(r) = p.chart {
-            // The frame leaves its width minus four characters for the title.
-            let room = r.w.saturating_sub(4);
-            let title = panels::chart_title(&cursor.feature, self.app.follow(), room);
+            let title = panels::chart_title(&cursor.feature, self.app.follow());
             screen::frame(g, r, &title);
             let chart = self.charts.iter().find(|c| c.feature == cursor.feature);
             let lit = chart

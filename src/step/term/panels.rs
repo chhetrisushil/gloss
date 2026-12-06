@@ -205,20 +205,9 @@ pub fn draw_values(g: &mut Grid, r: Rect, model: &Model) {
 }
 
 /// P13: the chart panel's title.
-/// When the whole title is longer than `room` characters, the name is cut with `…` and the
-/// ` (follow)` mark stays whole; a `room` too small for that leaves the title to the frame.
-pub fn chart_title(feature: &str, follow: bool, room: usize) -> String {
-    let (head, tail) = ("flowchart ", if follow { " (follow)" } else { "" });
-    let fixed = head.chars().count() + tail.chars().count();
-    if fixed + feature.chars().count() <= room || room <= fixed {
-        return format!("{head}{feature}{tail}");
-    }
-    let name: String = feature
-        .chars()
-        .take(room - fixed - 1)
-        .chain(Some('\u{2026}'))
-        .collect();
-    format!("{head}{name}{tail}")
+pub fn chart_title(feature: &str, follow: bool) -> String {
+    let tail = if follow { " (follow)" } else { "" };
+    format!("flowchart {feature}{tail}")
 }
 
 /// The furthest scroll that still shows chart cells in a `view` (width, height).
@@ -978,27 +967,8 @@ mod tests {
 
     #[test]
     fn the_title_says_follow() {
-        assert_eq!(chart_title("start", true, 80), "flowchart start (follow)");
-        assert_eq!(chart_title("start", false, 80), "flowchart start");
-    }
-
-    #[test]
-    fn a_long_name_is_cut_and_follow_is_kept() {
-        let long = "hello of greet.gloss";
-        assert_eq!(
-            chart_title(long, true, 36),
-            "flowchart hello of greet.g\u{2026} (follow)"
-        );
-        assert_eq!(
-            chart_title(long, true, 39),
-            "flowchart hello of greet.gloss (follow)"
-        );
-        assert_eq!(chart_title(long, false, 14), "flowchart hel\u{2026}");
-        // No room for even one character of the name: the frame cuts the whole title.
-        assert_eq!(
-            chart_title(long, true, 19),
-            "flowchart hello of greet.gloss (follow)"
-        );
+        assert_eq!(chart_title("start", true), "flowchart start (follow)");
+        assert_eq!(chart_title("start", false), "flowchart start");
     }
 
     #[test]
