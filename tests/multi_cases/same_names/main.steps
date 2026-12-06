@@ -1,0 +1,58 @@
+steps 19
+step 1 depth 0 line 9: "line 9: calling total with n = 5"
+  cursor 8 start -> 4 total
+  push total call 9 n={"number":"5"}
+step 2 depth 0 line 9: "line 9: total gives 6"
+  cursor 4 total -> 9 total end
+  pop total call 9 n={"number":"5"}
+step 3 depth 0 line 9: "line 9: a is 6"
+  cursor 9 total end -> 9 start
+  set f0.a: none -> {"number":"6"}
+step 4 depth 0 line 10: "line 10: calling total of one.gloss with n = 5"
+  cursor 9 start -> 1 total of one.gloss
+  push total of one.gloss call 10 n={"number":"5"}
+step 5 depth 0 line 10: "line 10: total of one.gloss gives 15"
+  cursor 1 total of one.gloss -> 10 total of one.gloss end
+  pop total of one.gloss call 10 n={"number":"5"}
+step 6 depth 0 line 10: "line 10: b is 15"
+  cursor 10 total of one.gloss end -> 10 start
+  set f0.b: none -> {"number":"15"}
+step 7 depth 0 line 11: "line 11: calling total of two/two.gloss with n = 5"
+  cursor 10 start -> 3 total of two/two.gloss
+  push total of two/two.gloss call 11 n={"number":"5"}
+step 8 depth 0 line 11: "line 11: total of two/two.gloss gives 105"
+  cursor 3 total of two/two.gloss -> 11 total of two/two.gloss end
+  pop total of two/two.gloss call 11 n={"number":"5"}
+step 9 depth 0 line 11: "line 11: c is 105"
+  cursor 11 total of two/two.gloss end -> 11 start
+  set f0.c: none -> {"number":"105"}
+step 10 depth 0 line 12: "line 12: calling both of two/two.gloss with n = 5"
+  cursor 11 start -> 7 both of two/two.gloss
+  push both of two/two.gloss call 12 n={"number":"5"}
+step 11 depth 1 two/two.gloss line 9: "two/two.gloss line 9: calling total of two/two.gloss with n = 5"
+  cursor 7 both of two/two.gloss -> 3 total of two/two.gloss
+  push total of two/two.gloss call 9 n={"number":"5"}
+step 12 depth 1 two/two.gloss line 9: "two/two.gloss line 9: total of two/two.gloss gives 105"
+  cursor 3 total of two/two.gloss -> 9 total of two/two.gloss end
+  pop total of two/two.gloss call 9 n={"number":"5"}
+step 13 depth 1 two/two.gloss line 9: "two/two.gloss line 9: mine is 105"
+  cursor 9 total of two/two.gloss end -> 9 both of two/two.gloss
+  set f1.mine: none -> {"number":"105"}
+step 14 depth 1 two/two.gloss line 10: "two/two.gloss line 10: calling total of one.gloss with n = 5"
+  cursor 9 both of two/two.gloss -> 1 total of one.gloss
+  push total of one.gloss call 10 n={"number":"5"}
+step 15 depth 1 two/two.gloss line 10: "two/two.gloss line 10: total of one.gloss gives 15"
+  cursor 1 total of one.gloss -> 10 total of one.gloss end
+  pop total of one.gloss call 10 n={"number":"5"}
+step 16 depth 1 two/two.gloss line 10: "two/two.gloss line 10: theirs is 15"
+  cursor 10 total of one.gloss end -> 10 both of two/two.gloss
+  set f1.theirs: none -> {"number":"15"}
+step 17 depth 0 line 12: "line 12: both of two/two.gloss gives 120"
+  cursor 10 both of two/two.gloss -> 12 both of two/two.gloss end
+  pop both of two/two.gloss call 12 n={"number":"5"} mine={"number":"105"} theirs={"number":"15"}
+step 18 depth 0 line 12: "line 12: d is 120"
+  cursor 12 both of two/two.gloss end -> 12 start
+  set f0.d: none -> {"number":"120"}
+step 19 depth 0 line 13: "6 15 105 120"
+  cursor 12 start -> 13 start
+  output "6 15 105 120"
