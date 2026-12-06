@@ -57,6 +57,9 @@ pub fn required() -> Vec<A> {
         A::Str(x0, fp, -8),
         A::Ldr(x0, fp, 16),
         A::Str(x0, fp, 16),
+        // `Enter` saves `x1` at word n + 1 and zeroes each slot.
+        A::Str(R::X(1), fp, -24),
+        A::Str(R::Xzr, fp, -8),
     ]
 }
 
