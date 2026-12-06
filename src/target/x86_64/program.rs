@@ -4,22 +4,13 @@ use std::collections::HashMap;
 
 use super::arith;
 use super::encode::encode;
-use super::inst::{Sym, X};
+use super::inst::X;
 use super::lower::lower_function;
-use crate::ir::{self, Global, Module};
-use crate::target::elf::{EM_X86_64, Image, RODATA_BASE, write};
+use crate::ir::Module;
+use crate::target::elf::{EM_X86_64, Image, write};
+#[cfg(test)]
 pub(crate) use crate::target::layout::{GLOBALS, global_size};
-
-/// The read-only data, laid out by `ir::rodata` as `irsim` does.
-fn rodata(m: &Module) -> (Vec<u8>, HashMap<Sym, usize>) {
-    let laid = ir::rodata(m, RODATA_BASE);
-    let texts = laid.texts.iter().enumerate();
-    let descs = laid.descs.iter().enumerate();
-    let mut symbols = HashMap::new();
-    symbols.extend(texts.map(|(i, o)| (Sym::Text(i as u32), *o)));
-    symbols.extend(descs.map(|(i, o)| (Sym::Desc(i as u32), *o)));
-    (laid.bytes, symbols)
-}
+use crate::target::layout::{data_layout, rodata};
 
 /// One function or helper of the executable, in layout order.
 pub struct Assembled {
@@ -99,41 +90,7 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
         .get("_start")
         .ok_or("the module has no _start function")?;
     let (rodata, symbols) = rodata(m);
-    // `TestState`, `TraceState`, `EqualWork`, `ShowWork`, `JsonWork`, `FreeLists`,
-    // `FreeLarge` and `ReleaseWork` are the last globals, so leaving one out moves no other
-    // one. Only an executable that uses one lays it out; a program that never compares
-    // or shows a record or list stays as M3 laid it out.
-    let uses = |global| {
-        m.functions
-            .iter()
-            .flat_map(|f| &f.body)
-            .any(|i| matches!(i, ir::Inst::AddressOf(_, ir::Data::Global(g)) if *g == global))
-    };
-    let (uses_test_state, uses_trace_state) = (uses(Global::TestState), uses(Global::TraceState));
-    let uses_equal_work = uses(Global::EqualWork);
-    let (uses_show_work, uses_json_work) = (uses(Global::ShowWork), uses(Global::JsonWork));
-    let (uses_free_lists, uses_free_large) = (uses(Global::FreeLists), uses(Global::FreeLarge));
-    let uses_release_work = uses(Global::ReleaseWork);
-    let mut globals = HashMap::new();
-    let mut data_size = 0;
-    for g in GLOBALS {
-        let unused = match g {
-            Global::TestState => !uses_test_state,
-            Global::TraceState => !uses_trace_state,
-            Global::EqualWork => !uses_equal_work,
-            Global::ShowWork => !uses_show_work,
-            Global::JsonWork => !uses_json_work,
-            Global::FreeLists => !uses_free_lists,
-            Global::FreeLarge => !uses_free_large,
-            Global::ReleaseWork => !uses_release_work,
-            _ => false,
-        };
-        if unused {
-            continue;
-        }
-        globals.insert(g, data_size);
-        data_size += global_size(g);
-    }
+    let (globals, data_size) = data_layout(m);
     write(&Image {
         machine: EM_X86_64,
         align: 0x1000,
