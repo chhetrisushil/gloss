@@ -11,9 +11,12 @@
 // The shared sweep files hold helpers for other kinds of case that this file does not use.
 #![allow(dead_code)]
 
+mod golden_support;
 mod run_support;
 
 use std::path::{Path, PathBuf};
+
+use golden_support::{blessing, first_difference};
 
 use gloss::program::folder::StdFolder;
 use gloss::trace::narrate::Narrator;
@@ -286,4 +289,108 @@ fn the_tests_status_follows_the_summary() {
         tests_status(b"pass  a, 0 failed\n\n0 passed, 1 failed\n"),
         1
     );
+}
+
+/// The cases whose charts must be goldens; `GLOSS_BLESS=1` writes them for these and for any
+/// other case that already holds an `.svg`.
+const CHART_CASES: [&str; 0] = [];
+
+/// The charts `gloss flowchart main.gloss` writes for a case, as a path in the case's folder and
+/// the SVG: every feature's chart, then the overview.
+fn charts_of(checked: &gloss::Checked) -> Vec<(String, String)> {
+    let mut charts = checked.flowcharts("main.gloss");
+    charts.extend(checked.overview("main.gloss"));
+    charts
+}
+
+/// What is wrong with `produced` charts against the `.svg` files in `dir`: a chart that differs
+/// or has no file, and a file no chart is written to.
+fn chart_problems(dir: &Path, produced: &[(String, String)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (file, svg) in produced {
+        match std::fs::read_to_string(dir.join(file)) {
+            Ok(want) => problems.extend(first_difference(file, svg, &want)),
+            Err(_) => problems.push(format!("{file}: produced, but there is no expected file")),
+        }
+    }
+    for file in case_svgs(dir) {
+        if !produced.iter().any(|(name, _)| *name == file) {
+            problems.push(format!("{file}: expected, but no command writes it"));
+        }
+    }
+    problems
+}
+
+#[test]
+fn an_svg_no_command_writes_is_reported() {
+    let dir = TempDir::new("multi-charts");
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    std::fs::write(dir.0.join("sub/a.x.svg"), "x\n").unwrap();
+    std::fs::write(dir.0.join("main.files.svg"), "x\n").unwrap();
+    let produced = vec![("sub/a.x.svg".to_string(), "x\n".to_string())];
+    let stray = chart_problems(&dir.0, &produced);
+    assert_eq!(stray.len(), 1, "{stray:?}");
+    assert!(stray[0].contains("main.files.svg") && stray[0].contains("no command"));
+    std::fs::create_dir(dir.0.join("main.files")).unwrap();
+    std::fs::write(dir.0.join("main.files/seed.svg"), "x\n").unwrap();
+    assert_eq!(
+        chart_problems(&dir.0, &produced).len(),
+        1,
+        "seeds are not charts"
+    );
+    let more = vec![("new.svg".to_string(), "y\n".to_string())];
+    let problems = chart_problems(&dir.0, &more);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("new.svg") && p.contains("no expected"))
+    );
+    let differ = vec![("sub/a.x.svg".to_string(), "z\n".to_string())];
+    assert!(chart_problems(&dir.0, &differ)[0].contains("line 1 differs"));
+}
+
+#[test]
+fn the_sweep_accepts_main_charts_and_charts_at_any_depth() {
+    let dir = TempDir::new("multi-sweep-svg");
+    let case = dir.0.join("a");
+    std::fs::create_dir_all(case.join("deep/er")).unwrap();
+    std::fs::write(case.join("main.gloss"), "").unwrap();
+    std::fs::write(case.join("main.out"), "").unwrap();
+    std::fs::write(case.join("main.start.svg"), "").unwrap();
+    std::fs::write(case.join("deep/er/f.start.svg"), "").unwrap();
+    assert_eq!(multi_sweep(&dir.0).unwrap().len(), 1);
+    assert_eq!(case_svgs(&case), ["deep/er/f.start.svg", "main.start.svg"]);
+    std::fs::create_dir(case.join("main.x.svg.d")).unwrap();
+    assert!(multi_sweep(&dir.0).unwrap_err().contains("main.x.svg.d"));
+}
+
+#[test]
+fn multi_cases_chart_as_written() {
+    let mut problems = Vec::new();
+    for case in cases() {
+        let dir = case.parent().unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        let named = CHART_CASES.contains(&name);
+        if !named && case_svgs(dir).is_empty() {
+            continue;
+        }
+        let checked = build(&case).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let produced = charts_of(&checked);
+        if blessing() && named {
+            for (file, svg) in &produced {
+                let path = dir.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, svg).unwrap();
+            }
+        }
+        problems.extend(
+            chart_problems(dir, &produced)
+                .into_iter()
+                .map(|p| format!("{name}/{p}")),
+        );
+    }
+    if blessing() {
+        panic!("GLOSS_BLESS=1 wrote the charts; run again without it ({problems:?})");
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

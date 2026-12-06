@@ -78,6 +78,7 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
             } else {
                 !name.starts_with("main.")
                     || (CASE_FILES.contains(&name.as_str()) && path.is_file())
+                    || (name.ends_with(".svg") && path.is_file())
             };
             if !known {
                 problems.push(format!("{} is not part of a case", path.display()));
@@ -189,4 +190,26 @@ fn linked_copy(case: &Path) -> Option<LinkedCopy> {
         std::os::unix::fs::symlink(to, made.copy.join(from)).unwrap();
     }
     Some(made)
+}
+
+/// The `.svg` files in a case's folder at any depth, as paths relative to it written with `/`,
+/// sorted; the folder `main.files` is seed data for the run, not a chart folder.
+fn case_svgs(dir: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("the folder lists") {
+            let path = entry.unwrap().path();
+            let rel = path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/");
+            if path.is_dir() {
+                if rel != "main.files" {
+                    walk(root, &path, out);
+                }
+            } else if rel.ends_with(".svg") {
+                out.push(rel);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
 }
