@@ -1,0 +1,16 @@
+line 5: calling hello of greet.gloss
+hello from greet
+line 5: hello of greet.gloss ends
+line 6: calling twice of util/math.gloss with n = 4
+line 6: twice of util/math.gloss gives 8
+line 6: a is 8
+line 7: calling answer of util/math.gloss
+  util/math.gloss line 6: calling twice of util/math.gloss with n = 21
+  util/math.gloss line 6: twice of util/math.gloss gives 42
+line 7: answer of util/math.gloss gives 42
+line 7: b is 42
+8
+42
+line 10: calling hello of greet.gloss
+hello from greet
+line 10: hello of greet.gloss ends
