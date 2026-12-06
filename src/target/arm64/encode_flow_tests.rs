@@ -1,8 +1,9 @@
 //! Loads, stores, branches and data references. Every golden word is the GNU assembler's.
 
-use super::encode::encode;
-use super::encode_tests::{SP, X0, X1, X2, X9, X29, X30, ZR, check, refuses};
+use super::encode::{DataRef, RefKind, encode};
+use super::encode_tests::{SP, X0, X1, X2, X9, X17, X29, X30, ZR, check, refuses};
 use super::inst::{A, R};
+use crate::target::Sym;
 
 const X3: R = R::X(3);
 const X16: R = R::X(16);
@@ -260,5 +261,52 @@ fn a_branch_register_that_cannot_be_tested_is_refused() {
         encode(&[A::Cbz(SP, l("x")), A::Label(l("x"))])
             .unwrap_err()
             .contains("sp")
+    );
+}
+
+#[test]
+fn data_addresses_leave_the_placeholder_bits_zero() {
+    let ext = || Sym::Label(l("ext"));
+    check(A::Adrp(X0, ext()), "adrp x0, ext", 0x90000000);
+    check(A::AddLo(X0, X0, ext()), "add x0, x0, :lo12:ext", 0x91000000);
+    check(A::Adrp(X17, ext()), "adrp x17, ext", 0x90000011);
+    check(
+        A::AddLo(X9, X17, ext()),
+        "add x9, x17, :lo12:ext",
+        0x91000229,
+    );
+    check(A::Adrp(X30, ext()), "adrp x30, ext", 0x9000001e);
+    check(A::AddLo(X1, X2, ext()), "add x1, x2, :lo12:ext", 0x91000041);
+    check(A::AddLo(SP, X3, ext()), "add sp, x3, :lo12:ext", 0x9100007f);
+    assert!(refuses(A::Adrp(SP, ext())).contains("sp"));
+    assert!(refuses(A::Adrp(ZR, ext())).contains("xzr"));
+    assert!(refuses(A::AddLo(ZR, X0, ext())).contains("xzr"));
+}
+
+#[test]
+fn data_references_record_the_byte_offset_of_their_word() {
+    let xs = [
+        A::Ret,
+        A::Comment(l("data")),
+        A::Adrp(X0, Sym::Text(3)),
+        A::Label(l("mid")),
+        A::AddLo(X0, X0, Sym::Text(3)),
+        A::Ret,
+        A::Adrp(X1, Sym::Desc(2)),
+    ];
+    let e = encode(&xs).unwrap();
+    assert_eq!(
+        e.words,
+        vec![0xd65f03c0, 0x90000000, 0x91000000, 0xd65f03c0, 0x90000001]
+    );
+    assert_eq!(e.labels["mid"], 8);
+    let at = |at, kind, sym| DataRef { at, kind, sym };
+    assert_eq!(
+        e.refs,
+        vec![
+            at(4, RefKind::Page21, Sym::Text(3)),
+            at(8, RefKind::Lo12, Sym::Text(3)),
+            at(16, RefKind::Page21, Sym::Desc(2)),
+        ]
     );
 }

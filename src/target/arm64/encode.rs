@@ -30,8 +30,6 @@ pub struct Encoded {
     pub refs: Vec<DataRef>,
 }
 
-const NOT_YET: &str = "not yet encoded";
-
 pub fn encode(xs: &[A]) -> Result<Encoded, String> {
     let mut e = Encoded {
         words: Vec::new(),
@@ -54,13 +52,21 @@ pub fn encode(xs: &[A]) -> Result<Encoded, String> {
             }
             A::Comment(_) => {}
             _ => {
-                let word = one(a).map_err(|m| {
-                    if m == NOT_YET {
-                        m
-                    } else {
-                        format!("{m} in {}", text(a))
-                    }
-                })?;
+                let word = one(a).map_err(|m| format!("{m} in {}", text(a)))?;
+                let at = e.words.len() * 4;
+                match a {
+                    A::Adrp(_, sym) => e.refs.push(DataRef {
+                        at,
+                        kind: RefKind::Page21,
+                        sym: sym.clone(),
+                    }),
+                    A::AddLo(_, _, sym) => e.refs.push(DataRef {
+                        at,
+                        kind: RefKind::Lo12,
+                        sym: sym.clone(),
+                    }),
+                    _ => {}
+                }
                 e.words.push(word);
             }
         }
@@ -264,6 +270,18 @@ fn one(a: &A) -> Result<u32, String> {
         A::Blr(r) => 0xd63f_0000 | zr(*r)? << 5,
         A::Ret => 0xd65f_03c0,
         A::Svc => 0xd400_0001,
-        _ => return Err(NOT_YET.to_string()),
+        // `adrp d, 0` and `add d, n, #0`: the address bits are filled in after layout
+        A::Adrp(R::Xzr, _) => return Err("xzr is not allowed here".to_string()),
+        A::Adrp(d, _) => 0x9000_0000 | zr(*d)?,
+        A::AddLo(d, n, _) => 0x9100_0000 | spr(*n)? << 5 | spr(*d)?,
+        A::B(_)
+        | A::Bl(_)
+        | A::Bcc(..)
+        | A::Cbz(..)
+        | A::Cbnz(..)
+        | A::Label(_)
+        | A::Comment(_) => {
+            unreachable!("handled by encode")
+        }
     })
 }
