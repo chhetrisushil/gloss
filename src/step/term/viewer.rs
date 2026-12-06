@@ -132,9 +132,35 @@ impl Viewer {
         let model = self.player.model();
         let p = screen::panels(w, h, self.app.show_values());
         let cursor = &model.cursor;
-        let waiting: Vec<u32> = model.frames.iter().filter_map(|f| f.call_line).collect();
-        screen::frame(g, p.source, "source");
-        let src = &self.player.timeline().source;
+        let timeline = self.player.timeline();
+        let unit_of = |name: &str| {
+            let feature = timeline.features.iter().find(|f| f.name == name);
+            feature.map_or(0, |f| f.unit)
+        };
+        // The cursor's line is in the file the step's own line is in (R6), except at an enter,
+        // where the cursor is on the callee's first line, in the callee's file. A leave has
+        // its callee as the cursor's feature but the caller's line.
+        let unit = match (self.player.pos(), cursor.end) {
+            (n, true) => timeline.steps[n - 1].unit,
+            _ => unit_of(&cursor.feature),
+        };
+        // A frame's call line is in its caller's file, the frame below it.
+        let waiting: Vec<u32> = model
+            .frames
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(k, _)| unit_of(&model.frames[k - 1].feature) == unit)
+            .filter_map(|(_, f)| f.call_line)
+            .collect();
+        let (title, src) = match unit {
+            0 => ("source".to_string(), &timeline.source),
+            n => (
+                format!("source {}", timeline.used[n - 1].0),
+                &timeline.used[n - 1].1,
+            ),
+        };
+        screen::frame(g, p.source, &title);
         panels::draw_source(g, p.source, src, cursor.line, &waiting);
         screen::frame(g, p.calls, "calls");
         panels::draw_calls(g, p.calls, &model.frames);
@@ -637,5 +663,89 @@ mod tests {
         assert_eq!(v.pos(), 6);
         assert!(rows(&v.screen(79, 24))[0].starts_with("the terminal is"));
         assert!(rows(&v.screen(80, 24))[0].starts_with("step 6 of 10 | "));
+    }
+
+    const MAIN: &str = "use \"r.gloss\"\n\nfeature start\n  run f of r.gloss\n";
+    const USED: &str = "feature f\n  run g\n\nfeature g\n  show 1\n";
+    const TRACE: &str = concat!(
+        r#"{"line":4,"event":"enter","feature":"f of r.gloss","inputs":{}}"#,
+        "\n",
+        r#"{"line":2,"source":"r.gloss","event":"enter","feature":"g of r.gloss","inputs":{}}"#,
+        "\n",
+        r#"{"line":5,"source":"r.gloss","event":"show","text":"1"}"#,
+        "\n",
+        r#"{"line":2,"source":"r.gloss","event":"leave","feature":"g of r.gloss"}"#,
+        "\n",
+        r#"{"line":4,"event":"leave","feature":"f of r.gloss"}"#,
+        "\n",
+    );
+
+    fn multi(pos: usize) -> Vec<String> {
+        let folder = crate::program::folder::MemFolder::new(&[("r.gloss", USED)]);
+        let checked = crate::check_files("main.gloss", MAIN, &folder).1.unwrap();
+        let mut v = Viewer::new(checked.timeline(TRACE).unwrap(), checked.text_charts());
+        v.goto(pos).unwrap();
+        rows(&v.screen(80, 24))
+    }
+
+    #[test]
+    fn source_panel_shows_the_running_files_lines_and_path() {
+        let r = multi(3);
+        assert!(
+            r[1].starts_with("\u{250c} source r.gloss \u{2500}"),
+            "{}",
+            r[1]
+        );
+        assert!(r[2].starts_with("\u{2502}   1 feature f"), "{}", r[2]);
+        assert!(r[6].starts_with("\u{2502}>  5   show 1"), "{}", r[6]);
+        // The leave step's line is the caller's, in the main file.
+        let r = multi(5);
+        assert!(r[1].starts_with("\u{250c} source \u{2500}"), "{}", r[1]);
+        assert!(
+            r[5].starts_with("\u{2502}>  4   run f of r.gloss"),
+            "{}",
+            r[5]
+        );
+    }
+
+    #[test]
+    fn waiting_lines_are_marked_in_their_own_file() {
+        // At the show: g waits at line 2 of r.gloss; f waits at line 4 of the main file.
+        let r = multi(3);
+        assert!(r[3].starts_with("\u{2502}~  2   run g"), "{}", r[3]);
+        assert!(r[5].starts_with("\u{2502}   4 feature g"), "{}", r[5]);
+        // At the enter of g the cursor is on g's line 4; f waits at line 2, the main file's
+        // line 4 is not marked in r.gloss.
+        let r = multi(2);
+        assert!(r[3].starts_with("\u{2502}~  2   run g"), "{}", r[3]);
+        assert!(r[5].starts_with("\u{2502}>  4 feature g"), "{}", r[5]);
+    }
+
+    #[test]
+    fn the_enter_step_shows_the_callees_file_and_the_leave_step_the_callers() {
+        let r = multi(1);
+        assert!(r[1].starts_with("\u{250c} source r.gloss "), "{}", r[1]);
+        assert!(r[2].starts_with("\u{2502}>  1 feature f"), "{}", r[2]);
+        assert!(r[3].starts_with("\u{2502}   2   run g"), "{}", r[3]);
+    }
+
+    #[test]
+    fn calls_panel_names_a_used_files_feature() {
+        let r = multi(3);
+        let text = r.join("\n");
+        assert!(text.contains("\u{2502}  f of r.gloss  (line 4)"), "{text}");
+        assert!(text.contains("\u{2502}> g of r.gloss  (line 2)"), "{text}");
+    }
+
+    #[test]
+    fn chart_panel_shows_a_used_files_chart() {
+        let r = multi(3);
+        assert!(
+            r[1].contains(" flowchart g of r.gloss (follow) "),
+            "{}",
+            r[1]
+        );
+        let text = r.join("\n");
+        assert!(text.contains("feature g"), "{text}");
     }
 }
