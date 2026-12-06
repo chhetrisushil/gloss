@@ -184,10 +184,33 @@ fn fail_piece() -> Function {
     s.finish("fail_piece", 2, 4)
 }
 
+/// Writes the line of the event: `line` is the packed line in argument `arg`. With `multi`
+/// (a trace of several files) the number is the low 20 bits and a line of another file is
+/// followed by `,"source":"PATH"` (`trace_source`); otherwise it is the argument as it is.
+fn put_event_line(s: &mut Asm, arg: u32, multi: bool) {
+    s.i(LoadArg(A, arg));
+    if multi {
+        s.i(Const(B, 0xF_FFFF));
+        s.i(Int(IntOp::And));
+    }
+    s.i(Push(A));
+    s.call("json_int");
+    if multi {
+        let plain = s.label();
+        s.i(LoadArg(A, arg));
+        s.i(Shift(crate::ir::Shift::RightLogical, 20));
+        s.i(Const(B, 0));
+        s.jump_if(Eq, plain);
+        s.i(Push(A));
+        s.call(super::files::TRACE_SOURCE);
+        s.i(Mark(plain));
+    }
+}
+
 /// `fail_begin(line, code)`: closes an open `show` event (`"}` and a newline), then writes
 /// `{"line":<line>,"event":"fail","failure":<code>,"message":"` and starts `FAILING`, with
 /// the message escaped.
-fn fail_begin() -> Function {
+pub(super) fn fail_begin(multi: bool) -> Function {
     let mut s = Asm::default();
     let closed = s.label();
     put_word(&mut s, ESCAPING, 0);
@@ -198,8 +221,7 @@ fn fail_begin() -> Function {
     put_word(&mut s, OPEN, 0);
     s.i(Mark(closed));
     out_const(&mut s, FAIL_LINE);
-    s.push_arg(1);
-    s.call("json_int");
+    put_event_line(&mut s, 1, multi);
     out_const(&mut s, FAIL_EVENT);
     s.push_arg(2);
     s.call("json_int");
@@ -253,12 +275,11 @@ fn out_bytes() -> Function {
 
 /// `ask(question, line)`: the question is written as a `show` event, flushed, and then the
 /// answer is read by `ask_read`, as in a real build.
-fn ask() -> Function {
+pub(super) fn ask(multi: bool) -> Function {
     let mut s = Asm::default();
     put_word(&mut s, ESCAPING, 0);
     out_const(&mut s, FAIL_LINE);
-    s.push_arg(2);
-    s.call("json_int");
+    put_event_line(&mut s, 2, multi);
     out_const(&mut s, SHOW_EVENT);
     put_word(&mut s, ESCAPING, 1);
     s.push_arg(1);
@@ -279,8 +300,8 @@ pub fn routines() -> Vec<Function> {
         write_all(),
         carry_emit(),
         fail_piece(),
-        fail_begin(),
+        fail_begin(false),
         fail_end(),
-        ask(),
+        ask(false),
     ]
 }

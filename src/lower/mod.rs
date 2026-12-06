@@ -668,6 +668,9 @@ fn lower_program(
             .map(|u| u.path.as_deref().unwrap_or_default())
             .collect();
         runtime::add_err_file(&mut module, &paths);
+        if mode == Mode::Trace {
+            runtime::add_trace_source(&mut module, &paths);
+        }
     }
     size_stack_checks(&mut module);
     let backend = match mode {
