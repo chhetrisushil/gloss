@@ -40,18 +40,32 @@ pub fn parse_from(
     Ok((program, parser.next_id))
 }
 
-/// The note a token is, the one list of note kinds.
-fn note_of(tok: Option<&Tok>) -> Option<Note> {
+/// A note token's text, borrowed from the token.
+enum NoteTok<'a> {
+    Line(&'a str),
+    Block(&'a [String]),
+}
+
+/// The note a token is, borrowed: the one list of note kinds.
+fn note_tok(tok: Option<&Tok>) -> Option<NoteTok<'_>> {
     match tok {
-        Some(Tok::Note(text)) => Some(Note::Line(text.clone())),
-        Some(Tok::NoteBlock(lines)) => Some(Note::Block(lines.clone())),
+        Some(Tok::Note(text)) => Some(NoteTok::Line(text)),
+        Some(Tok::NoteBlock(lines)) => Some(NoteTok::Block(lines)),
         _ => None,
     }
 }
 
-/// Whether a token is a note.
+/// The note a token is, as an owned `Note`.
+fn note_of(tok: Option<&Tok>) -> Option<Note> {
+    note_tok(tok).map(|note| match note {
+        NoteTok::Line(text) => Note::Line(text.to_string()),
+        NoteTok::Block(lines) => Note::Block(lines.to_vec()),
+    })
+}
+
+/// Whether a token is a note; copies no text.
 fn is_note(tok: Option<&Tok>) -> bool {
-    note_of(tok).is_some()
+    note_tok(tok).is_some()
 }
 
 impl Parser<'_> {
