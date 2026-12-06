@@ -178,6 +178,69 @@ fn registers_a_register_form_cannot_name_are_refused() {
 }
 
 #[test]
+fn logic_multiply_and_divide() {
+    check(A::And(X0, X1, X2), "and x0, x1, x2", 0x8a020020);
+    check(A::And(X9, X10, R::X(11)), "and x9, x10, x11", 0x8a0b0149);
+    check(A::And(X0, ZR, X1), "and x0, xzr, x1", 0x8a0103e0);
+    check(A::Orr(X0, X1, X2), "orr x0, x1, x2", 0xaa020020);
+    check(A::Orr(X9, X10, R::X(11)), "orr x9, x10, x11", 0xaa0b0149);
+    check(A::Eor(X0, X1, X2), "eor x0, x1, x2", 0xca020020);
+    check(A::Eor(X17, X16, X15), "eor x17, x16, x15", 0xca0f0211);
+    let (x11, x12) = (R::X(11), R::X(12));
+    check(A::Mul(X0, X1, X2), "mul x0, x1, x2", 0x9b027c20);
+    check(A::Mul(X9, X10, x11), "mul x9, x10, x11", 0x9b0b7d49);
+    check(A::Smulh(X0, X1, X2), "smulh x0, x1, x2", 0x9b427c20);
+    check(A::Smulh(X9, X10, x11), "smulh x9, x10, x11", 0x9b4b7d49);
+    check(A::Umulh(X0, X1, X2), "umulh x0, x1, x2", 0x9bc27c20);
+    check(A::Umulh(X9, X10, x11), "umulh x9, x10, x11", 0x9bcb7d49);
+    check(A::Sdiv(X0, X1, X2), "sdiv x0, x1, x2", 0x9ac20c20);
+    check(A::Sdiv(X9, X10, x11), "sdiv x9, x10, x11", 0x9acb0d49);
+    check(A::Udiv(X0, X1, X2), "udiv x0, x1, x2", 0x9ac20820);
+    check(A::Udiv(X9, X10, x11), "udiv x9, x10, x11", 0x9acb0949);
+    check(
+        A::Msub(X0, X1, X2, R::X(3)),
+        "msub x0, x1, x2, x3",
+        0x9b028c20,
+    );
+    check(
+        A::Msub(X9, X10, x11, x12),
+        "msub x9, x10, x11, x12",
+        0x9b0bb149,
+    );
+}
+
+#[test]
+fn shifts_by_an_immediate() {
+    check(A::Lsl(X0, X1, 3), "lsl x0, x1, #3", 0xd37df020);
+    check(A::Lsl(X0, X1, 63), "lsl x0, x1, #63", 0xd3410020);
+    check(A::Lsl(X0, X1, 0), "lsr x0, x1, #0", 0xd340fc20);
+    check(A::Lsr(X0, X1, 3), "lsr x0, x1, #3", 0xd343fc20);
+    check(A::Lsr(X9, X10, 63), "lsr x9, x10, #63", 0xd37ffd49);
+    check(A::Lsr(X0, X1, 0), "lsr x0, x1, #0", 0xd340fc20);
+    check(A::Asr(X0, X1, 1), "asr x0, x1, #1", 0x9341fc20);
+    check(A::Asr(X0, X1, 63), "asr x0, x1, #63", 0x937ffc20);
+    check(A::Asr(X9, X10, 0), "asr x9, x10, #0", 0x9340fd49);
+}
+
+#[test]
+fn shifts_out_of_range_and_sp_in_these_forms_are_refused() {
+    for n in [64, 65, 255] {
+        assert!(refuses(A::Lsl(X0, X1, n)).contains("shift"), "{n}");
+        assert!(refuses(A::Lsr(X0, X1, n)).contains("shift"), "{n}");
+        assert!(refuses(A::Asr(X0, X1, n)).contains("shift"), "{n}");
+    }
+    assert!(refuses(A::And(SP, X1, X2)).contains("sp"));
+    assert!(refuses(A::Orr(X0, SP, X2)).contains("sp"));
+    assert!(refuses(A::Eor(X0, X1, SP)).contains("sp"));
+    assert!(refuses(A::Mul(SP, X1, X2)).contains("sp"));
+    assert!(refuses(A::Sdiv(X0, SP, X2)).contains("sp"));
+    assert!(refuses(A::Msub(X0, X1, X2, SP)).contains("sp"));
+    assert!(refuses(A::Lsl(SP, X1, 1)).contains("sp"));
+    assert!(refuses(A::Asr(X0, SP, 1)).contains("sp"));
+    assert!(refuses(A::Udiv(X0, X1, R::X(31))).contains("x31"));
+}
+
+#[test]
 fn immediates_out_of_range_are_refused() {
     assert!(refuses(A::AddI(X0, X1, 4096)).contains("immediate"));
     assert!(refuses(A::SubI(X0, X1, 4096)).contains("immediate"));
