@@ -120,3 +120,60 @@ fn a_source_the_program_does_not_have_is_refused() {
     assert_eq!((e.line, e.kind), (2, ErrorKind::NoFit));
     assert_eq!(e.why, "the program has no file other.gloss");
 }
+
+/// The timeline of a recorded case of `tests/multi_cases`, replayed from its own `main.trace`.
+fn case(name: &str) -> Timeline {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");
+    let dir = dir.join(name);
+    let main = std::fs::read_to_string(dir.join("main.gloss")).unwrap();
+    let folder = crate::program::folder::StdFolder::new(&dir);
+    let (diagnostics, checked) = crate::check_files("main.gloss", &main, &folder);
+    let checked = checked.unwrap_or_else(|| panic!("{name}: {diagnostics:?}"));
+    let trace = std::fs::read_to_string(dir.join("main.trace")).unwrap();
+    checked
+        .timeline(&trace)
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+}
+
+/// The model after the first `p` steps.
+fn after(t: &Timeline, p: usize) -> Model {
+    let mut m = t.initial();
+    for c in t.steps[..p].iter().flat_map(|s| &s.changes) {
+        m.apply(c).unwrap();
+    }
+    m
+}
+
+fn rows(m: &Model, table: usize) -> usize {
+    match &m.tables[table].1 {
+        Value::List(items) => items.len(),
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
+#[test]
+fn tables_across_files_replays_its_append_and_its_loop_marker() {
+    let t = case("tables_across_files");
+    assert_eq!(t.tables, ["people of data/people.gloss"]);
+    // Trace line 4 is the first turn of `for each p in people` in the used file.
+    let marked = after(&t, 4);
+    assert_eq!(marked.marks.len(), 1, "{:?}", marked.marks);
+    assert_eq!(
+        (marked.marks[0].at.root.clone(), marked.marks[0].item),
+        (Root::Table(0), 1)
+    );
+    // Trace line 14 appends Cy to the used file's table.
+    assert_eq!((rows(&after(&t, 13), 0), rows(&after(&t, 14), 0)), (2, 3));
+}
+
+#[test]
+fn two_files_with_a_table_each_named_people_keep_them_apart() {
+    let t = case("tables_same_name");
+    assert_eq!(t.tables, ["people", "people of data/people.gloss"]);
+    let both = |p: usize| (rows(&after(&t, p), 0), rows(&after(&t, p), 1));
+    // Trace line 2: the main file appends Rex to its own table; line 5: the used file's
+    // feature appends Cy to its own; line 9: the main file appends Di to the used one.
+    assert_eq!((both(1), both(2)), ((1, 0), (2, 0)));
+    assert_eq!((both(4), both(5)), ((2, 1), (2, 2)));
+    assert_eq!((both(8), both(9)), ((2, 1), (2, 2)));
+}
