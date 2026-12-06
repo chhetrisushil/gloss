@@ -1,81 +1,39 @@
 //! Builds a whole arm64 Linux executable from an IR module.
 
-use std::collections::HashMap;
-
 use super::arith;
 use super::encode::{DataRef, RefKind, encode};
 use super::inst::A;
 use super::lower::lower_function;
 use crate::ir::Module;
 use crate::target::Sym;
-use crate::target::elf::{DATA_BASE, EM_AARCH64, Image, RODATA_BASE, code_address, write};
+use crate::target::assemble::{self, Backend};
+use crate::target::elf::{EM_AARCH64, Image, code_address, target_address, write};
 use crate::target::layout::{data_layout, rodata};
 
 /// One function or helper of the executable, in layout order.
-pub struct Assembled {
-    pub name: String,
-    pub code: Vec<A>,
-}
+pub type Assembled = assemble::Assembled<A>;
 
 /// Every routine of the executable in the order `executable` encodes them: the module's
 /// functions, then the arithmetic helpers.
-pub struct Assembly {
-    pub routines: Vec<Assembled>,
-}
+pub type Assembly = assemble::Assembly<A>;
 
-impl Assembly {
-    /// The routines' instructions, one after another, as they are encoded.
-    pub fn code(&self) -> Vec<A> {
-        self.routines
-            .iter()
-            .flat_map(|r| r.code.iter().cloned())
-            .collect()
+fn label(a: &A) -> Option<&str> {
+    match a {
+        A::Label(l) => Some(l),
+        _ => None,
     }
 }
 
 /// Lowers each function and appends the helpers, without encoding anything.
 pub fn assemble(m: &Module) -> Result<Assembly, String> {
-    let params: HashMap<String, u32> = m
-        .functions
-        .iter()
-        .map(|f| (f.name.clone(), f.params))
-        .collect();
-    if let Some(f) = m
-        .functions
-        .iter()
-        .find(|f| f.name.starts_with(arith::PREFIX))
-    {
-        return Err(format!(
-            "function {} uses the reserved {} prefix",
-            f.name,
-            arith::PREFIX
-        ));
-    }
-    let mut routines = Vec::new();
-    for f in &m.functions {
-        routines.push(Assembled {
-            name: f.name.clone(),
-            code: lower_function(f, &params)?,
-        });
-    }
-    let mut helpers: Vec<Assembled> = Vec::new();
-    for a in arith::helpers() {
-        if let A::Label(l) = &a {
-            if arith::ENTRIES.contains(&l.as_str()) {
-                helpers.push(Assembled {
-                    name: l.clone(),
-                    code: Vec::new(),
-                });
-            }
-        }
-        helpers
-            .last_mut()
-            .ok_or("the arithmetic helpers do not start with a label")?
-            .code
-            .push(a);
-    }
-    routines.extend(helpers);
-    Ok(Assembly { routines })
+    let backend = Backend {
+        lower: lower_function,
+        helpers: arith::helpers,
+        prefix: arith::PREFIX,
+        entries: &arith::ENTRIES,
+        label,
+    };
+    assemble::assemble(m, &backend)
 }
 
 pub fn executable(m: &Module) -> Result<Vec<u8>, String> {
@@ -119,26 +77,18 @@ pub(super) fn image(m: &Module, xs: &[A]) -> Result<Vec<u8>, String> {
         .ok_or("the module has no _start function")?;
     let (rodata, symbols) = rodata(m);
     let (globals, data_size) = data_layout(m);
-    patch(&mut code.words, &code.refs, |sym| match sym {
-        Sym::Text(_) | Sym::Desc(_) => symbols
-            .get(sym)
-            .map(|o| RODATA_BASE + *o as u64)
-            .ok_or_else(|| format!("no address for {sym:?}")),
-        Sym::Global(g) => globals
-            .get(g)
-            .map(|o| DATA_BASE + *o as u64)
-            .ok_or_else(|| format!("no address for {sym:?}")),
-        Sym::Label(_) => Err(format!("label {sym:?} is still unresolved")),
-    })?;
-    write(&Image {
+    let mut img = Image {
         machine: EM_AARCH64,
         align: 0x1_0000,
-        code: code.words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        code: Vec::new(),
         entry,
         fixups: Vec::new(),
         rodata,
         symbols,
         data_size,
         globals,
-    })
+    };
+    patch(&mut code.words, &code.refs, |sym| target_address(&img, sym))?;
+    img.code = code.words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    write(&img)
 }
