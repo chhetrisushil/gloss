@@ -1441,17 +1441,39 @@ fn no_tests_only_when_no_file_has_one() {
     let p = two_files("multinotests2", USING, &used);
     let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
     assert!(!out.contains("No tests in"), "{out}");
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    if !linux {
+        eprintln!("skipped the run of r.gloss's test: tests run on Linux x86-64 only");
+    }
+    assert_used_file_test_run(linux, code, &out, &err);
+}
+
+/// What `gloss test` gives for a program whose used file has one passing test: the run on
+/// Linux x86-64, the refusal elsewhere. `linux` says which of the two to expect.
+fn assert_used_file_test_run(linux: bool, code: i32, out: &str, err: &str) {
+    if linux {
         assert_eq!(code, 0, "{err}");
         assert_eq!(out, "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n", "{err}");
     } else {
-        eprintln!("skipped the run of r.gloss's test: tests run on Linux x86-64 only");
         assert_eq!(code, 3, "{err}");
         assert!(
             err.ends_with("gloss test runs tests on Linux only\n"),
             "{err}"
         );
     }
+}
+
+#[test]
+fn the_used_file_test_check_accepts_each_hosts_output_and_refuses_the_other() {
+    let run = "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n";
+    let refusal = "gloss test runs tests on Linux only\n";
+    assert_used_file_test_run(true, 0, run, "");
+    assert_used_file_test_run(false, 3, "", refusal);
+    let wrong = |linux, code, out, err| {
+        std::panic::catch_unwind(|| assert_used_file_test_run(linux, code, out, err)).is_err()
+    };
+    assert!(wrong(true, 3, "", refusal));
+    assert!(wrong(false, 0, run, ""));
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -1481,6 +1503,14 @@ fn a_symlinked_main_file_reads_used_files_beside_the_link() {
     assert!(!real.with_file_name("r.gloss").exists());
     let (code, out, err) = gloss(&["build", link.to_str().unwrap()]);
     assert_eq!((code, out.as_str(), err.as_str()), (0, "Built main\n", ""));
+    // Dropping the file removes its whole folder: the link and the built file go with it.
+    let folders = [
+        link.parent().unwrap().to_path_buf(),
+        real.parent().unwrap().to_path_buf(),
+    ];
+    drop(beside_link);
+    drop(real);
+    assert!(folders.iter().all(|f| !f.exists()), "{folders:?}");
 }
 
 #[test]

@@ -40,9 +40,18 @@ pub fn parse_from(
     Ok((program, parser.next_id))
 }
 
-/// Whether a token is a note, the kinds `eat_note` takes.
+/// The note a token is, the one list of note kinds.
+fn note_of(tok: Option<&Tok>) -> Option<Note> {
+    match tok {
+        Some(Tok::Note(text)) => Some(Note::Line(text.clone())),
+        Some(Tok::NoteBlock(lines)) => Some(Note::Block(lines.clone())),
+        _ => None,
+    }
+}
+
+/// Whether a token is a note.
 fn is_note(tok: Option<&Tok>) -> bool {
-    matches!(tok, Some(Tok::Note(_) | Tok::NoteBlock(_)))
+    note_of(tok).is_some()
 }
 
 impl Parser<'_> {
@@ -90,13 +99,8 @@ impl Parser<'_> {
 
     /// Consumes a note and the end of its line, if one is next.
     fn eat_note(&mut self) -> Result<Option<Note>, Diagnostic> {
-        let note = match self.peek() {
-            Some(Tok::Note(text)) => Note::Line(text.clone()),
-            Some(Tok::NoteBlock(lines)) => Note::Block(lines.clone()),
-            other => {
-                debug_assert!(!is_note(other));
-                return Ok(None);
-            }
+        let Some(note) = note_of(self.peek()) else {
+            return Ok(None);
         };
         self.pos += 1;
         // The lexer always follows a note with a Newline, so this error is only defensive.
