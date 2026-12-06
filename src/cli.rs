@@ -435,8 +435,9 @@ fn explain(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dy
     0
 }
 
-/// `gloss flowchart`: check, then write one SVG per feature beside the source. Nothing is
-/// asked. A file that cannot be written stops the command; the files before it stay.
+/// `gloss flowchart`: check, then write one SVG per feature of every file, each beside that
+/// file (under the main file's folder), and the overview of a program of several files last.
+/// Nothing is asked. A file that cannot be written stops the command; the files before it stay.
 fn flowchart(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let checked = match checked_or_status(Path::new(path), name, text, err) {
         Ok(checked) => checked,

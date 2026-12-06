@@ -16,6 +16,11 @@ use crate::ast::program::Program;
 use crate::check::TypeInfo;
 use crate::source::Source;
 
+/// The stem of a chart's file name: `name` without `.gloss`.
+pub(crate) fn stem(name: &str) -> &str {
+    name.strip_suffix(".gloss").unwrap_or(name)
+}
+
 /// One `(file name, svg)` pair per feature, in source order; the stem is `name` without `.gloss`.
 pub(crate) fn charts(
     program: &Program,
@@ -23,7 +28,7 @@ pub(crate) fn charts(
     types: &TypeInfo,
     name: &str,
 ) -> Vec<(String, String)> {
-    let stem = name.strip_suffix(".gloss").unwrap_or(name);
+    let stem = stem(name);
     program
         .features()
         .map(|f| {
