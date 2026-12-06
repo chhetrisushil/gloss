@@ -163,10 +163,70 @@ fn ref_problems(real: &[&A], enc: &Encoded) -> Vec<String> {
     }
 }
 
+/// A distinct number for every variant: the `match` has no wildcard, so adding a variant to
+/// `A` fails to compile until it is listed here and in `VARIANTS`.
+pub fn index(a: &A) -> usize {
+    match a {
+        A::MovZ(..) => 0,
+        A::MovN(..) => 1,
+        A::MovK(..) => 2,
+        A::MovR(..) => 3,
+        A::MovSp(..) => 4,
+        A::AddI(..) => 5,
+        A::SubI(..) => 6,
+        A::AddsI(..) => 7,
+        A::SubsI(..) => 8,
+        A::Add(..) => 9,
+        A::Sub(..) => 10,
+        A::Adds(..) => 11,
+        A::Subs(..) => 12,
+        A::Neg(..) => 13,
+        A::Negs(..) => 14,
+        A::And(..) => 15,
+        A::Orr(..) => 16,
+        A::Eor(..) => 17,
+        A::Mul(..) => 18,
+        A::Smulh(..) => 19,
+        A::Umulh(..) => 20,
+        A::Sdiv(..) => 21,
+        A::Udiv(..) => 22,
+        A::Msub(..) => 23,
+        A::Lsl(..) => 24,
+        A::Lsr(..) => 25,
+        A::Asr(..) => 26,
+        A::Cmp(..) => 27,
+        A::CmpI(..) => 28,
+        A::Cset(..) => 29,
+        A::Ldr(..) => 30,
+        A::Str(..) => 31,
+        A::Ldrb(..) => 32,
+        A::Strb(..) => 33,
+        A::StrPre(..) => 34,
+        A::LdrPost(..) => 35,
+        A::StpPre(..) => 36,
+        A::LdpPost(..) => 37,
+        A::Adrp(..) => 38,
+        A::AddLo(..) => 39,
+        A::B(..) => 40,
+        A::Bl(..) => 41,
+        A::Bcc(..) => 42,
+        A::Cbz(..) => 43,
+        A::Cbnz(..) => 44,
+        A::Blr(..) => 45,
+        A::Ret => 46,
+        A::Svc => 47,
+        A::Label(..) => 48,
+        A::Comment(..) => 49,
+    }
+}
+
+/// How many variants `A` has.
+pub const VARIANTS: usize = 50;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gloss::target::arm64::inst::R;
+    use gloss::target::arm64::inst::{Cc, R};
 
     const MOV: &str = "   0:\td2800020 \tmov\tx0, #0x1\n";
 
@@ -187,6 +247,29 @@ mod tests {
             !compare(&[A::Ret, A::Ret], "   0:\td65f03c0 \tret\n")
                 .1
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn conditions_comments_and_targets_are_normalised() {
+        let xs = [A::Label("a".into()), A::Bcc(Cc::Hs, "a".into())];
+        let ok = "   0:\t54000002 \tb.hs\t0x0\t// b.nlast\n";
+        assert_eq!(compare(&xs, ok), (1, vec![]));
+        assert_eq!(compare(&xs, &ok.replace("b.hs", "b.cs")), (1, vec![]));
+        assert_eq!(compare(&xs, &ok.replace("0x0", "0x4")).1.len(), 1);
+        assert_eq!(compare(&xs, &ok.replace("b.hs", "b.eq")).1.len(), 1);
+    }
+
+    #[test]
+    fn a_data_reference_compares_as_a_zero_placeholder() {
+        let xs = [A::Adrp(R::X(1), gloss::target::Sym::Text(3))];
+        assert_eq!(
+            compare(&xs, "   0:\t90000001 \tadrp\tx1, 0x0\n"),
+            (1, vec![])
+        );
+        assert_eq!(
+            compare(&xs, "   0:\t90000001 \tadrp\tx1, 0x1000\n").1.len(),
+            1
         );
     }
 }
