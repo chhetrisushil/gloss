@@ -10,34 +10,46 @@ use std::time::{Duration, Instant};
 
 use super::Ran;
 use crate::ir::Module;
-use crate::target::x86_64_linux;
+use crate::target::TargetName::{self, Arm64Linux, X86_64Linux};
+use crate::target::runners::{host_runners, skip_lines};
 
 pub const DEADLINE: Duration = Duration::from_secs(10);
 
-/// `GLOSS_RUNNER` (split on spaces), else `orb -m gloss-amd64` on macOS, else direct on
-/// x86-64 Linux; `None` (after a visible skip) otherwise.
-fn runner() -> Option<Vec<String>> {
-    if let Ok(r) = std::env::var("GLOSS_RUNNER") {
-        return Some(
-            r.split(' ')
-                .filter(|w| !w.is_empty())
-                .map(String::from)
-                .collect(),
-        );
-    }
-    if cfg!(target_os = "macos") {
-        return Some(["orb", "-m", "gloss-amd64"].map(String::from).to_vec());
-    }
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Some(Vec::new());
-    }
-    let _ = std::io::stderr().write_all(b"difftest skipped: no x86-64 Linux runner\n");
-    None
+/// The runner of `target` (see `target::runners`, which `tests/run_support` shares).
+fn runner(target: TargetName) -> Option<Vec<String>> {
+    let found = host_runners().iter().find(|(t, _)| *t == target);
+    found.map(|(_, r)| r.clone())
 }
 
-/// Whether programs run through `orb`, the runner's first word exactly (as in `run_in`).
-pub fn under_orb() -> bool {
-    runner().is_some_and(|r| r.first().map(String::as_str) == Some("orb"))
+/// The targets with a runner, in order; each one without says so, visibly, once.
+pub fn targets() -> Vec<TargetName> {
+    static NOTE: std::sync::Once = std::sync::Once::new();
+    NOTE.call_once(|| {
+        let _ = std::io::stderr().write_all(skip_note().as_bytes());
+    });
+    [X86_64Linux, Arm64Linux]
+        .into_iter()
+        .filter(|t| runner(*t).is_some())
+        .collect()
+}
+
+/// The skip lines of the targets with no runner.
+fn skip_note() -> String {
+    let mut note = String::new();
+    if runner(X86_64Linux).is_none() {
+        note.push_str("difftest skipped: no x86-64 Linux runner\n");
+    }
+    for line in skip_lines(host_runners()) {
+        note.push_str(&line);
+        note.push('\n');
+    }
+    note
+}
+
+/// Whether programs of `target` run through `orb`, the runner's first word exactly (as in
+/// `run_in`).
+pub fn under_orb(target: TargetName) -> bool {
+    runner(target).is_some_and(|r| r.first().map(String::as_str) == Some("orb"))
 }
 
 /// A folder under the target directory, which the Linux machine can see (the system
@@ -69,23 +81,30 @@ impl Drop for TempDir {
     }
 }
 
-/// Builds and runs `m` with `stdin`; `None` without a runner. `Err` says why the program
-/// did not exit: a timeout, or a signal.
-pub fn run_program(m: &Module, stdin: &[u8], deadline: Duration) -> Option<Result<Ran, String>> {
-    run_in(m, stdin, deadline, &TempDir::new())
+/// Builds `m` for `target` and runs it with `stdin`; `None` without a runner. `Err` says why
+/// the program did not exit: a timeout, or a signal.
+pub fn run_program(
+    target: TargetName,
+    m: &Module,
+    stdin: &[u8],
+    deadline: Duration,
+) -> Option<Result<Ran, String>> {
+    run_in(target, m, stdin, deadline, &TempDir::new())
 }
 
 /// Like `run_program`, with `dir` as the program's current folder (it also holds the
 /// executable `prog` and the output files `prog.stdout` and `prog.stderr`).
 pub fn run_in(
+    target: TargetName,
     m: &Module,
     stdin: &[u8],
     deadline: Duration,
     dir: &TempDir,
 ) -> Option<Result<Ran, String>> {
-    let prefix = runner()?;
+    let prefix = runner(target)?;
     let path = dir.0.join("prog");
-    std::fs::write(&path, x86_64_linux().executable(m).expect("builds")).unwrap();
+    let exe = crate::target::for_name(target).expect("the target is known");
+    std::fs::write(&path, exe.executable(m).expect("builds")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     // Under `orb` (the runner's first word, exactly; a wrapped runner such as `env orb ...` is
     // not covered) the program writes stdout and stderr to files in its shared folder, read

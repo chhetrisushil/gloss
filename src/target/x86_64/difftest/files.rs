@@ -13,6 +13,7 @@ use super::{program, write_words};
 use crate::ir::Reg::{A, B};
 use crate::ir::{CWD, Data, ESCAPES, Global, Inst, LINK, Module, NOT_FOUND, OpenMode, Prim};
 use crate::irsim::{self, Faults, Files};
+use crate::target::TargetName;
 
 const B_VALUE: i64 = 0x1111_2222_3333;
 /// The descriptor the first successful `Open` gives (0 to 2 are standard).
@@ -173,23 +174,23 @@ fn snapshot(dir: &Path) -> Files {
 const ENOSYS: i64 = -38;
 
 /// Whether the machine that runs the programs knows `openat2`.
-fn has_openat2() -> Option<bool> {
+fn has_openat2(target: TargetName) -> Option<bool> {
     let steps = [open(OpenMode::Probe, ".")];
     let dir = TempDir::new();
-    let ran = run_in(&module(&steps), b"", DEADLINE, &dir)?;
+    let ran = run_in(target, &module(&steps), b"", DEADLINE, &dir)?;
     Some(results(&ran.expect("the program ends").1, &steps) != [ENOSYS])
 }
 
-/// Runs the program in `irsim` and, unless `real` is false, for real; both must give
+/// Runs the program in `irsim` and, if `real` names a target, for real on it; both must give
 /// `wants` as the step results, and the same output and files.
-fn check(name: &str, setup: &Setup, steps: &[Step], wants: &[i64], real: bool) {
+fn check(name: &str, setup: &Setup, steps: &[Step], wants: &[i64], real: Option<TargetName>) {
     let m = module(steps);
     let mut files = model(setup);
     let want = irsim::run_with(&m, "_start", b"", &[], Faults::default(), &mut files);
     assert_eq!(results(&want.stdout, steps), wants, "{name}: irsim");
-    if !real {
+    let Some(target) = real else {
         return;
-    }
+    };
     let dir = TempDir::new();
     for f in &setup.folders {
         std::fs::create_dir_all(dir.0.join(f)).unwrap();
@@ -200,11 +201,12 @@ fn check(name: &str, setup: &Setup, steps: &[Step], wants: &[i64], real: bool) {
     for (l, target) in &setup.links {
         symlink(target, dir.0.join(l)).unwrap();
     }
-    let Some(got) = run_in(&m, b"", DEADLINE, &dir) else {
+    let Some(got) = run_in(target, &m, b"", DEADLINE, &dir) else {
         return;
     };
     let got = got.expect("the program ends");
     assert_eq!(got, (want.status, want.stdout, want.stderr), "{name}");
+    super::ran_note(target, &format!("file {name}"));
     let (real, model) = (snapshot(&dir.0), (files.files, files.folders, files.links));
     assert_eq!(
         (real.files, real.folders, real.links),
@@ -215,16 +217,16 @@ fn check(name: &str, setup: &Setup, steps: &[Step], wants: &[i64], real: bool) {
 
 /// Runs every file program. Under `orb` on Rosetta, which lacks `openat2`, the real runs are
 /// skipped, visibly, and only `irsim` is checked against the expected results; ENOSYS on any
-/// other runner is a failure.
-pub fn programs() {
-    let real = match has_openat2() {
-        Some(true) => true,
-        // Rosetta, which `orb` may use on a Mac, has no openat2: skip, visibly.
-        Some(false) if under_orb() => false,
+/// other runner is a failure. The real runs are on `target`.
+pub fn programs(target: TargetName) {
+    let real = match has_openat2(target) {
+        Some(true) => Some(target),
+        // Rosetta, which `orb` may use on a Mac for x86-64, has no openat2: skip, visibly.
+        Some(false) if target == TargetName::X86_64Linux && under_orb(target) => None,
         Some(false) => panic!("openat2 gives ENOSYS on a native runner"),
-        None => false,
+        None => None,
     };
-    if !real {
+    if real.is_none() {
         let note = "difftest files skipped: no runner, or `orb` on Rosetta lacks openat2\n";
         let _ = std::io::stderr().write_all(note.as_bytes());
     }
@@ -310,7 +312,7 @@ pub fn programs() {
 }
 
 /// `Mode` reads the permission bits through any kind of descriptor, a probe included.
-fn mode_cases(real: bool) {
+fn mode_cases(real: Option<TargetName>) {
     let setup = Setup {
         files: vec![("a.txt", "x"), ("sub/x", "in")],
         folders: vec!["sub"],
@@ -365,7 +367,7 @@ fn mode_cases(real: bool) {
 
 /// Opens and renames relative to a folder descriptor, as `save` does: "beneath" is the
 /// descriptor's folder, not the current one.
-fn folder_cases(real: bool) {
+fn folder_cases(real: Option<TargetName>) {
     let setup = Setup {
         files: vec![("a.txt", "top"), ("sub/x", "in")],
         folders: vec!["sub"],

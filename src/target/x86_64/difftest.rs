@@ -10,18 +10,26 @@ mod ops;
 mod runner;
 mod sys;
 
-use runner::{DEADLINE, TempDir, run_program};
+use runner::{DEADLINE, TempDir, run_program, targets};
 
 use crate::ir::Reg::{A, B};
 use crate::ir::{Data, Function, Inst, Module, Prim};
 use crate::irsim;
+use crate::target::TargetName;
 
 /// What a run did: status, standard output and standard error.
 type Ran = (i32, Vec<u8>, Vec<u8>);
 
-/// Runs `m` for real, with `stdin`; `None` without a runner. A hang or a signal is a failure.
-fn real(m: &Module, stdin: &[u8]) -> Option<Ran> {
-    run_program(m, stdin, DEADLINE).map(|ran| ran.expect("the program ends"))
+/// Runs `m` for real on `target`, with `stdin`; `None` without a runner. A hang or a signal
+/// is a failure.
+fn real(target: TargetName, m: &Module, stdin: &[u8]) -> Option<Ran> {
+    run_program(target, m, stdin, DEADLINE).map(|ran| ran.expect("the program ends"))
+}
+
+/// Says on standard error (shown with `--nocapture`) that `what` was run for real on `target`,
+/// so the runs per target can be counted.
+fn ran_note(target: TargetName, what: &str) {
+    eprintln!("difftest ran on {}: {what}", target.display());
 }
 
 fn simulated(m: &Module, stdin: &[u8]) -> Ran {
@@ -60,9 +68,12 @@ fn value_module(helpers: Vec<Function>, cases: &[Function]) -> Module {
 }
 
 /// Compares the real run of `m` with the simulated one; `names` label the 8-byte results.
-fn agree(m: &Module, names: &[String], stdin: &[u8]) {
+fn agree(target: TargetName, m: &Module, names: &[String], stdin: &[u8]) {
     let want = simulated(m, stdin);
-    let Some(got) = real(m, stdin) else { return };
+    let Some(got) = real(target, m, stdin) else {
+        return;
+    };
+    ran_note(target, "value cases");
     let words = |b: &[u8]| b.chunks(8).map(<[u8]>::to_vec).collect::<Vec<_>>();
     for (i, (g, w)) in words(&got.1).iter().zip(words(&want.1)).enumerate() {
         let name = names.get(i).map_or("?", String::as_str);
@@ -77,7 +88,9 @@ fn value_cases_agree() {
     cases.extend(ops::cases());
     cases.extend(memory::cases());
     let names: Vec<String> = cases.iter().map(|c| c.name.clone()).collect();
-    agree(&value_module(calls::helpers(), &cases), &names, b"");
+    for target in targets() {
+        agree(target, &value_module(calls::helpers(), &cases), &names, b"");
+    }
 }
 
 /// Writes the `words` words on top of the stack to standard output, one 8-byte write each, the
@@ -126,41 +139,56 @@ fn program(m: &mut Module, body: Vec<Inst>) {
 }
 
 /// Runs the whole program in both machines and compares everything it did.
-fn agree_program(name: &str, m: &Module, stdin: &[u8]) {
+fn agree_program(target: TargetName, name: &str, m: &Module, stdin: &[u8]) {
     let want = simulated(m, stdin);
-    if let Some(got) = real(m, stdin) {
-        assert_eq!(got, want, "{name}");
+    if let Some(got) = real(target, m, stdin) {
+        assert_eq!(got, want, "{}: {name}", target.display());
+        ran_note(target, name);
     }
 }
 
 #[test]
 fn number_programs_agree() {
-    num::programs(&mut |name, m| agree_program(name, m, b""));
+    for target in targets() {
+        num::programs(&mut |name, m| agree_program(target, name, m, b""));
+    }
 }
 
 #[test]
 fn system_programs_agree() {
-    sys::programs(&mut |name, m, stdin| agree_program(name, m, stdin));
+    for target in targets() {
+        sys::programs(&mut |name, m, stdin| agree_program(target, name, m, stdin));
+    }
 }
 
 /// A child killed by a signal gives `256 + signal` (11, `SIGSEGV`); only the real run can say.
 #[test]
 fn wait_decodes_a_signal() {
     let m = sys::fork_wait(&sys::child_faults());
-    let Some((status, out, _)) = real(&m, b"") else {
-        return;
-    };
-    let words: Vec<i64> = out
-        .chunks(8)
-        .map(|w| i64::from_le_bytes(w.try_into().unwrap()))
-        .collect();
-    // The status, then `b` and the sentinel word, as for the other fork cases.
-    assert_eq!((status, words), (0, vec![256 + 11, sys::B_VALUE, 0x5eed]));
+    for target in targets() {
+        let Some((status, out, _)) = real(target, &m, b"") else {
+            continue;
+        };
+        let words: Vec<i64> = out
+            .chunks(8)
+            .map(|w| i64::from_le_bytes(w.try_into().unwrap()))
+            .collect();
+        // The status, then `b` and the sentinel word, as for the other fork cases.
+        assert_eq!(
+            (status, words),
+            (0, vec![256 + 11, sys::B_VALUE, 0x5eed]),
+            "{}",
+            target.display()
+        );
+        ran_note(target, "wait decodes a signal");
+    }
 }
 
 #[test]
 fn file_programs_agree() {
-    files::programs();
+    for target in targets() {
+        files::programs(target);
+    }
 }
 
 #[test]
@@ -173,8 +201,9 @@ fn a_program_that_never_ends_times_out() {
             Inst::Jump(crate::ir::Label(1)),
         ],
     );
-    if let Some(ran) = run_program(&m, b"", std::time::Duration::from_millis(500)) {
-        assert!(ran.unwrap_err().starts_with("timed out"));
+    for target in targets() {
+        let ran = run_program(target, &m, b"", std::time::Duration::from_millis(500));
+        assert!(ran.unwrap().unwrap_err().starts_with("timed out"));
     }
 }
 
@@ -253,5 +282,7 @@ fn the_runtime_entry_and_failure_paths_agree() {
         "fail_end",
     ];
     add_reachable(&mut m, &called.map(String::from));
-    agree_program("runtime", &m, b"");
+    for target in targets() {
+        agree_program(target, "runtime", &m, b"");
+    }
 }
