@@ -466,10 +466,14 @@ fn mul_div_and_rem_call_their_helpers_and_dispatch_on_the_status() {
 }
 
 #[test]
-fn primitives_are_a_stub_until_task_9() {
+fn write_lowers_to_its_system_call_and_the_rest_wait_for_task_9() {
+    assert_eq!(
+        lines(&func(0, 0, vec![Inst::System(Prim::Close)])),
+        ["ldr x0, [sp], #16", "mov x8, #0x39", "svc #0x0"]
+    );
     let err = |inst| lower_function(&func(0, 0, vec![inst]), &known()).unwrap_err();
     assert_eq!(
-        err(Inst::System(Prim::Write)),
+        err(Inst::System(Prim::Map)),
         "arm64 Linux primitives arrive in task 9"
     );
 }
