@@ -147,6 +147,36 @@ mod tests {
         }
     }
 
+    // The tests below write the numbers of Q10 as literals, so they pin the spec and not the
+    // constants: label band 24, first lane 24 past the widest frame, lanes 16 apart, a
+    // self-call's ends 6 apart.
+
+    #[test]
+    fn overview_lanes_start_past_the_widest_frame_not_the_first() {
+        let o = Overview {
+            frames: vec![
+                frame("main.gloss", &["go"]),
+                frame("wide.gloss", &["a_much_longer_feature_name"]),
+            ],
+            arrows: vec![(0, 1)],
+        };
+        let p = place(&o);
+        assert!(p.frames[1].w > p.frames[0].w, "{:?}", p.frames);
+        assert_eq!(p.routes[0][1].0, p.frames[1].x + p.frames[1].w + 24);
+    }
+
+    #[test]
+    fn overview_escapes_labels_and_names() {
+        let o = Overview {
+            frames: vec![frame("a&b.gloss", &["x<y"])],
+            arrows: vec![],
+        };
+        let s = overview_svg("t", &o);
+        assert!(s.contains(">a&amp;b.gloss</text>"), "{s}");
+        assert!(s.contains(">x&lt;y</text>"), "{s}");
+        assert!(!s.contains("x<y"), "{s}");
+    }
+
     #[test]
     fn overview_lanes_do_not_overlap() {
         let p = place(&three_files());
