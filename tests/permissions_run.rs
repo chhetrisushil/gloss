@@ -21,8 +21,9 @@ fn the_executable_prints_its_list_only_for_exactly_permissions() {
         ];
         let mut ran_cases = 0;
         for (args, want) in cases {
-            let ran = run_full(&dir.0.join("p"), b"", DEADLINE, &[], None, args)
-                .expect("the target has a runner");
+            let Some(ran) = run_full(&dir.0.join("p"), b"", DEADLINE, &[], None, args) else {
+                return; // no runner: the build above was the check
+            };
             assert_eq!(ran.unwrap(), (0, want.to_vec(), vec![]), "{args:?}");
             ran_cases += 1;
         }
