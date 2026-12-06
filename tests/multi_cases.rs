@@ -293,7 +293,10 @@ fn the_tests_status_follows_the_summary() {
 
 /// The cases whose charts must be goldens; `GLOSS_BLESS=1` writes them for these and for any
 /// other case that already holds an `.svg`.
-const CHART_CASES: [&str; 0] = [];
+const CHART_CASES: [&str; 1] = ["cycle_works"];
+
+/// The least number of cases that hold charts.
+const MIN_MULTI_CHART_CASES: usize = 1;
 
 /// The charts `gloss flowchart main.gloss` writes for a case, as a path in the case's folder and
 /// the SVG: every feature's chart, then the overview.
@@ -362,6 +365,30 @@ fn the_sweep_accepts_main_charts_and_charts_at_any_depth() {
     assert_eq!(case_svgs(&case), ["deep/er/f.start.svg", "main.start.svg"]);
     std::fs::create_dir(case.join("main.x.svg.d")).unwrap();
     assert!(multi_sweep(&dir.0).unwrap_err().contains("main.x.svg.d"));
+}
+
+#[test]
+fn multi_cases_hold_charts() {
+    let held: Vec<String> = cases()
+        .iter()
+        .filter(|case| !case_svgs(case.parent().unwrap()).is_empty())
+        .map(|case| {
+            case.parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert!(
+        held.len() >= MIN_MULTI_CHART_CASES,
+        "too few cases hold charts: {held:?}"
+    );
+    for name in CHART_CASES {
+        assert!(held.iter().any(|h| h == name), "{name} holds no chart");
+    }
 }
 
 #[test]
