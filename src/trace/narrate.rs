@@ -10,6 +10,7 @@ use crate::ast::print::{expr, expr_with};
 use crate::ast::program::Program;
 use crate::ast::stmt::{Stmt, StmtKind};
 use crate::ast::{Expr, ExprKind, Line};
+use crate::program::load::Unit;
 
 /// Which statement a condition belongs to: an `if` or `otherwise if`, or a `repeat while`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,7 +29,8 @@ pub enum Narrated {
 }
 
 pub struct Narrator<'p> {
-    conditions: HashMap<Line, (&'p Expr, Branch)>,
+    /// Keyed by the used file's path (none for the main file) and the line.
+    conditions: HashMap<(Option<String>, Line), (&'p Expr, Branch)>,
     /// Open calls below `start`: each sentence is indented 2 spaces per call.
     depth: usize,
     /// Trace lines read so far, for error messages.
@@ -39,8 +41,19 @@ impl<'p> Narrator<'p> {
     /// Maps each line where a condition starts to that condition.
     pub fn new(program: &'p Program) -> Self {
         let mut conditions = HashMap::new();
-        for feature in program.features() {
-            collect(&feature.body, &mut conditions);
+        add_conditions(None, program, &mut conditions);
+        Narrator {
+            conditions,
+            depth: 0,
+            events: 0,
+        }
+    }
+
+    /// Like `new`, for every file of a program: the main file first, whose name is `main_name`.
+    pub fn for_units(units: &'p [Unit], _main_name: &str) -> Self {
+        let mut conditions = HashMap::new();
+        for unit in units {
+            add_conditions(unit.path.clone(), &unit.program, &mut conditions);
         }
         Narrator {
             conditions,
@@ -75,15 +88,17 @@ impl<'p> Narrator<'p> {
             }
             Event::Fail {
                 line,
+                source,
                 failure,
                 message,
-                ..
             } => {
-                writeln!(err, "line {line}: failure {failure}: {message}")?;
+                let at = at(source.as_deref(), line);
+                writeln!(err, "{at}: failure {failure}: {message}")?;
                 return Ok(Ok(Narrated::Failed));
             }
             Event::Set {
                 line,
+                source,
                 name,
                 item,
                 field,
@@ -98,26 +113,37 @@ impl<'p> Narrator<'p> {
                     field: field.as_deref(),
                     target: target.as_deref(),
                 };
-                set_sentence(line, &path, from.is_some(), &to)
+                set_sentence(&at(source.as_deref(), line), &path, from.is_some(), &to)
             }
             Event::Check {
                 line,
+                source,
                 values,
                 result,
                 ..
-            } => match self.check(line, &values, result) {
+            } => match self.check_at(source.as_deref(), line, &values, result) {
                 Some(sentence) => Some(sentence),
                 None => {
                     return Ok(Err(format!(
-                        "event {n}: no condition starts on line {line}"
+                        "event {n}: no condition starts on {}",
+                        at(source.as_deref(), line)
                     )));
                 }
             },
             Event::Loop {
-                line, name, value, ..
-            } => Some(format!("line {line}: {name} is {}", say(&value))),
+                line,
+                source,
+                name,
+                value,
+                ..
+            } => Some(format!(
+                "{}: {name} is {}",
+                at(source.as_deref(), line),
+                say(&value)
+            )),
             Event::Enter {
                 line,
+                source,
                 feature,
                 inputs,
             } => {
@@ -130,28 +156,39 @@ impl<'p> Narrator<'p> {
                 } else {
                     format!(" with {}", with.join(", "))
                 };
-                Some(format!("line {line}: calling {feature}{with}"))
+                Some(format!(
+                    "{}: calling {feature}{with}",
+                    at(source.as_deref(), line)
+                ))
             }
             Event::Leave {
                 line,
+                source,
                 feature,
                 result,
             } => {
+                let at = at(source.as_deref(), line);
                 // The callee's own sentences are one level deeper than its enter and leave.
                 self.depth = self.depth.saturating_sub(1);
                 Some(match result {
-                    Some(v) => format!("line {line}: {feature} gives {}", say(&v)),
-                    None => format!("line {line}: {feature} ends"),
+                    Some(v) => format!("{at}: {feature} gives {}", say(&v)),
+                    None => format!("{at}: {feature} ends"),
                 })
             }
             Event::Ask {
-                line, name, answer, ..
+                line,
+                source,
+                name,
+                answer,
+                ..
             } => Some(format!(
-                "line {line}: the answer {} goes into {name}",
+                "{}: the answer {} goes into {name}",
+                at(source.as_deref(), line),
                 say(&Value::Text(answer))
             )),
             Event::File {
                 line,
+                source,
                 table,
                 file,
                 action,
@@ -159,14 +196,15 @@ impl<'p> Narrator<'p> {
                 ..
             } => {
                 let s = if rows == 1 { "" } else { "s" };
+                let at = at(source.as_deref(), line);
                 Some(match action {
                     FileAction::Load => {
-                        format!("line {line}: loaded {table} from {file} ({rows} row{s})")
+                        format!("{at}: loaded {table} from {file} ({rows} row{s})")
                     }
                     FileAction::Save => {
-                        format!("line {line}: saved {table} to {file} ({rows} row{s})")
+                        format!("{at}: saved {table} to {file} ({rows} row{s})")
                     }
-                    FileAction::Clear => format!("line {line}: cleared {table}"),
+                    FileAction::Clear => format!("{at}: cleared {table}"),
                 })
             }
         };
@@ -182,7 +220,19 @@ impl<'p> Narrator<'p> {
 
     /// The sentence for a `check` event on `line`, or none when no condition starts there.
     pub fn check(&self, line: Line, values: &[(String, Value)], result: bool) -> Option<String> {
-        let (cond, branch) = self.conditions.get(&line)?;
+        self.check_at(None, line, values, result)
+    }
+
+    /// Like `check`, for a line of the used file `source` (the main file when none).
+    pub fn check_at(
+        &self,
+        source: Option<&str>,
+        line: Line,
+        values: &[(String, Value)],
+        result: bool,
+    ) -> Option<String> {
+        let (cond, branch) = self.conditions.get(&(source.map(str::to_string), line))?;
+        let at = at(source, line);
         let (runs, skips) = match branch {
             Branch::Block => ("the block runs", "the block is skipped"),
             Branch::Loop => ("the loop runs", "the loop ends"),
@@ -191,7 +241,7 @@ impl<'p> Narrator<'p> {
         let tail = if result { runs } else { skips };
         // A bare name or field read is written `<name> is yes` / `<name> is no`.
         if matches!(cond.kind, ExprKind::Name(_) | ExprKind::FieldOf { .. }) {
-            return Some(format!("line {line}: {} is {truth}, so {tail}", expr(cond)));
+            return Some(format!("{at}: {} is {truth}, so {tail}", expr(cond)));
         }
         let said: HashMap<&str, String> =
             values.iter().map(|(k, v)| (k.as_str(), say(v))).collect();
@@ -214,10 +264,10 @@ impl<'p> Narrator<'p> {
                 | ExprKind::Or(_)
         );
         if !comparison {
-            return Some(format!("line {line}: {shown} is {truth}, so {tail}"));
+            return Some(format!("{at}: {shown} is {truth}, so {tail}"));
         }
         let is_no = if result { "" } else { " is no" };
-        Some(format!("line {line}: {shown}{is_no}, so {tail}"))
+        Some(format!("{at}: {shown}{is_no}, so {tail}"))
     }
 }
 
@@ -231,7 +281,7 @@ struct Path<'a> {
 
 /// The sentence for a `set` event. An item with no old value and no field is an append. A
 /// `target` is the whole path and stands in for the name, item and field.
-fn set_sentence(line: u32, path: &Path, had_old: bool, to: &Value) -> Option<String> {
+fn set_sentence(at: &str, path: &Path, had_old: bool, to: &Value) -> Option<String> {
     let value = say(to);
     let Path {
         name,
@@ -241,26 +291,42 @@ fn set_sentence(line: u32, path: &Path, had_old: bool, to: &Value) -> Option<Str
     } = *path;
     let appended = |n: i64, whole: &str| {
         let s = if n == 1 { "" } else { "s" };
-        format!("line {line}: {value} is appended to {whole} (now {n} item{s})")
+        format!("{at}: {value} is appended to {whole} (now {n} item{s})")
     };
     if let Some(whole) = target {
         return Some(match item {
             Some(n) if !had_old => appended(n, whole),
-            _ => format!("line {line}: {whole} becomes {value}"),
+            _ => format!("{at}: {whole} becomes {value}"),
         });
     }
     let target = match (item, field) {
-        (None, None) if !had_old => return Some(format!("line {line}: {name} is {value}")),
+        (None, None) if !had_old => return Some(format!("{at}: {name} is {value}")),
         (None, None) => name.to_string(),
         (None, Some(f)) => format!("{f} of {name}"),
         (Some(n), None) if !had_old => return Some(appended(n, name)),
         (Some(n), None) => format!("item {n} of {name}"),
         (Some(n), Some(f)) => format!("{f} of item {n} of {name}"),
     };
-    Some(format!("line {line}: {target} becomes {value}"))
+    Some(format!("{at}: {target} becomes {value}"))
 }
 
-fn collect<'p>(stmts: &'p [Stmt], map: &mut HashMap<Line, (&'p Expr, Branch)>) {
+/// `line N`, or `PATH line N` for a line of the used file `PATH`.
+pub fn at(source: Option<&str>, line: u32) -> String {
+    match source {
+        Some(path) => format!("{path} line {line}"),
+        None => format!("line {line}"),
+    }
+}
+
+type Conditions<'p> = HashMap<(Option<String>, Line), (&'p Expr, Branch)>;
+
+fn add_conditions<'p>(source: Option<String>, program: &'p Program, map: &mut Conditions<'p>) {
+    for feature in program.features() {
+        collect(&source, &feature.body, map);
+    }
+}
+
+fn collect<'p>(source: &Option<String>, stmts: &'p [Stmt], map: &mut Conditions<'p>) {
     for stmt in stmts {
         match &stmt.kind {
             StmtKind::If {
@@ -268,17 +334,17 @@ fn collect<'p>(stmts: &'p [Stmt], map: &mut HashMap<Line, (&'p Expr, Branch)>) {
                 otherwise,
             } => {
                 for (cond, body) in branches {
-                    map.insert(cond.line, (cond, Branch::Block));
-                    collect(body, map);
+                    map.insert((source.clone(), cond.line), (cond, Branch::Block));
+                    collect(source, body, map);
                 }
-                collect(otherwise.as_deref().unwrap_or(&[]), map);
+                collect(source, otherwise.as_deref().unwrap_or(&[]), map);
             }
             StmtKind::RepeatWhile { cond, body } => {
-                map.insert(cond.line, (cond, Branch::Loop));
-                collect(body, map);
+                map.insert((source.clone(), cond.line), (cond, Branch::Loop));
+                collect(source, body, map);
             }
             StmtKind::ForEachIn { body, .. } | StmtKind::ForEachRange { body, .. } => {
-                collect(body, map);
+                collect(source, body, map);
             }
             _ => {}
         }
@@ -659,5 +725,11 @@ mod tests {
         let src = Source::new("feature start\n  show 1\n");
         let program = crate::parse_source(&src).expect("parses");
         assert_eq!(Narrator::new(&program).check(2, &[], true), None);
+    }
+
+    #[test]
+    fn at_names_the_file_only_for_a_used_file() {
+        assert_eq!(at(None, 4), "line 4");
+        assert_eq!(at(Some("a/b.gloss"), 4), "a/b.gloss line 4");
     }
 }

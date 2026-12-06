@@ -96,6 +96,8 @@ pub enum FileAction {
 pub enum Event {
     Set {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         name: String,
         item: Option<i64>,
         field: Option<String>,
@@ -108,12 +110,16 @@ pub enum Event {
     },
     Check {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         condition: String,
         values: Vec<(String, Value)>,
         result: bool,
     },
     Loop {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         name: String,
         turn: i64,
         /// The evaluated whole position of each item step of the walked list's path, outermost
@@ -123,26 +129,36 @@ pub enum Event {
     },
     Enter {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         feature: String,
         inputs: Vec<(String, Value)>,
     },
     Leave {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         feature: String,
         result: Option<Value>,
     },
     Show {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         text: String,
     },
     Ask {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         name: String,
         question: String,
         answer: String,
     },
     File {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         table: String,
         file: String,
         action: FileAction,
@@ -151,6 +167,8 @@ pub enum Event {
     },
     Fail {
         line: u32,
+        /// The used file the line is in; none for the main file.
+        source: Option<String>,
         failure: i64,
         message: String,
     },
@@ -220,6 +238,7 @@ pub fn decode(line: &str) -> Result<Event, String> {
     let json = parse(line)?;
     let p = pairs(&json, "an event")?;
     let line = u32::try_from(int(p, "line")?).map_err(|_| "key \"line\" is out of range")?;
+    let source = optional(p, "source", |j| as_text(j, "source"))?;
     Ok(match text(p, "event")?.as_str() {
         "set" => {
             let target = optional(p, "target", |j| as_text(j, "target"))?;
@@ -229,6 +248,7 @@ pub fn decode(line: &str) -> Result<Event, String> {
             }
             Event::Set {
                 line,
+                source,
                 name: text(p, "name")?,
                 item: optional(p, "item", |j| as_int(j, "item"))?,
                 field: optional(p, "field", |j| as_text(j, "field"))?,
@@ -240,12 +260,14 @@ pub fn decode(line: &str) -> Result<Event, String> {
         }
         "check" => Event::Check {
             line,
+            source,
             condition: text(p, "condition")?,
             values: decode_fields(get(p, "values")?)?,
             result: truth(p, "result")?,
         },
         "loop" => Event::Loop {
             line,
+            source,
             name: text(p, "name")?,
             turn: int(p, "turn")?,
             positions: optional(p, "positions", as_positions)?,
@@ -253,26 +275,31 @@ pub fn decode(line: &str) -> Result<Event, String> {
         },
         "enter" => Event::Enter {
             line,
+            source,
             feature: text(p, "feature")?,
             inputs: decode_fields(get(p, "inputs")?)?,
         },
         "leave" => Event::Leave {
             line,
+            source,
             feature: text(p, "feature")?,
             result: optional(p, "result", decode_value)?,
         },
         "show" => Event::Show {
             line,
+            source,
             text: text(p, "text")?,
         },
         "ask" => Event::Ask {
             line,
+            source,
             name: text(p, "name")?,
             question: text(p, "question")?,
             answer: text(p, "answer")?,
         },
         "file" => Event::File {
             line,
+            source,
             table: text(p, "table")?,
             file: text(p, "file")?,
             action: match text(p, "action")?.as_str() {
@@ -286,6 +313,7 @@ pub fn decode(line: &str) -> Result<Event, String> {
         },
         "fail" => Event::Fail {
             line,
+            source,
             failure: int(p, "failure")?,
             message: text(p, "message")?,
         },
@@ -383,6 +411,7 @@ mod tests {
             decode(set),
             Ok(Event::Set {
                 line: 3,
+                source: None,
                 name: n("rows"),
                 item: Some(2),
                 field: Some(n("n")),
@@ -397,6 +426,7 @@ mod tests {
             decode(first),
             Ok(Event::Set {
                 line: 1,
+                source: None,
                 name: n("t"),
                 item: None,
                 field: None,
@@ -411,6 +441,7 @@ mod tests {
             decode(deep),
             Ok(Event::Set {
                 line: 2,
+                source: None,
                 name: n("g"),
                 item: None,
                 field: None,
@@ -447,6 +478,7 @@ mod tests {
             decode(check),
             Ok(Event::Check {
                 line: 4,
+                source: None,
                 condition: n("a > 1"),
                 values: vec![(n("a"), num("2"))],
                 result: false
@@ -457,6 +489,7 @@ mod tests {
             decode(l),
             Ok(Event::Loop {
                 line: 5,
+                source: None,
                 name: n("p"),
                 turn: 1,
                 positions: None,
@@ -468,6 +501,7 @@ mod tests {
             decode(walked),
             Ok(Event::Loop {
                 line: 5,
+                source: None,
                 name: n("r"),
                 turn: 2,
                 positions: Some(vec![1, 2]),
@@ -496,6 +530,7 @@ mod tests {
             decode(enter),
             Ok(Event::Enter {
                 line: 6,
+                source: None,
                 feature: n("f"),
                 inputs: vec![]
             })
@@ -505,6 +540,7 @@ mod tests {
             decode(leave),
             Ok(Event::Leave {
                 line: 6,
+                source: None,
                 feature: n("f"),
                 result: Some(num("1"))
             })
@@ -514,6 +550,7 @@ mod tests {
             decode(bare),
             Ok(Event::Leave {
                 line: 6,
+                source: None,
                 feature: n("f"),
                 result: None
             })
@@ -522,6 +559,7 @@ mod tests {
             decode(r#"{"line":7,"event":"show","text":"hi"}"#),
             Ok(Event::Show {
                 line: 7,
+                source: None,
                 text: n("hi")
             })
         );
@@ -530,6 +568,7 @@ mod tests {
             decode(ask),
             Ok(Event::Ask {
                 line: 8,
+                source: None,
                 name: n("i"),
                 question: n("q?"),
                 answer: n("a")
@@ -541,6 +580,7 @@ mod tests {
             decode(file),
             Ok(Event::File {
                 line: 9,
+                source: None,
                 table: n("t"),
                 file: n("t.csv"),
                 action: FileAction::Clear,
@@ -553,6 +593,7 @@ mod tests {
             decode(fail),
             Ok(Event::Fail {
                 line: 2,
+                source: None,
                 failure: 4,
                 message: n("no")
             })
@@ -578,6 +619,7 @@ mod tests {
             decode(&text),
             Ok(Event::File {
                 line: 3,
+                source: None,
                 table: "t".to_string(),
                 file: "t.csv".to_string(),
                 action: FileAction::Load,
