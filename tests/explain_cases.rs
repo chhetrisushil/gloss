@@ -74,6 +74,25 @@ fn the_explain_sweep_rejects_stray_files() {
 }
 
 #[test]
+fn an_arm64_golden_belongs_to_its_program() {
+    let dir = TempDir::new("explain-sweep-arm64");
+    std::fs::write(dir.0.join("a.gloss"), "").unwrap();
+    std::fs::write(dir.0.join("a.out"), "").unwrap();
+    std::fs::write(dir.0.join("a.arm64-linux.explain"), "").unwrap();
+    assert_eq!(explain_sweep(&dir.0, false).unwrap().len(), 1);
+    for stray in [
+        "x.arm64-linux.explain",
+        "a.arm64-macos.explain",
+        "a.explain",
+    ] {
+        std::fs::write(dir.0.join(stray), "").unwrap();
+        let err = explain_sweep(&dir.0, false).unwrap_err();
+        assert!(err.contains(stray), "{err}");
+        std::fs::remove_file(dir.0.join(stray)).unwrap();
+    }
+}
+
+#[test]
 fn a_case_without_an_out_is_reported() {
     let dir = TempDir::new("explain-sweep-missing");
     std::fs::write(dir.0.join("a.gloss"), "").unwrap();
