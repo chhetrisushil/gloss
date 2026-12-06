@@ -473,9 +473,26 @@ fn write_lowers_to_its_system_call_and_the_rest_wait_for_task_9() {
     );
     let err = |inst| lower_function(&func(0, 0, vec![inst]), &known()).unwrap_err();
     assert_eq!(
-        err(Inst::System(Prim::Mode)),
+        err(Inst::System(Prim::Wait)),
         "arm64 Linux primitives arrive in task 9"
     );
+}
+
+#[test]
+fn two_consecutive_systems_get_distinct_labels() {
+    let f = func(
+        0,
+        0,
+        vec![Inst::System(Prim::Map), Inst::System(Prim::Mode)],
+    );
+    let xs = lower_function(&f, &known()).unwrap();
+    encode_all(&xs);
+    let labels: Vec<&String> = xs
+        .iter()
+        .filter_map(|a| if let A::Label(l) = a { Some(l) } else { None })
+        .collect();
+    assert_eq!(labels.len(), 3, "the function label and one per primitive");
+    assert!(labels[1] != labels[2], "{labels:?}");
 }
 
 #[test]
