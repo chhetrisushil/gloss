@@ -1,0 +1,28 @@
+steps 9
+step 1 depth 0 line 9: "line 9: loaded people from pets.csv (0 rows)"
+  cursor 8 start -> 9 start
+  set t0.people: {"list":[]} -> {"list":[]}
+step 2 depth 0 line 10: "line 10: calling fill of shop/orders.gloss"
+  cursor 9 start -> 8 fill of shop/orders.gloss
+  push fill of shop/orders.gloss call 10
+step 3 depth 1 shop/orders.gloss line 9: "shop/orders.gloss line 9: loaded orders of shop/orders.gloss from orders.csv (0 rows)"
+  cursor 8 fill of shop/orders.gloss -> 9 fill of shop/orders.gloss
+  set t1.orders of shop/orders.gloss: {"list":[]} -> {"list":[]}
+step 4 depth 1 shop/orders.gloss line 10: "shop/orders.gloss line 10: Order with qty 3 is appended to orders of shop/orders.gloss (now 1 item)"
+  cursor 9 fill of shop/orders.gloss -> 10 fill of shop/orders.gloss
+  set item 1 of t1.orders of shop/orders.gloss: none -> {"record":"Order","fields":{"qty":{"number":"3"}}}
+step 5 depth 1 shop/orders.gloss line 11: "shop/orders.gloss line 11: qty of item 1 of orders of shop/orders.gloss becomes 4"
+  cursor 10 fill of shop/orders.gloss -> 11 fill of shop/orders.gloss
+  set qty of item 1 of t1.orders of shop/orders.gloss: {"number":"3"} -> {"number":"4"}
+step 6 depth 1 shop/orders.gloss line 12: "shop/orders.gloss line 12: Pet with name \"Rex\" is appended to people of main.gloss (now 1 item)"
+  cursor 11 fill of shop/orders.gloss -> 12 fill of shop/orders.gloss
+  set item 1 of t0.people: none -> {"record":"Pet","fields":{"name":{"text":"Rex"}}}
+step 7 depth 1 shop/orders.gloss line 13: "4 1"
+  cursor 12 fill of shop/orders.gloss -> 13 fill of shop/orders.gloss
+  output "4 1"
+step 8 depth 0 line 10: "line 10: fill of shop/orders.gloss ends"
+  cursor 13 fill of shop/orders.gloss -> 10 fill of shop/orders.gloss end
+  pop fill of shop/orders.gloss call 10
+step 9 depth 0 line 11: "Rex"
+  cursor 10 fill of shop/orders.gloss end -> 11 start
+  output "Rex"
