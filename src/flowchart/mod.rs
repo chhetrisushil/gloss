@@ -187,7 +187,7 @@ mod tests {
             let g = super::graph::graph(feature, src, &checked.types);
             g.nodes.last().unwrap().line
         };
-        assert_eq!(end(&checked.written), 3);
+        assert_eq!(end(checked.written()), 3);
         assert_eq!(end(checked.src()), 2, "the joined source ends it early");
     }
 }

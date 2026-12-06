@@ -63,13 +63,16 @@ pub fn check_source(text: &str) -> Vec<Diagnostic> {
 /// A program that checked without errors, ready to build.
 pub struct Checked {
     loaded: program::load::Loaded,
-    /// The source as written, for the flowcharts, which label a node with each line of a
-    /// statement continued over several lines.
-    written: Source,
     types: check::TypeInfo,
 }
 
 impl Checked {
+    /// The main file as written, for the flowcharts, which label a node with each line of a
+    /// statement continued over several lines.
+    fn written(&self) -> &Source {
+        &self.loaded.units[0].written
+    }
+
     /// The checked program, for the narrator.
     pub fn program(&self) -> &Program {
         &self.loaded.units[0].program
@@ -142,20 +145,31 @@ impl Checked {
     }
 
     /// The flowcharts `gloss flowchart` writes for the program, named `name`: a file name and
-    /// the SVG for each feature, in source order.
+    /// the SVG for each feature, in source order: the main file's, then each used file's,
+    /// named from its path.
     pub fn flowcharts(&self, name: &str) -> Vec<(String, String)> {
-        flowchart::charts(self.program(), &self.written, &self.types, name)
+        let mut out = Vec::new();
+        for unit in self.units() {
+            let unit_name = unit.path.as_deref().unwrap_or(name);
+            out.extend(flowchart::charts(
+                &unit.program,
+                &unit.written,
+                &self.types,
+                unit_name,
+            ));
+        }
+        out
     }
 
     /// The flowcharts of the step page, named `name`: one per feature, in source order, each box
     /// tagged with its source line.
     pub fn step_charts(&self, name: &str) -> Vec<flowchart::StepChart> {
-        flowchart::step_charts(self.program(), &self.written, &self.types, name)
+        flowchart::step_charts(self.program(), self.written(), &self.types, name)
     }
 
     /// The text-art flowcharts of the terminal step view: one per feature, in source order.
     pub fn text_charts(&self) -> Vec<flowchart::TextChart> {
-        flowchart::text_charts(self.program(), &self.written, &self.types)
+        flowchart::text_charts(self.program(), self.written(), &self.types)
     }
 
     /// The step page of `timeline`, named `name`: one self-contained HTML file.
@@ -170,7 +184,7 @@ impl Checked {
 
     /// The steps of a trace of this program.
     pub fn timeline(&self, trace: &str) -> Result<step::Timeline, step::StepError> {
-        step::Timeline::build(self.program(), &self.written, trace)
+        step::Timeline::build(self.program(), self.written(), trace)
     }
 
     /// How many tests the program has.
@@ -215,11 +229,7 @@ pub fn check_files_keeping(
     diag::sort(&mut diagnostics);
     let clean = !diagnostics.iter().any(Diagnostic::is_error);
     let outcome = match checked.types.filter(|_| clean) {
-        Some(types) => Ok(Checked {
-            loaded,
-            written: Source::new(text),
-            types,
-        }),
+        Some(types) => Ok(Checked { loaded, types }),
         None => Err(Some(loaded)),
     };
     (diagnostics, outcome)
@@ -262,6 +272,43 @@ mod tests {
         let svg = &checked.unwrap().flowcharts("x.gloss")[0].1;
         assert!(svg.contains(">show 1,</text>"), "{svg}");
         assert!(svg.contains(">2</text>"), "{svg}");
+    }
+
+    const UTIL: &str = "feature answer\n  give 42\n";
+    const CALLER: &str =
+        "use \"util.gloss\"\nfeature start\n  set n to answer of util.gloss\n  show n\n";
+
+    #[test]
+    fn flowcharts_cover_every_file() {
+        use crate::program::folder::MemFolder;
+        let used = "feature print_invoice\n  show 1\n";
+        let main = "use \"billing/reports.gloss\"\nfeature start\n  run print_invoice of billing/reports.gloss\n";
+        let folder = MemFolder::new(&[("billing/reports.gloss", used)]);
+        let (ds, checked) = super::check_files("main.gloss", main, &folder);
+        assert!(ds.iter().all(|d| !d.is_error()), "{ds:?}");
+        let charts = checked.unwrap().flowcharts("main.gloss");
+        let names: Vec<&str> = charts.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(
+            names,
+            ["main.start.svg", "billing/reports.print_invoice.svg"]
+        );
+        let title = "<title>billing/reports.gloss: feature print_invoice</title>";
+        assert!(charts[1].1.contains(title), "{}", charts[1].1);
+    }
+
+    #[test]
+    fn a_bare_call_of_another_file_has_call_bars() {
+        use crate::program::folder::MemFolder;
+        let folder = MemFolder::new(&[("util.gloss", UTIL)]);
+        let (ds, checked) = super::check_files("main.gloss", CALLER, &folder);
+        assert!(ds.iter().all(|d| !d.is_error()), "{ds:?}");
+        let svg = checked.unwrap().flowcharts("main.gloss")[0].1.clone();
+        assert!(svg.contains("set n to answer of util.gloss"), "{svg}");
+        let plain = CALLER.replace("answer of util.gloss", "42");
+        let (_, control) = super::check_files("main.gloss", &plain, &folder);
+        let control = control.unwrap().flowcharts("main.gloss")[0].1.clone();
+        let lines = |s: &str| s.matches("<line").count();
+        assert_eq!(lines(&svg), lines(&control) + 2, "{svg}");
     }
 
     #[test]

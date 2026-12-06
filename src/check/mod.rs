@@ -245,6 +245,7 @@ pub fn check(program: &Program, src: &Source) -> CheckResult {
         units: vec![Unit {
             path: None,
             src: src.clone(),
+            written: src.clone(),
             program: program.clone(),
         }],
     };
@@ -725,6 +726,7 @@ mod tests {
             units: vec![Unit {
                 path: None,
                 src: src.clone(),
+                written: src.clone(),
                 program: program.clone(),
             }],
         };
