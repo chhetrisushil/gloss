@@ -10,6 +10,20 @@ use run_support::{TempDir, executable, read_back, run, run_within, runner};
 
 const MIB: usize = 1 << 20;
 
+/// `runners()` lists the x86-64 runner as `runner()` does, and arm64 Linux whenever
+/// `GLOSS_RUNNER_ARM64` is set: a list that dropped it would turn the arm64 runs off silently.
+#[test]
+fn runners_agree_with_runner_and_list_arm64_when_its_variable_is_set() {
+    use gloss::target::TargetName::{Arm64Linux, X86_64Linux};
+    let all = run_support::runners();
+    let of = |t| all.iter().find(|(n, _)| *n == t).map(|(_, r)| r.clone());
+    assert_eq!(of(X86_64Linux), runner());
+    if std::env::var("GLOSS_RUNNER_ARM64").is_ok_and(|v| !v.is_empty()) {
+        assert!(of(Arm64Linux).is_some());
+    }
+    assert_eq!(of(Arm64Linux), run_support::runner_for(Arm64Linux));
+}
+
 fn syscall(n: i64, rdi: i64) -> Vec<X> {
     vec![
         X::MovRI(R::Rax, n),
