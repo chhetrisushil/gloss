@@ -185,12 +185,33 @@ fn an_arm64_image_names_its_machine_and_aligns_to_64k() {
     }
     assert_eq!(phdr(&b, 1)[2], 0x10000);
     assert_eq!(phdr(&b, 2)[2], 0x20000);
+    assert_eq!(phdr(&b, 3)[0], 0x6474_e551);
+    assert_eq!(phdr(&b, 3)[6], 0x10000);
+}
+
+#[test]
+fn an_alignment_that_is_not_a_power_of_two_or_below_a_page_is_an_error() {
+    for align in [0, 1, 0xfff, 0x800, 0x1800, 0x1_0001] {
+        let img = Image {
+            align,
+            ..image(vec![0; 10])
+        };
+        let e = write(&img).unwrap_err();
+        assert!(e.contains("alignment"), "{align:#x}: {e}");
+    }
+    for align in [0x1000, 0x2000, 0x10000] {
+        let img = Image {
+            align,
+            ..image(vec![0; 10])
+        };
+        assert!(write(&img).is_ok(), "{align:#x}");
+    }
 }
 
 #[test]
 fn the_code_address_is_where_the_first_code_byte_lands() {
     let b = write(&image(vec![0x90; 10])).unwrap();
-    assert_eq!(code_address(), CODE_BASE + 288);
+    assert_eq!(code_address(), 0x40_0120);
     assert_eq!(le(&b, 24, 8), code_address() + 2);
     assert_eq!(b[(code_address() - CODE_BASE) as usize], 0x90);
 }

@@ -152,6 +152,12 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     if img.entry >= img.code.len() {
         return Err(format!("entry {} lies outside the code", img.entry));
     }
+    if !img.align.is_power_of_two() || img.align < 0x1000 {
+        return Err(format!(
+            "segment alignment {:#x} is not a power of two of at least 0x1000",
+            img.align
+        ));
+    }
     let code = patched_code(img)?;
     let code_end = (HEADERS + code.len()) as u64;
     let rodata_len = img.rodata.len() as u64;

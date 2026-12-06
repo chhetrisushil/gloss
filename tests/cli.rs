@@ -365,11 +365,23 @@ fn explain_names_the_target() {
     assert!(default.starts_with(&format!("Explain named.gloss for {host}\n")));
     let (_, explicit, _) = gloss(&["explain", p.to_str().unwrap(), "--target", "x86-64-linux"]);
     assert!(explicit.starts_with("Explain named.gloss for x86-64 Linux\n"));
-    if host == "arm64 Linux" {
-        return;
-    }
-    let args = ["explain", p.to_str().unwrap(), "--target", "x86-64-linux"];
-    assert_eq!(gloss(&args), (0, default, String::new()));
+    // the target's flag decides the header and how the slots are written, on every host
+    let q = temp_file("slots", "feature start\n  set a to 1\n  show a\n");
+    let explain = |target: &str| gloss(&["explain", q.to_str().unwrap(), "--target", target]);
+    let (code, x86, err) = explain("x86-64-linux");
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        x86.starts_with("Explain slots.gloss for x86-64 Linux\n"),
+        "{x86}"
+    );
+    assert!(x86.contains("[rbp-8]") && !x86.contains("[x29"), "{x86}");
+    let (code, arm, err) = explain("arm64-linux");
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        arm.starts_with("Explain slots.gloss for arm64 Linux\n"),
+        "{arm}"
+    );
+    assert!(arm.contains("[x29, #-8]") && !arm.contains("[rbp"), "{arm}");
 }
 
 #[test]
@@ -1554,7 +1566,7 @@ fn step_refuses_a_trace_older_than_a_used_file() {
     assert_eq!(leftovers(&p), before);
 }
 
-/// Q5: `gloss trace` runs a program in several files, on Linux x86-64; elsewhere it gets as
+/// Q5: `gloss trace` runs a program in several files, on Linux; elsewhere it gets as
 /// far as the host check, never the refusal for several files.
 #[test]
 fn trace_writes_a_trace_for_several_files() {
@@ -1607,13 +1619,13 @@ fn no_tests_only_when_no_file_has_one() {
     assert!(!out.contains("No tests in"), "{out}");
     let linux = cfg!(target_os = "linux");
     if !linux {
-        eprintln!("skipped the run of r.gloss's test: tests run on Linux x86-64 only");
+        eprintln!("skipped the run of r.gloss's test: tests run on Linux only");
     }
     assert_used_file_test_run(linux, code, &out, &err);
 }
 
 /// What `gloss test` gives for a program whose used file has one passing test: the run on
-/// Linux x86-64, the refusal elsewhere. `linux` says which of the two to expect.
+/// Linux, the refusal elsewhere. `linux` says which of the two to expect.
 fn assert_used_file_test_run(linux: bool, code: i32, out: &str, err: &str) {
     if linux {
         assert_eq!(code, 0, "{err}");

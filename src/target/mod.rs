@@ -66,7 +66,8 @@ impl TargetName {
 /// A machine the compiler can produce an executable for.
 pub trait Target {
     fn name(&self) -> &'static str;
-    /// How an instruction writes the stack slot at `offset` from the frame pointer.
+    /// How an instruction writes the stack slot at `offset` from the frame pointer. Slots
+    /// start at 1 (`-8`), so an offset of 0 is never asked for; it reads as `+0`.
     fn place(&self, offset: i64) -> String;
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String>;
     fn listing(&self, m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String>;
@@ -172,6 +173,10 @@ mod tests {
     fn places_are_written_as_the_target_writes_them() {
         assert_eq!(x86_64_linux().place(-8), "[rbp-8]");
         assert_eq!(x86_64_linux().place(16), "[rbp+16]");
+        assert_eq!(x86_64_linux().place(0), "[rbp+0]");
+        let arm = super::for_name(TargetName::Arm64Linux).unwrap();
+        assert_eq!(arm.place(-8), "[x29, #-8]");
+        assert_eq!(arm.place(16), "[x29, #16]");
     }
 
     #[test]
