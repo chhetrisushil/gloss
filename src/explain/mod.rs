@@ -710,37 +710,27 @@ mod tests {
         all
     }
 
-    #[test]
-    fn the_printed_instructions_are_the_assembled_ones() {
+    /// A routine's name and its instruction texts.
+    type Texts = (String, Vec<String>);
+
+    /// Explains every example and explain case for `target` and compares each printed routine
+    /// with `assembled`'s: the routines the executable encodes, as `(name, instruction texts)`
+    /// without labels and comments.
+    fn assert_the_listing_is_the_assembled_code(
+        target: crate::target::TargetName,
+        assembled: fn(&crate::ir::Module) -> Vec<Texts>,
+    ) {
         let mut dirs = programs("examples");
         dirs.extend(programs("tests/explain_cases"));
         for (path, text) in dirs {
             let (diags, checked) = crate::check_program(&text);
             let checked = checked.unwrap_or_else(|| panic!("{path}: {diags:?}"));
-            let out = checked.explanation("x.gloss").expect("explains");
+            let out = checked
+                .explanation_for("x.gloss", target)
+                .expect("explains");
             let module = crate::lower::lower(checked.program(), &checked.types, checked.src())
                 .expect("lowers");
-            let want: Vec<(String, Vec<String>)> =
-                crate::target::x86_64::program::assemble(&module)
-                    .expect("assembles")
-                    .routines
-                    .into_iter()
-                    .map(|r| {
-                        let texts = r
-                            .code
-                            .iter()
-                            .filter(|x| {
-                                !matches!(
-                                    x,
-                                    crate::target::x86_64::inst::X::Label(_)
-                                        | crate::target::x86_64::inst::X::Comment(_)
-                                )
-                            })
-                            .map(crate::target::x86_64::inst::text)
-                            .collect();
-                        (r.name, texts)
-                    })
-                    .collect();
+            let want = assembled(&module);
             let got = printed(&out);
             let names =
                 |v: &[(String, Vec<String>)]| v.iter().map(|r| r.0.clone()).collect::<Vec<_>>();
@@ -752,41 +742,35 @@ mod tests {
     }
 
     #[test]
-    fn the_arm64_listing_has_every_routine_and_instruction_the_executable_encodes() {
-        use crate::target::TargetName;
-        use crate::target::arm64::inst::{A, text};
-        let mut dirs = programs("examples");
-        dirs.extend(programs("tests/explain_cases"));
-        for (path, source) in dirs {
-            let (diags, checked) = crate::check_program(&source);
-            let checked = checked.unwrap_or_else(|| panic!("{path}: {diags:?}"));
-            let out = checked
-                .explanation_for("x.gloss", TargetName::Arm64Linux)
-                .expect("explains");
-            let module = crate::lower::lower(checked.program(), &checked.types, checked.src())
-                .expect("lowers");
-            let want: Vec<(String, Vec<String>)> = crate::target::arm64::program::assemble(&module)
-                .expect("assembles")
+    fn the_printed_instructions_are_the_assembled_ones() {
+        use crate::target::x86_64::inst::{X, text};
+        assert_the_listing_is_the_assembled_code(crate::target::TargetName::X86_64Linux, |m| {
+            let routines = crate::target::x86_64::program::assemble(m).expect("assembles");
+            routines
                 .routines
                 .into_iter()
                 .map(|r| {
-                    let texts = r
-                        .code
-                        .iter()
-                        .filter(|x| !matches!(x, A::Label(_) | A::Comment(_)))
-                        .map(text)
-                        .collect();
-                    (r.name, texts)
+                    let keep = |x: &&X| !matches!(x, X::Label(_) | X::Comment(_));
+                    (r.name, r.code.iter().filter(keep).map(text).collect())
                 })
-                .collect();
-            let got = printed(&out);
-            let names =
-                |v: &[(String, Vec<String>)]| v.iter().map(|r| r.0.clone()).collect::<Vec<_>>();
-            assert_eq!(names(&got), names(&want), "{path}");
-            for (g, w) in got.iter().zip(&want) {
-                assert_eq!(g.1, w.1, "{path}: routine {}", g.0);
-            }
-        }
+                .collect()
+        });
+    }
+
+    #[test]
+    fn the_arm64_listing_has_every_routine_and_instruction_the_executable_encodes() {
+        use crate::target::arm64::inst::{A, text};
+        assert_the_listing_is_the_assembled_code(crate::target::TargetName::Arm64Linux, |m| {
+            let routines = crate::target::arm64::program::assemble(m).expect("assembles");
+            routines
+                .routines
+                .into_iter()
+                .map(|r| {
+                    let keep = |x: &&A| !matches!(x, A::Label(_) | A::Comment(_));
+                    (r.name, r.code.iter().filter(keep).map(text).collect())
+                })
+                .collect()
+        });
     }
 
     #[test]

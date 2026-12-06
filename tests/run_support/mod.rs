@@ -71,9 +71,16 @@ pub fn visited(found: &[(TargetName, Vec<String>)]) -> Vec<TargetName> {
 /// Runs `body` once for x86-64 Linux and once for every other target with a runner (ruling
 /// P15), the `run*` functions of this thread using that target's runner (they give `None`, after
 /// the skip message, for a target with none: the body then does its build-only checks and
-/// skips the runs). A panic is re-raised with the target named first, as `arm64 Linux: ...`.
-pub fn each_target(mut body: impl FnMut(TargetName)) {
-    for target in visited(&runners()) {
+/// skips the runs). Every target is visited even when one fails; the failures are then raised
+/// together, one per line, each with its target named first, as `arm64 Linux: ...`.
+pub fn each_target(body: impl FnMut(TargetName)) {
+    each_of(&visited(&runners()), body);
+}
+
+/// `each_target` over the given targets.
+pub fn each_of(targets: &[TargetName], mut body: impl FnMut(TargetName)) {
+    let mut failures = Vec::new();
+    for &target in targets {
         CURRENT.with(|c| c.set(target));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(target)));
         CURRENT.with(|c| c.set(TargetName::X86_64Linux));
@@ -84,8 +91,11 @@ pub fn each_target(mut body: impl FnMut(TargetName)) {
                     .downcast_ref::<&str>()
                     .map_or_else(|| "panicked".to_string(), |s| s.to_string()),
             };
-            panic!("{}: {message}", target.display());
+            failures.push(format!("{}: {message}", target.display()));
         }
+    }
+    if !failures.is_empty() {
+        panic!("{}", failures.join("\n"));
     }
 }
 
