@@ -60,6 +60,14 @@ pub fn required() -> Vec<A> {
         // `Enter` saves `x1` at word n + 1 and zeroes each slot.
         A::Str(R::X(1), fp, -24),
         A::Str(R::Xzr, fp, -8),
+        // The Linux primitives (task 9): save and restore `x1`, a system-call number, the error
+        // test, and the buffers on the stack.
+        A::MovR(R::X(17), R::X(1)),
+        A::MovR(R::X(1), R::X(17)),
+        A::MovZ(R::X(8), 437, 0),
+        A::MovN(R::X(4), 0, 0),
+        A::LdrPost(R::X(2), sp, 16),
+        A::Svc,
     ]
 }
 

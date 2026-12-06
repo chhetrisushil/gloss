@@ -16,6 +16,8 @@ pub mod inst;
 #[cfg(test)]
 mod inst_tests;
 pub mod linux;
+#[cfg(test)]
+mod linux_tests;
 pub mod lower;
 #[cfg(test)]
 mod lower_tests;
