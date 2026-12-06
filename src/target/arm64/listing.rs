@@ -1,8 +1,10 @@
 //! The arm64 assembly as a target-neutral listing.
 
 use super::inst::{A, R, text};
+use super::linux::syscall_name;
 use super::program::Assembly;
 use crate::ir::Module;
+use crate::target::Sym;
 use crate::target::listing::{Item, Ref, Routine};
 
 /// The routine's own label `L<name>_<n>` as its number `n`.
@@ -35,6 +37,8 @@ pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
             .iter()
             .find(|f| f.name == r.name)
             .map_or((0, 0), |f| (i64::from(f.slots), i64::from(f.params)));
+        // The system call number, known from a `mov x8, #N` that nothing has touched since.
+        let mut x8: Option<i64> = None;
         for (i, x) in r.code.iter().enumerate() {
             match x {
                 A::Comment(c) => {
@@ -58,10 +62,33 @@ pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
                 A::Bcc(c, l) => items.push(jump(&r.name, l, |l| A::Bcc(*c, l))),
                 A::Cbz(g, l) => items.push(jump(&r.name, l, |l| A::Cbz(*g, l))),
                 A::Cbnz(g, l) => items.push(jump(&r.name, l, |l| A::Cbnz(*g, l))),
-                x => items.push(Item::Inst {
-                    text: text(x),
-                    refs: frame_ref(x, slots, params).into_iter().collect(),
-                }),
+                x => {
+                    match x {
+                        A::MovZ(R::X(8), v, s) => x8 = Some(i64::from(*v) << s),
+                        A::MovK(R::X(8), v, s) => {
+                            x8 = x8.map(|n| (n & !(0xffff << s)) | i64::from(*v) << s);
+                        }
+                        // The `svc` itself reads the number below.
+                        A::Svc => {}
+                        _ => x8 = None,
+                    }
+                    let mut refs: Vec<Ref> = frame_ref(x, slots, params).into_iter().collect();
+                    // The `add` completes the address, so it carries the comment.
+                    if let A::AddLo(_, _, Sym::Text(k)) = x {
+                        refs.push(Ref::Text(*k));
+                    }
+                    if matches!(x, A::Svc) {
+                        let name = x8
+                            .take()
+                            .and_then(syscall_name)
+                            .ok_or_else(|| format!("svc in {} has no name", r.name))?;
+                        refs.push(Ref::System(name));
+                    }
+                    items.push(Item::Inst {
+                        text: text(x),
+                        refs,
+                    });
+                }
             }
         }
         out.push(Routine {
