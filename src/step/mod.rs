@@ -25,6 +25,8 @@ pub use model::{
 pub struct Step {
     pub caption: String,
     pub line: u32,
+    /// The file the line is in: 0 for the main file.
+    pub unit: usize,
     pub depth: usize,
     pub changes: Vec<Change>,
 }

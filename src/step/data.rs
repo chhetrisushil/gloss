@@ -101,11 +101,27 @@ impl Timeline {
     pub fn data_json(&self) -> String {
         let mut o = String::from("{\"source\":[");
         seq(&mut o, &self.source, |o, line| string(o, line));
-        o.push_str("],\"features\":[");
+        o.push(']');
+        if !self.used.is_empty() {
+            o.push_str(",\"files\":[");
+            seq(&mut o, &self.used, |o, (path, lines)| {
+                o.push_str("{\"path\":");
+                string(o, path);
+                o.push_str(",\"source\":[");
+                seq(o, lines, |o, line| string(o, line));
+                o.push_str("]}");
+            });
+            o.push(']');
+        }
+        o.push_str(",\"features\":[");
         seq(&mut o, &self.features, |o, f| {
             o.push_str("{\"name\":");
             string(o, &f.name);
-            let _ = write!(o, ",\"line\":{}}}", f.line);
+            let _ = write!(o, ",\"line\":{}", f.line);
+            if f.unit > 0 {
+                let _ = write!(o, ",\"unit\":{}", f.unit);
+            }
+            o.push('}');
         });
         o.push_str("],\"tables\":[");
         seq(&mut o, &self.tables, |o, t| string(o, t));
@@ -347,6 +363,7 @@ mod tests {
         let step = |i: usize| Step {
             caption: "step".into(),
             line: 2,
+            unit: 0,
             depth: 0,
             changes: vec![Change::Set {
                 at: Loc {
