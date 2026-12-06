@@ -85,12 +85,21 @@ pub fn orb_on_path() -> bool {
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("orb").is_file()))
 }
 
+/// The text of the environment variable `name` whose value is `value`; a value that is not
+/// UTF-8 is a mistake to stop on, not to ignore.
+fn variable_text(name: &str, value: Option<std::ffi::OsString>) -> Option<String> {
+    value.map(|v| {
+        v.into_string()
+            .unwrap_or_else(|_| panic!("{name} must be valid UTF-8"))
+    })
+}
+
 /// The runners of this machine and environment, looked up once.
 pub fn host_runners() -> &'static [(TargetName, Vec<String>)] {
     static FOUND: std::sync::OnceLock<Vec<(TargetName, Vec<String>)>> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
         runners_for(
-            &|name| std::env::var(name).ok(),
+            &|name| variable_text(name, std::env::var_os(name)),
             std::env::consts::OS,
             std::env::consts::ARCH,
             orb_on_path(),
@@ -166,6 +175,36 @@ mod tests {
         let got = found(&[("GLOSS_RUNNER", "qemu-x86_64")], "linux", "aarch64", &[]);
         assert_eq!(got[0], (X86_64Linux, strs(&["qemu-x86_64"])));
         assert_eq!(got[1], (Arm64Linux, vec![]));
+    }
+
+    #[test]
+    fn macos_without_orb_on_the_path_has_no_runner_at_all() {
+        let machines = || vec!["gloss-amd64".to_string(), "gloss-arm64".to_string()];
+        let none = |_: &str| None;
+        assert_eq!(runners_for(&none, "macos", "aarch64", false, &machines), []);
+        // a variable still gives its runner without `orb`
+        let env = |n: &str| (n == ARM64_VARIABLE).then(|| "true".to_string());
+        let got = runners_for(&env, "macos", "aarch64", false, &machines);
+        assert_eq!(got, vec![(Arm64Linux, strs(&["true"]))]);
+    }
+
+    #[test]
+    fn a_variable_text_is_the_value_and_a_missing_one_is_none() {
+        let some = Some(std::ffi::OsString::from("qemu-x86_64"));
+        assert_eq!(
+            variable_text("GLOSS_RUNNER", some),
+            Some("qemu-x86_64".into())
+        );
+        assert_eq!(variable_text("GLOSS_RUNNER", None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "GLOSS_RUNNER must be valid UTF-8")]
+    fn a_runner_variable_that_is_not_utf8_is_a_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = std::ffi::OsString::from_vec(vec![0x66, 0xff, 0x6f]);
+        variable_text("GLOSS_RUNNER", Some(bad));
     }
 
     #[test]

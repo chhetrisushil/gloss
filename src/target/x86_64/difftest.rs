@@ -1,6 +1,10 @@
 //! A permanent differential test: whole modules run in `irsim` and as real executables
 //! must give the same standard output, standard error and exit status. It needs a Linux
 //! runner and says so on standard error when there is none.
+//!
+//! Both targets share these modules, each case run on every runner there is. They live under
+//! `x86_64` because the difftest began as the x86-64 backend's and moving it would cost more
+//! lines than a milestone's branch allows; nothing here is x86-64 only.
 
 mod calls;
 mod files;
@@ -90,6 +94,37 @@ fn value_cases_agree() {
     let names: Vec<String> = cases.iter().map(|c| c.name.clone()).collect();
     for target in targets() {
         agree(target, &value_module(calls::helpers(), &cases), &names, b"");
+    }
+}
+
+/// A push moves the stack pointer by 8 bytes on x86-64 and 16 on arm64 (ruling P7). The real run
+/// must show the target's own stride; where it agrees with `irsim` (which pushes 8) the two
+/// must give the same bytes.
+#[test]
+fn a_push_moves_the_stack_pointer_by_the_targets_stride() {
+    let case = memory::push_stride();
+    let names = [case.name.clone()];
+    let m = value_module(vec![], &[case]);
+    let simulated = simulated(&m, b"");
+    for target in targets() {
+        let stride: i64 = match target {
+            TargetName::Arm64Linux => 16,
+            _ => 8,
+        };
+        let Some(got) = real(target, &m, b"") else {
+            continue;
+        };
+        assert_eq!(
+            got.1,
+            stride.to_le_bytes(),
+            "{}: {}",
+            target.display(),
+            names[0]
+        );
+        if stride == 8 {
+            assert_eq!(got, simulated, "{}", target.display());
+        }
+        ran_note(target, "push stride");
     }
 }
 
