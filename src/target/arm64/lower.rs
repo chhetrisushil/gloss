@@ -11,6 +11,7 @@ use super::inst::{A, R, scaled_word_offset};
 use crate::ir::{Function, Inst, Reg};
 
 const FP: R = R::X(29);
+const LR: R = R::X(30);
 /// The scratch register for a far offset or a large immediate.
 const FAR: R = R::X(16);
 
@@ -136,6 +137,14 @@ fn inst_a(
             let (b, o) = arg(f, *k, out)?;
             out.push(A::Ldr(reg(*r), b, o));
         }
+        Inst::Return => {
+            let (b, o) = word_at(FP, -8 * (i64::from(f.slots) + 1), out);
+            out.push(A::Ldr(R::X(1), b, o));
+            out.push(A::MovSp(R::Sp, FP));
+            out.push(A::LdpPost(FP, LR, R::Sp, 16));
+            out.push(A::Ret);
+        }
+        Inst::Enter(n) => enter(f, *n, out)?,
         Inst::Const(r, v) => constant(reg(*r), *v, out),
         Inst::Call(name) => {
             let Some(p) = params.get(name) else {
@@ -151,6 +160,27 @@ fn inst_a(
         Inst::Push(r) => out.push(A::StrPre(reg(*r), R::Sp, -16)),
         Inst::Pop(r) => out.push(A::LdrPost(reg(*r), R::Sp, 16)),
         other => return Err(format!("{other:?} is not lowered yet")),
+    }
+    Ok(())
+}
+
+/// Saves `b` in the word below the last slot, then zeroes slots 1..=n. `n` must be `f.slots`.
+fn enter(f: &Function, n: u32, out: &mut Vec<A>) -> Result<(), String> {
+    if n != f.slots {
+        return Err(format!(
+            "enter {n} does not match {} slots in {}",
+            f.slots, f.name
+        ));
+    }
+    out.push(A::StpPre(FP, LR, R::Sp, -16));
+    out.push(A::MovSp(FP, R::Sp));
+    // Slots and the saved `b`, rounded up so `sp` stays 16-byte aligned.
+    adjust_sp((8 * (u64::from(n) + 1)).div_ceil(16) * 16, false, out);
+    let (b, o) = word_at(FP, -8 * (i64::from(n) + 1), out);
+    out.push(A::Str(R::X(1), b, o));
+    for k in 1..=n {
+        let (b, o) = slot(f, k, out)?;
+        out.push(A::Str(R::Xzr, b, o));
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::encode::encode;
-use super::inst::{A, text};
+use super::inst::{A, R, text};
 use super::lower::lower_function;
 use crate::ir::Reg::{A as RA, B as RB};
 use crate::ir::{Function, Inst};
@@ -53,6 +53,92 @@ fn one(inst: Inst) -> Vec<String> {
 fn the_output_starts_with_the_function_label() {
     let xs = lower_function(&func(0, 0, vec![]), &known()).unwrap();
     assert_eq!(xs, vec![A::Label("f".to_string())]);
+}
+
+#[test]
+fn enter_builds_the_frame_saves_b_and_zeroes_the_slots() {
+    assert_eq!(
+        lines(&func(2, 2, vec![Inst::Enter(2)])),
+        [
+            "stp x29, x30, [sp, #-16]!",
+            "mov x29, sp",
+            "sub sp, sp, #0x20",
+            "stur x1, [x29, #-24]",
+            "stur xzr, [x29, #-8]",
+            "stur xzr, [x29, #-16]",
+        ]
+    );
+}
+
+#[test]
+fn the_frame_size_is_a_multiple_of_sixteen_for_every_slot_count() {
+    for n in 0..=9 {
+        let xs = lower_function(&func(0, n, vec![Inst::Enter(n)]), &known()).unwrap();
+        let sizes: Vec<u16> = xs
+            .iter()
+            .filter_map(|a| match a {
+                A::SubI(R::Sp, R::Sp, v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sizes.len(), 1, "{n}");
+        assert_eq!(sizes[0] % 16, 0, "{n}");
+        assert!(u32::from(sizes[0]) >= 8 * (n + 1), "{n}");
+    }
+    let odd = lines(&func(0, 3, vec![Inst::Enter(3)]));
+    assert_eq!(odd[2], "sub sp, sp, #0x20");
+    let five = lines(&func(0, 4, vec![Inst::Enter(4)]));
+    assert_eq!(five[2], "sub sp, sp, #0x30");
+}
+
+#[test]
+fn enter_with_no_slots_zeroes_nothing() {
+    assert_eq!(
+        lines(&func(0, 0, vec![Inst::Enter(0)])),
+        [
+            "stp x29, x30, [sp, #-16]!",
+            "mov x29, sp",
+            "sub sp, sp, #0x10",
+            "stur x1, [x29, #-8]",
+        ]
+    );
+}
+
+#[test]
+fn a_deep_frame_reaches_its_words_through_x16() {
+    let l = lines(&func(0, 40, vec![Inst::Enter(40)]));
+    assert_eq!(l[2], "sub sp, sp, #0x150");
+    assert_eq!(
+        l[3..6],
+        ["mov x16, #0x148", "sub x16, x29, x16", "str x1, [x16]"]
+    );
+    assert!(l.contains(&"stur xzr, [x29, #-256]".to_string()));
+    assert!(l.contains(&"str xzr, [x16]".to_string()));
+    let l = lines(&func(0, 600, vec![Inst::Enter(600)]));
+    assert_eq!(l[2..4], ["mov x16, #0x12d0", "sub sp, sp, x16"]);
+}
+
+#[test]
+fn a_mismatched_enter_is_refused() {
+    let f = func(0, 2, vec![Inst::Enter(3)]);
+    assert_eq!(
+        lower_function(&f, &known()).unwrap_err(),
+        "enter 3 does not match 2 slots in f"
+    );
+}
+
+#[test]
+fn return_restores_b_and_the_frame() {
+    let f = func(0, 2, vec![Inst::Return]);
+    assert_eq!(
+        lines(&f),
+        [
+            "ldur x1, [x29, #-24]",
+            "mov sp, x29",
+            "ldp x29, x30, [sp], #16",
+            "ret"
+        ]
+    );
 }
 
 #[test]
