@@ -1,7 +1,7 @@
 use super::encode::encode;
 use super::inst::{A, text};
 use super::linux::{CLONE, EXIT_GROUP, RT_SIGACTION, SIGCHLD, syscall_name, system};
-use crate::ir::Prim;
+use crate::ir::{OpenMode, Prim};
 
 /// The instruction text of one primitive, without comments, after checking it encodes.
 fn lines(p: Prim) -> Vec<String> {
@@ -131,6 +131,70 @@ fn set_mode_and_rename_pop_in_reverse() {
     );
 }
 
+/// `openat2(folder, path, &how, 24)` with `how` = flags, mode, resolve (`BENEATH | NO_SYMLINKS`)
+/// built in 32 bytes of stack; `Create` pops its permissions first.
+fn open(flags: &str, mode: &str, popped: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = vec!["mov x17, x1".into()];
+    v.extend(popped.iter().map(|r| pop(r)));
+    v.extend(["sub sp, sp, #0x20".into(), format!("mov x10, #{flags}")]);
+    v.extend(["str x10, [sp]".into(), format!("str {mode}, [sp, #8]")]);
+    v.extend(["mov x10, #0xc".into(), "str x10, [sp, #16]".into()]);
+    v.extend(["mov x2, sp".into(), "mov x3, #0x18".into()]);
+    v.extend(["mov x8, #0x1b5".into(), "svc #0x0".into()]);
+    v.extend(["add sp, sp, #0x20".into(), "mov x1, x17".into()]);
+    v
+}
+
+#[test]
+fn open_builds_open_how_per_mode_with_arm64_flags() {
+    // O_CLOEXEC 0o2000000 = 0x80000, O_DIRECTORY (arm64) 0o40000 = 0x4000, O_PATH 0o10000000.
+    let two = ["x1", "x0"];
+    let read = lines(Prim::Open(OpenMode::Read));
+    assert_eq!(read, open("0x80000", "xzr", &two));
+    let folder = lines(Prim::Open(OpenMode::Folder));
+    assert_eq!(
+        folder[4..6],
+        ["mov x10, #0x4000", "movk x10, #0x8, lsl #16"]
+    );
+    folder[..4]
+        .iter()
+        .zip(&read[..4])
+        .for_each(|(a, b)| assert_eq!(a, b));
+    let probe = lines(Prim::Open(OpenMode::Probe));
+    assert_eq!(probe, open("0x280000", "xzr", &two));
+    // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC = 0x80241, the mode in x9.
+    let create = lines(Prim::Open(OpenMode::Create));
+    assert_eq!(
+        create[..4],
+        ["mov x17, x1".to_string(), pop("x9"), pop("x1"), pop("x0")]
+    );
+    assert_eq!(create[5..7], ["mov x10, #0x241", "movk x10, #0x8, lsl #16"]);
+    assert!(create.contains(&"str x9, [sp, #8]".to_string()));
+}
+
+#[test]
+fn mode_masks_st_mode_at_offset_16_and_passes_an_error_on() {
+    assert_eq!(
+        lines(Prim::Mode),
+        [
+            "mov x17, x1",
+            "ldr x0, [sp], #16",
+            "sub sp, sp, #0x80",
+            "mov x1, sp",
+            "mov x8, #0x50",
+            "svc #0x0",
+            "cmn x0, #0xfff",
+            "b.cs arm64.f_s0_failed",
+            "ldr x0, [sp, #16]",
+            "mov x9, #0x1ff",
+            "and x0, x0, x9",
+            "arm64.f_s0_failed:",
+            "add sp, sp, #0x80",
+            "mov x1, x17",
+        ]
+    );
+}
+
 #[test]
 fn fork_is_clone_with_sigchld_and_zeros() {
     assert_eq!(
@@ -152,6 +216,8 @@ fn fork_is_clone_with_sigchld_and_zeros() {
 #[test]
 fn syscall_names_cover_the_numbers_emitted() {
     for (n, name) in [
+        (437, "openat2"),
+        (80, "fstat"),
         (222, "mmap"),
         (163, "getrlimit"),
         (52, "fchmod"),
