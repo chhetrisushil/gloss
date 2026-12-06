@@ -24,6 +24,29 @@ fn runners_agree_with_runner_and_list_arm64_when_its_variable_is_set() {
     assert_eq!(of(Arm64Linux), run_support::runner_for(Arm64Linux));
 }
 
+/// A failing target does not hide the next one: both failures are reported, each naming its target.
+#[test]
+fn every_target_is_visited_and_every_failure_reported_together() {
+    use gloss::target::TargetName::{Arm64Linux, X86_64Linux};
+    let mut seen = Vec::new();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_support::each_of(&[X86_64Linux, Arm64Linux], |t| {
+            seen.push(t);
+            panic!("boom {}", t.flag());
+        });
+    }));
+    let payload = caught.unwrap_err();
+    let message = payload.downcast_ref::<String>().unwrap();
+    assert_eq!(seen, [X86_64Linux, Arm64Linux]);
+    assert_eq!(
+        message,
+        "x86-64 Linux: boom x86-64-linux\narm64 Linux: boom arm64-linux"
+    );
+    // all passing: no panic, and the target is back to x86-64 afterwards
+    run_support::each_of(&[Arm64Linux], |_| {});
+    assert_eq!(run_support::current_target(), X86_64Linux);
+}
+
 /// A suite's build-only checks run for x86-64 Linux even with no runner at all (as at base),
 /// and a target with a runner is visited after it.
 #[test]

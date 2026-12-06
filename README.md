@@ -262,7 +262,7 @@ feature start
   show (add_to_total with 150)
 ```
 
-prints, for its first feature (cut here):
+prints, on an x86-64 machine (an arm64 Linux machine says `arm64 Linux` and writes `[x29, #16]`; `--target` picks the machine), for its first feature (cut here):
 
 ```console
 $ gloss explain spec_explain.gloss
@@ -287,7 +287,7 @@ line 4: add price to total
 - A comment after `;` names a variable or input, quotes a piece of text, or says what a system call or a failure jump does. A comment comes only from what the instruction refers to, so an instruction with nothing to name has none.
 - A feature is called as `f_NAME`, as in `call f_sell`, so its name cannot clash with a runtime routine's. Instructions are in the order the machine runs them. A line whose code resumes after other code is headed again with `(continued)`; failure code is listed apart under `failure N, line L`.
 - After the program's features comes `runtime`, then every runtime routine the executable contains, as `routine NAME`. The listing is long: most of it is runtime.
-- Explain writes no file, asks for no approval and runs nothing, so it works on any host, not only x86-64 Linux.
+- Explain writes no file, asks for no approval and runs nothing, so it works on any host, not only Linux, for either Linux target.
 
 ## Flowchart
 
@@ -381,7 +381,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 - **Run tests** (`tests/run.rs`, `tests/examples.rs` and others) build real programs and run the executables. They use the command in `GLOSS_RUNNER`, split on spaces: `orb -m gloss-amd64` on macOS when `orb` is on the path, nothing (run directly) on x86-64 Linux when it is unset. With no runner they are skipped, and print `run tests skipped: no x86-64 Linux runner (set GLOSS_RUNNER)`. Each case is also built and run for arm64 Linux when a runner for it exists (`GLOSS_RUNNER_ARM64`; see [OrbStack setup](#orbstack-setup-macos)), against the same expected output. Every case also runs under `irsim`, the test-only IR interpreter, on any host. `irsim` also checks memory: at every exit with status 0 the blocks the program still holds must be exactly the live ones, each with the right count, and any read or write of a freed block fails the run.
 - **Unit tests** sit beside each module (`#[cfg(test)]`) and assert exact diagnostic text, because messages are part of the language design.
 - **`tests/cli.rs`** runs the real `gloss` binary.
-- **Test cases** (`tests/test_cases/*.gloss`, with `.out`, `.err` and `.status`) are programs with test blocks. Each is built with `build_test_executable`, run as a real executable through the runner, and also run under `irsim`; the two must agree. The tests of `gloss test` itself (`src/testrun.rs`, the Linux-only cases of `tests/cli.rs`) need a real x86-64 Linux host; on a Mac, see below.
+- **Test cases** (`tests/test_cases/*.gloss`, with `.out`, `.err` and `.status`) are programs with test blocks. Each is built with `build_test_executable`, run as a real executable through the runner, and also run under `irsim`; the two must agree. The tests of `gloss test` itself (`src/testrun.rs`, the Linux-only cases of `tests/cli.rs`) need a real Linux host, which runs tests for its own machine only; on a Mac, see below.
 - **Explain cases** (`tests/explain_cases/*.gloss`, with `.out`, the exact listing of the program part and the routine names) run on any host; `GLOSS_BLESS=1 cargo test --test explain_cases` rewrites the `.out` files. Section 10 of the spec is pinned to the `spec_explain` case.
 - **Trace cases** (`tests/trace_cases/*.gloss`, with `.trace` (the exact events), `.out` (the narration) and optional `.in`, `.err`, `.status` and `.files/`) are built with `build_trace_executable` and run as real executables and under `irsim`; `tests/trace_narration.rs` turns each `.trace` into its `.out` on any host. Section 10 of the spec is pinned to the `spec_trace` case.
 - **Step cases** (`tests/step_cases/*.gloss`, with `.trace` and `.steps`, the exact dump of each step) are checked by `tests/step_cases.rs`; `GLOSS_BLESS=1` rewrites the `.steps` files. `tests/step_sweep.rs` replays every trace case forwards and back, and checks each caption against the narrator (a `show` caption is the shown text and a `fail` caption the message, exactly; the narrator's own sentences are trimmed). `tests/step_web.rs` runs the page's JavaScript, the model and the view, under `node` on every trace case. Without `node`, CI fails, and a local run prints `SKIPPED: node not found; the step page's JavaScript was not run` and passes.
@@ -394,7 +394,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 ### Running the Linux-only tests on a Mac
 
-The tests that start `gloss test` as a program need an x86-64 Linux host. Cross-compile them and run them in the OrbStack machine:
+The tests that start `gloss test` as a program need a Linux host. On a Mac, cross-compile them for x86-64 and run them in the OrbStack machine `gloss-amd64`:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl

@@ -15,9 +15,8 @@ fn arm64_program(path: &Path) -> Option<PathBuf> {
 
 /// The `.gloss` programs in `dir`, sorted; an error naming every file that is not part of a
 /// case: an extension other than gloss, out and `.arm64-linux.explain`, no `<stem>.gloss`, or a
-/// folder. A `.gloss`
-/// with no `.out` is also an error, naming the program, unless `bless` is set (the run then
-/// creates it). Dotfiles such as `.DS_Store` are ignored.
+/// folder. A `.gloss` with no `.out` is also an error, naming the program, unless `bless` is
+/// set (the run then creates it). Dotfiles such as `.DS_Store` are ignored.
 fn explain_sweep(dir: &Path, bless: bool) -> Result<Vec<PathBuf>, String> {
     let mut programs = Vec::new();
     let mut orphans = Vec::new();
@@ -35,7 +34,8 @@ fn explain_sweep(dir: &Path, bless: bool) -> Result<Vec<PathBuf>, String> {
                 programs.push(path);
             }
             Some("out") if owned && path.is_file() => {}
-            Some("explain") if path.is_file() && arm64_program(&path).is_some_and(|p| p.is_file()) => {}
+            Some("explain")
+                if path.is_file() && arm64_program(&path).is_some_and(|p| p.is_file()) => {}
             _ => orphans.push(path.display().to_string()),
         }
     }
