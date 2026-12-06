@@ -1585,6 +1585,11 @@ fn a_relative_path_with_a_folder_reads_used_files_from_that_folder() {
 #[test]
 fn a_bare_file_name_means_the_current_folder() {
     let p = two_files("multicwd", USING, USED);
+    let dir = p.parent().unwrap().join("sub");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("s.gloss"), "feature g\n  show 2\n").unwrap();
+    let main = "use \"r.gloss\"\nuse \"sub/s.gloss\"\nfeature start\n  run f of r.gloss\n  run g of sub/s.gloss\n";
+    std::fs::write(&*p, main).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_gloss"))
         .args(["flowchart", "main.gloss"])
         .current_dir(p.parent().unwrap())
@@ -1593,9 +1598,19 @@ fn a_bare_file_name_means_the_current_folder() {
     let err = String::from_utf8(o.stderr).unwrap();
     let out = String::from_utf8(o.stdout).unwrap();
     assert_eq!((o.status.code(), err.as_str()), (Some(0), ""));
-    assert!(out.starts_with("Wrote main."), "{out}");
-    assert!(out.contains("Wrote r.f.svg\n"), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "Wrote main.start.svg",
+            "Wrote r.f.svg",
+            "Wrote sub/s.g.svg",
+            "Wrote main.overview.svg"
+        ],
+        "{out}"
+    );
     assert!(p.with_file_name("r.f.svg").exists());
+    assert!(dir.join("s.g.svg").exists());
 }
 
 /// Q11: the overview is written after every feature chart.
@@ -1616,10 +1631,8 @@ fn flowchart_writes_the_overview_last() {
     );
     let svg = std::fs::read_to_string(p.with_file_name("main.overview.svg")).unwrap();
     assert!(svg.starts_with("<svg "), "{svg}");
-    assert!(
-        svg.contains("main: overview") || svg.contains("main.gloss: overview"),
-        "{svg}"
-    );
+    assert!(svg.contains("<title>main.gloss: overview</title>"), "{svg}");
+    assert!(svg.contains(">r.gloss</text>"), "{svg}");
 }
 
 /// Q11: a feature named `overview` keeps its own chart's name.

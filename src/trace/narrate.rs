@@ -49,11 +49,12 @@ impl<'p> Narrator<'p> {
         }
     }
 
-    /// Like `new`, for every file of a program: the main file first, whose name is `main_name`.
+    /// Like `new`, for every file of a program, the main file first. `_main_name` is not read:
+    /// trace events already carry the shown names and the `source` path of their file.
     pub fn for_units(units: &'p [Unit], _main_name: &str) -> Self {
         let mut conditions = HashMap::new();
         for unit in units {
-            add_conditions(unit.path.clone(), &unit.program, &mut conditions);
+            add_conditions(unit.path.as_deref(), &unit.program, &mut conditions);
         }
         Narrator {
             conditions,
@@ -320,13 +321,13 @@ pub fn at(source: Option<&str>, line: u32) -> String {
 
 type Conditions<'p> = HashMap<(Option<String>, Line), (&'p Expr, Branch)>;
 
-fn add_conditions<'p>(source: Option<String>, program: &'p Program, map: &mut Conditions<'p>) {
+fn add_conditions<'p>(source: Option<&str>, program: &'p Program, map: &mut Conditions<'p>) {
     for feature in program.features() {
-        collect(&source, &feature.body, map);
+        collect(source, &feature.body, map);
     }
 }
 
-fn collect<'p>(source: &Option<String>, stmts: &'p [Stmt], map: &mut Conditions<'p>) {
+fn collect<'p>(source: Option<&str>, stmts: &'p [Stmt], map: &mut Conditions<'p>) {
     for stmt in stmts {
         match &stmt.kind {
             StmtKind::If {
@@ -334,13 +335,19 @@ fn collect<'p>(source: &Option<String>, stmts: &'p [Stmt], map: &mut Conditions<
                 otherwise,
             } => {
                 for (cond, body) in branches {
-                    map.insert((source.clone(), cond.line), (cond, Branch::Block));
+                    map.insert(
+                        (source.map(str::to_string), cond.line),
+                        (cond, Branch::Block),
+                    );
                     collect(source, body, map);
                 }
                 collect(source, otherwise.as_deref().unwrap_or(&[]), map);
             }
             StmtKind::RepeatWhile { cond, body } => {
-                map.insert((source.clone(), cond.line), (cond, Branch::Loop));
+                map.insert(
+                    (source.map(str::to_string), cond.line),
+                    (cond, Branch::Loop),
+                );
                 collect(source, body, map);
             }
             StmtKind::ForEachIn { body, .. } | StmtKind::ForEachRange { body, .. } => {

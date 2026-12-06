@@ -245,9 +245,12 @@ mod tests {
         let (_, loaded) = load("main.gloss", main, &folder);
         let loaded = loaded.unwrap();
         for (unit, text) in loaded.units.iter().zip([main, used]) {
-            let n = unit.written.line_count();
-            let lines: Vec<&str> = (1..=n).map(|i| unit.written.line(i)).collect();
-            assert_eq!(lines.join("\n"), text);
+            let want: Vec<&str> = text.lines().collect();
+            let got: Vec<&str> = (1..=want.len() as u32)
+                .map(|i| unit.written.line(i))
+                .collect();
+            assert_eq!(got, want);
+            assert!(unit.written.line_count() >= want.len() as u32);
         }
     }
 

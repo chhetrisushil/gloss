@@ -169,7 +169,7 @@ impl Checked {
         if self.loaded.units.len() < 2 {
             return None;
         }
-        let stem = name.strip_suffix(".gloss").unwrap_or(name);
+        let stem = flowchart::stem(name);
         let taken = self.program().features().any(|f| &*f.name == "overview");
         let suffix = if taken {
             "overview-of-files"
@@ -338,6 +338,8 @@ mod tests {
         );
         let title = "<title>billing/reports.gloss: feature print_invoice</title>";
         assert!(charts[1].1.contains(title), "{}", charts[1].1);
+        let main_title = "<title>main.gloss: feature start</title>";
+        assert!(charts[0].1.contains(main_title), "{}", charts[0].1);
     }
 
     #[test]
@@ -351,8 +353,14 @@ mod tests {
         let plain = CALLER.replace("answer of util.gloss", "42");
         let (_, control) = super::check_files("main.gloss", &plain, &folder);
         let control = control.unwrap().flowcharts("main.gloss")[0].1.clone();
-        let lines = |s: &str| s.matches("<line").count();
-        assert_eq!(lines(&svg), lines(&control) + 2, "{svg}");
+        // The only `<line` elements of these charts are the two bars of a call box.
+        let bars = |s: &str| {
+            s.lines()
+                .filter(|l| l.starts_with("<line x1=") && l.ends_with("stroke=\"black\"/>"))
+                .count()
+        };
+        assert_eq!(bars(&control), 0, "{control}");
+        assert_eq!(bars(&svg), 2, "{svg}");
     }
 
     #[test]
