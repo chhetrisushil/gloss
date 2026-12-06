@@ -1,0 +1,77 @@
+{"line":9,"event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"10"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"10"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"9"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"9"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"8"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"8"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"7"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"7"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"6"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"6"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"5"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"5"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"4"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"4"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"3"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"3"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"2"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"2"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"1"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"1"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"0"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"0"}},"result":"yes"}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":9,"event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":9,"event":"set","name":"a","to":{"text":"even"}}
+{"line":10,"event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"7"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"7"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"6"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"6"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"5"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"5"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"4"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"4"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"3"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"3"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"2"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"2"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"1"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"1"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"0"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"0"}},"result":"yes"}
+{"line":7,"source":"odd.gloss","event":"enter","feature":"shout","inputs":{"line":{"text":"the odd side reached zero"}}}
+{"line":6,"event":"show","text":"main says: the odd side reached zero"}
+{"line":7,"source":"odd.gloss","event":"leave","feature":"shout"}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"odd"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"odd"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"odd"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"odd"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"odd"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"odd"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"odd"}}
+{"line":10,"event":"leave","feature":"check_even of even.gloss","result":{"text":"odd"}}
+{"line":10,"event":"set","name":"b","to":{"text":"odd"}}
+{"line":11,"event":"show","text":"even odd"}
+{"line":12,"event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"3"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"3"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"2"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"2"}},"result":"no"}
+{"line":7,"source":"even.gloss","event":"enter","feature":"check_odd of odd.gloss","inputs":{"n":{"number":"1"}}}
+{"line":6,"source":"odd.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"1"}},"result":"no"}
+{"line":9,"source":"odd.gloss","event":"enter","feature":"check_even of even.gloss","inputs":{"n":{"number":"0"}}}
+{"line":5,"source":"even.gloss","event":"check","condition":"n is 0","values":{"n":{"number":"0"}},"result":"yes"}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":7,"source":"even.gloss","event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":9,"source":"odd.gloss","event":"leave","feature":"check_even of even.gloss","result":{"text":"even"}}
+{"line":12,"event":"leave","feature":"check_odd of odd.gloss","result":{"text":"even"}}
+{"line":12,"event":"set","name":"c","to":{"text":"even"}}
+{"line":13,"event":"show","text":"even"}

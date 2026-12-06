@@ -1,0 +1,77 @@
+line 9: calling check_even of even.gloss with n = 10
+  even.gloss line 5: 10 is 0 is no, so the block is skipped
+  even.gloss line 7: calling check_odd of odd.gloss with n = 9
+    odd.gloss line 6: 9 is 0 is no, so the block is skipped
+    odd.gloss line 9: calling check_even of even.gloss with n = 8
+      even.gloss line 5: 8 is 0 is no, so the block is skipped
+      even.gloss line 7: calling check_odd of odd.gloss with n = 7
+        odd.gloss line 6: 7 is 0 is no, so the block is skipped
+        odd.gloss line 9: calling check_even of even.gloss with n = 6
+          even.gloss line 5: 6 is 0 is no, so the block is skipped
+          even.gloss line 7: calling check_odd of odd.gloss with n = 5
+            odd.gloss line 6: 5 is 0 is no, so the block is skipped
+            odd.gloss line 9: calling check_even of even.gloss with n = 4
+              even.gloss line 5: 4 is 0 is no, so the block is skipped
+              even.gloss line 7: calling check_odd of odd.gloss with n = 3
+                odd.gloss line 6: 3 is 0 is no, so the block is skipped
+                odd.gloss line 9: calling check_even of even.gloss with n = 2
+                  even.gloss line 5: 2 is 0 is no, so the block is skipped
+                  even.gloss line 7: calling check_odd of odd.gloss with n = 1
+                    odd.gloss line 6: 1 is 0 is no, so the block is skipped
+                    odd.gloss line 9: calling check_even of even.gloss with n = 0
+                      even.gloss line 5: 0 is 0, so the block runs
+                    odd.gloss line 9: check_even of even.gloss gives "even"
+                  even.gloss line 7: check_odd of odd.gloss gives "even"
+                odd.gloss line 9: check_even of even.gloss gives "even"
+              even.gloss line 7: check_odd of odd.gloss gives "even"
+            odd.gloss line 9: check_even of even.gloss gives "even"
+          even.gloss line 7: check_odd of odd.gloss gives "even"
+        odd.gloss line 9: check_even of even.gloss gives "even"
+      even.gloss line 7: check_odd of odd.gloss gives "even"
+    odd.gloss line 9: check_even of even.gloss gives "even"
+  even.gloss line 7: check_odd of odd.gloss gives "even"
+line 9: check_even of even.gloss gives "even"
+line 9: a is "even"
+line 10: calling check_even of even.gloss with n = 7
+  even.gloss line 5: 7 is 0 is no, so the block is skipped
+  even.gloss line 7: calling check_odd of odd.gloss with n = 6
+    odd.gloss line 6: 6 is 0 is no, so the block is skipped
+    odd.gloss line 9: calling check_even of even.gloss with n = 5
+      even.gloss line 5: 5 is 0 is no, so the block is skipped
+      even.gloss line 7: calling check_odd of odd.gloss with n = 4
+        odd.gloss line 6: 4 is 0 is no, so the block is skipped
+        odd.gloss line 9: calling check_even of even.gloss with n = 3
+          even.gloss line 5: 3 is 0 is no, so the block is skipped
+          even.gloss line 7: calling check_odd of odd.gloss with n = 2
+            odd.gloss line 6: 2 is 0 is no, so the block is skipped
+            odd.gloss line 9: calling check_even of even.gloss with n = 1
+              even.gloss line 5: 1 is 0 is no, so the block is skipped
+              even.gloss line 7: calling check_odd of odd.gloss with n = 0
+                odd.gloss line 6: 0 is 0, so the block runs
+                odd.gloss line 7: calling shout with line = "the odd side reached zero"
+main says: the odd side reached zero
+                odd.gloss line 7: shout ends
+              even.gloss line 7: check_odd of odd.gloss gives "odd"
+            odd.gloss line 9: check_even of even.gloss gives "odd"
+          even.gloss line 7: check_odd of odd.gloss gives "odd"
+        odd.gloss line 9: check_even of even.gloss gives "odd"
+      even.gloss line 7: check_odd of odd.gloss gives "odd"
+    odd.gloss line 9: check_even of even.gloss gives "odd"
+  even.gloss line 7: check_odd of odd.gloss gives "odd"
+line 10: check_even of even.gloss gives "odd"
+line 10: b is "odd"
+even odd
+line 12: calling check_odd of odd.gloss with n = 3
+  odd.gloss line 6: 3 is 0 is no, so the block is skipped
+  odd.gloss line 9: calling check_even of even.gloss with n = 2
+    even.gloss line 5: 2 is 0 is no, so the block is skipped
+    even.gloss line 7: calling check_odd of odd.gloss with n = 1
+      odd.gloss line 6: 1 is 0 is no, so the block is skipped
+      odd.gloss line 9: calling check_even of even.gloss with n = 0
+        even.gloss line 5: 0 is 0, so the block runs
+      odd.gloss line 9: check_even of even.gloss gives "even"
+    even.gloss line 7: check_odd of odd.gloss gives "even"
+  odd.gloss line 9: check_even of even.gloss gives "even"
+line 12: check_odd of odd.gloss gives "even"
+line 12: c is "even"
+even
