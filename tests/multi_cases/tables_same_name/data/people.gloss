@@ -1,0 +1,9 @@
+record Person
+  name as text
+
+table people of Person in "people.csv"
+
+feature enroll
+  load people
+  append Person with name "Cy" to people
+  give count of people

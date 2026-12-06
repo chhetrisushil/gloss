@@ -1,0 +1,14 @@
+use "data/people.gloss"
+
+record Pet
+  name as text
+
+table people of Pet in "pets.csv"
+
+feature start
+  load people
+  append Pet with name "Rex" to people
+  set n to enroll of data/people.gloss
+  load people of data/people.gloss
+  append (Person of data/people.gloss with name "Di") to people of data/people.gloss
+  show n, " ", count of people, " ", count of people of data/people.gloss
