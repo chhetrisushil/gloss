@@ -1,0 +1,232 @@
+steps 77
+step 1 depth 0 line 9: "line 9: calling check_even of even.gloss with n = 10"
+  cursor 8 start -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"10"}
+step 2 depth 1 even.gloss line 5: "even.gloss line 5: 10 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition none -> line 5: "n is 0" n={"number":"10"} = no
+step 3 depth 1 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 9"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"9"}
+step 4 depth 2 odd.gloss line 6: "odd.gloss line 6: 9 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"10"} = no -> line 6: "n is 0" n={"number":"9"} = no
+step 5 depth 2 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 8"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"8"}
+step 6 depth 3 even.gloss line 5: "even.gloss line 5: 8 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"9"} = no -> line 5: "n is 0" n={"number":"8"} = no
+step 7 depth 3 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 7"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"7"}
+step 8 depth 4 odd.gloss line 6: "odd.gloss line 6: 7 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"8"} = no -> line 6: "n is 0" n={"number":"7"} = no
+step 9 depth 4 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 6"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"6"}
+step 10 depth 5 even.gloss line 5: "even.gloss line 5: 6 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"7"} = no -> line 5: "n is 0" n={"number":"6"} = no
+step 11 depth 5 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 5"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"5"}
+step 12 depth 6 odd.gloss line 6: "odd.gloss line 6: 5 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"6"} = no -> line 6: "n is 0" n={"number":"5"} = no
+step 13 depth 6 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 4"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"4"}
+step 14 depth 7 even.gloss line 5: "even.gloss line 5: 4 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"5"} = no -> line 5: "n is 0" n={"number":"4"} = no
+step 15 depth 7 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 3"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"3"}
+step 16 depth 8 odd.gloss line 6: "odd.gloss line 6: 3 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"4"} = no -> line 6: "n is 0" n={"number":"3"} = no
+step 17 depth 8 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 2"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"2"}
+step 18 depth 9 even.gloss line 5: "even.gloss line 5: 2 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"3"} = no -> line 5: "n is 0" n={"number":"2"} = no
+step 19 depth 9 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 1"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"1"}
+step 20 depth 10 odd.gloss line 6: "odd.gloss line 6: 1 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"2"} = no -> line 6: "n is 0" n={"number":"1"} = no
+step 21 depth 10 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 0"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"0"}
+step 22 depth 11 even.gloss line 5: "even.gloss line 5: 0 is 0, so the block runs"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"1"} = no -> line 5: "n is 0" n={"number":"0"} = yes
+step 23 depth 10 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 5 check_even of even.gloss -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"0"}
+step 24 depth 9 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"1"}
+step 25 depth 8 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"2"}
+step 26 depth 7 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"3"}
+step 27 depth 6 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"4"}
+step 28 depth 5 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"5"}
+step 29 depth 4 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"6"}
+step 30 depth 3 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"7"}
+step 31 depth 2 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"8"}
+step 32 depth 1 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"9"}
+step 33 depth 0 line 9: "line 9: check_even of even.gloss gives \"even\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"10"}
+step 34 depth 0 line 9: "line 9: a is \"even\""
+  cursor 9 check_even of even.gloss end -> 9 start
+  set f0.a: none -> {"text":"even"}
+step 35 depth 0 line 10: "line 10: calling check_even of even.gloss with n = 7"
+  cursor 9 start -> 3 check_even of even.gloss
+  push check_even of even.gloss call 10 n={"number":"7"}
+step 36 depth 1 even.gloss line 5: "even.gloss line 5: 7 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 5: "n is 0" n={"number":"0"} = yes -> line 5: "n is 0" n={"number":"7"} = no
+step 37 depth 1 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 6"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"6"}
+step 38 depth 2 odd.gloss line 6: "odd.gloss line 6: 6 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"7"} = no -> line 6: "n is 0" n={"number":"6"} = no
+step 39 depth 2 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 5"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"5"}
+step 40 depth 3 even.gloss line 5: "even.gloss line 5: 5 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"6"} = no -> line 5: "n is 0" n={"number":"5"} = no
+step 41 depth 3 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 4"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"4"}
+step 42 depth 4 odd.gloss line 6: "odd.gloss line 6: 4 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"5"} = no -> line 6: "n is 0" n={"number":"4"} = no
+step 43 depth 4 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 3"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"3"}
+step 44 depth 5 even.gloss line 5: "even.gloss line 5: 3 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"4"} = no -> line 5: "n is 0" n={"number":"3"} = no
+step 45 depth 5 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 2"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"2"}
+step 46 depth 6 odd.gloss line 6: "odd.gloss line 6: 2 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"3"} = no -> line 6: "n is 0" n={"number":"2"} = no
+step 47 depth 6 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 1"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"1"}
+step 48 depth 7 even.gloss line 5: "even.gloss line 5: 1 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"2"} = no -> line 5: "n is 0" n={"number":"1"} = no
+step 49 depth 7 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 0"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"0"}
+step 50 depth 8 odd.gloss line 6: "odd.gloss line 6: 0 is 0, so the block runs"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"1"} = no -> line 6: "n is 0" n={"number":"0"} = yes
+step 51 depth 8 odd.gloss line 7: "odd.gloss line 7: calling shout with line = \"the odd side reached zero\""
+  cursor 6 check_odd of odd.gloss -> 4 shout
+  push shout call 7 line={"text":"the odd side reached zero"}
+step 52 depth 9 line 6: "main says: the odd side reached zero"
+  cursor 4 shout -> 6 shout
+  output "main says: the odd side reached zero"
+step 53 depth 8 odd.gloss line 7: "odd.gloss line 7: shout ends"
+  cursor 6 shout -> 7 shout end
+  pop shout call 7 line={"text":"the odd side reached zero"}
+step 54 depth 7 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"odd\""
+  cursor 7 shout end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"0"}
+step 55 depth 6 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"odd\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"1"}
+step 56 depth 5 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"odd\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"2"}
+step 57 depth 4 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"odd\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"3"}
+step 58 depth 3 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"odd\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"4"}
+step 59 depth 2 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"odd\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"5"}
+step 60 depth 1 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"odd\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"6"}
+step 61 depth 0 line 10: "line 10: check_even of even.gloss gives \"odd\""
+  cursor 7 check_odd of odd.gloss end -> 10 check_even of even.gloss end
+  pop check_even of even.gloss call 10 n={"number":"7"}
+step 62 depth 0 line 10: "line 10: b is \"odd\""
+  cursor 10 check_even of even.gloss end -> 10 start
+  set f0.b: none -> {"text":"odd"}
+step 63 depth 0 line 11: "even odd"
+  cursor 10 start -> 11 start
+  output "even odd"
+step 64 depth 0 line 12: "line 12: calling check_odd of odd.gloss with n = 3"
+  cursor 11 start -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 12 n={"number":"3"}
+step 65 depth 1 odd.gloss line 6: "odd.gloss line 6: 3 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 6: "n is 0" n={"number":"0"} = yes -> line 6: "n is 0" n={"number":"3"} = no
+step 66 depth 1 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 2"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"2"}
+step 67 depth 2 even.gloss line 5: "even.gloss line 5: 2 is 0 is no, so the block is skipped"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"3"} = no -> line 5: "n is 0" n={"number":"2"} = no
+step 68 depth 2 even.gloss line 7: "even.gloss line 7: calling check_odd of odd.gloss with n = 1"
+  cursor 5 check_even of even.gloss -> 4 check_odd of odd.gloss
+  push check_odd of odd.gloss call 7 n={"number":"1"}
+step 69 depth 3 odd.gloss line 6: "odd.gloss line 6: 1 is 0 is no, so the block is skipped"
+  cursor 4 check_odd of odd.gloss -> 6 check_odd of odd.gloss
+  condition line 5: "n is 0" n={"number":"2"} = no -> line 6: "n is 0" n={"number":"1"} = no
+step 70 depth 3 odd.gloss line 9: "odd.gloss line 9: calling check_even of even.gloss with n = 0"
+  cursor 6 check_odd of odd.gloss -> 3 check_even of even.gloss
+  push check_even of even.gloss call 9 n={"number":"0"}
+step 71 depth 4 even.gloss line 5: "even.gloss line 5: 0 is 0, so the block runs"
+  cursor 3 check_even of even.gloss -> 5 check_even of even.gloss
+  condition line 6: "n is 0" n={"number":"1"} = no -> line 5: "n is 0" n={"number":"0"} = yes
+step 72 depth 3 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 5 check_even of even.gloss -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"0"}
+step 73 depth 2 even.gloss line 7: "even.gloss line 7: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 7 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 7 n={"number":"1"}
+step 74 depth 1 odd.gloss line 9: "odd.gloss line 9: check_even of even.gloss gives \"even\""
+  cursor 7 check_odd of odd.gloss end -> 9 check_even of even.gloss end
+  pop check_even of even.gloss call 9 n={"number":"2"}
+step 75 depth 0 line 12: "line 12: check_odd of odd.gloss gives \"even\""
+  cursor 9 check_even of even.gloss end -> 12 check_odd of odd.gloss end
+  pop check_odd of odd.gloss call 12 n={"number":"3"}
+step 76 depth 0 line 12: "line 12: c is \"even\""
+  cursor 12 check_odd of odd.gloss end -> 12 start
+  set f0.c: none -> {"text":"even"}
+step 77 depth 0 line 13: "even"
+  cursor 12 start -> 13 start
+  output "even"
