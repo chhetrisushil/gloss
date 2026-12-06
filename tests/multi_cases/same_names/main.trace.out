@@ -1,0 +1,19 @@
+line 9: calling total with n = 5
+line 9: total gives 6
+line 9: a is 6
+line 10: calling total of one.gloss with n = 5
+line 10: total of one.gloss gives 15
+line 10: b is 15
+line 11: calling total of two/two.gloss with n = 5
+line 11: total of two/two.gloss gives 105
+line 11: c is 105
+line 12: calling both of two/two.gloss with n = 5
+  two/two.gloss line 9: calling total of two/two.gloss with n = 5
+  two/two.gloss line 9: total of two/two.gloss gives 105
+  two/two.gloss line 9: mine is 105
+  two/two.gloss line 10: calling total of one.gloss with n = 5
+  two/two.gloss line 10: total of one.gloss gives 15
+  two/two.gloss line 10: theirs is 15
+line 12: both of two/two.gloss gives 120
+line 12: d is 120
+6 15 105 120
