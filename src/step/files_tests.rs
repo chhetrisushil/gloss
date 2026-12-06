@@ -75,6 +75,32 @@ fn a_step_in_a_used_file_carries_its_unit_in_the_data_and_the_others_do_not() {
     assert!(data.contains(r#""d":1,"u":1,"ch":["#), "{data}");
 }
 
+const WHY: &str = "hello of greet.gloss is in greet.gloss but the event is in the program";
+
+#[test]
+fn an_event_in_another_file_than_the_running_feature_is_refused() {
+    let plain = r#"{"line":3,"event":"show","text":"hi"}"#;
+    let e = timeline(&[ENTER, plain]).unwrap_err();
+    assert_eq!((e.line, e.kind, e.why.as_str()), (2, ErrorKind::NoFit, WHY));
+}
+
+#[test]
+fn an_enter_must_be_in_the_callers_file() {
+    let enter = r#"{"line":2,"source":"greet.gloss","event":"enter","feature":"hello of greet.gloss","inputs":{}}"#;
+    let e = timeline(&[enter]).unwrap_err();
+    let why = "start is in the program but the event is in greet.gloss";
+    assert_eq!((e.line, e.kind, e.why.as_str()), (1, ErrorKind::NoFit, why));
+}
+
+#[test]
+fn a_leave_must_be_in_the_callers_file() {
+    let leave =
+        r#"{"line":2,"source":"greet.gloss","event":"leave","feature":"hello of greet.gloss"}"#;
+    let e = timeline(&[ENTER, &show(2, "greet.gloss"), leave]).unwrap_err();
+    let why = "start is in the program but the event is in greet.gloss";
+    assert_eq!((e.line, e.kind, e.why.as_str()), (3, ErrorKind::NoFit, why));
+}
+
 #[test]
 fn steps_dump_names_a_used_files_lines() {
     let t = timeline(&[ENTER, &show(2, "greet.gloss"), LEAVE]).unwrap();
