@@ -659,7 +659,7 @@ fn trace(
     };
     // The narrator borrows `checked`'s programs, so it lives only inside this block.
     let ended = {
-        let mut narrator = crate::trace::narrate::Narrator::for_units(checked.units(), name);
+        let mut narrator = crate::trace::narrate::Narrator::for_units(checked.units());
         let borrowed: &mut dyn Write = &mut *err;
         let shared = std::cell::RefCell::new(borrowed);
         let mut on_line = |line: &str| {

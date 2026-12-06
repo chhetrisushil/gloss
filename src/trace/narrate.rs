@@ -49,9 +49,9 @@ impl<'p> Narrator<'p> {
         }
     }
 
-    /// Like `new`, for every file of a program, the main file first. `_main_name` is not read:
-    /// trace events already carry the shown names and the `source` path of their file.
-    pub fn for_units(units: &'p [Unit], _main_name: &str) -> Self {
+    /// Like `new`, for every file of a program, the main file first. Trace events already carry
+    /// the shown names and the `source` path of their file.
+    pub fn for_units(units: &'p [Unit]) -> Self {
         let mut conditions = HashMap::new();
         for unit in units {
             add_conditions(unit.path.as_deref(), &unit.program, &mut conditions);
@@ -742,7 +742,7 @@ mod tests {
         let folder = crate::program::folder::MemFolder::new(&[("greet.gloss", GREET)]);
         let (ds, checked) = crate::check_files("main.gloss", MAIN, &folder);
         let checked = checked.unwrap_or_else(|| panic!("checks: {ds:?}"));
-        let mut n = Narrator::for_units(checked.units(), "main.gloss");
+        let mut n = Narrator::for_units(checked.units());
         let (mut out, mut err) = (Vec::new(), Vec::new());
         for l in lines {
             n.line(l, &mut out, &mut err).unwrap().unwrap();
@@ -776,7 +776,7 @@ mod tests {
         let folder = crate::program::folder::MemFolder::new(&[("greet.gloss", used)]);
         let (_, checked) = crate::check_files("main.gloss", main, &folder);
         let checked = checked.expect("checks");
-        let n = Narrator::for_units(checked.units(), "main.gloss");
+        let n = Narrator::for_units(checked.units());
         let v = [("k".to_string(), num("5"))];
         assert_eq!(
             n.check_at(Some("greet.gloss"), 3, &v, true).as_deref(),

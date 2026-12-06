@@ -25,8 +25,9 @@ pub use model::{
 pub struct Step {
     pub caption: String,
     pub line: u32,
-    /// The file the line is in: 0 for the main file. The views follow it, not the cursor's
-    /// feature: at a leave the line is the caller's, whatever the callee's file is.
+    /// The file the line is in: 0 for the main file. The views follow the cursor's feature's
+    /// file (R7), except at a leave step, where they follow this unit: the line is the
+    /// caller's, whatever the callee's file is.
     pub unit: usize,
     pub depth: usize,
     pub changes: Vec<Change>,
@@ -92,7 +93,7 @@ impl Timeline {
                 written: &u.written,
             })
             .collect();
-        let narrator = Narrator::for_units(&loaded.units, &loaded.main_name);
+        let narrator = Narrator::for_units(&loaded.units);
         build::build(&parts, &loaded.main_name, narrator, trace)
     }
 

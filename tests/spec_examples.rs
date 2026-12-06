@@ -1188,7 +1188,16 @@ fn the_spec_quotes_the_step_messages_about_several_files() {
             "line {line} is not in {place}",
             build,
         ),
-        ("line L is not in the program", "\"the program\"", build),
+        (
+            "line L is not in the program",
+            "let place = path.unwrap_or(\"the program\");",
+            build,
+        ),
+        (
+            "hello of reports.gloss is in reports.gloss but the event is in the program",
+            "{} is in {home} but the event is in {here}",
+            build,
+        ),
         (
             "the program has no file PATH",
             "the program has no file {}",
@@ -1201,7 +1210,11 @@ fn the_spec_quotes_the_step_messages_about_several_files() {
         ),
         ("`source PATH`", "\"source {}\"", viewer),
         ("`Source PATH`", "\"Source \" + files[unit].path", view_js),
-        ("`main.overview.svg`", "\"overview\"", lib),
+        (
+            "`main.overview.svg`",
+            "format!(\"{stem}.{suffix}.svg\")",
+            lib,
+        ),
         ("`main.overview-of-files.svg`", "\"overview-of-files\"", lib),
     ] {
         assert!(
