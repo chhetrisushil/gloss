@@ -1,0 +1,13 @@
+use "main.gloss"
+
+record Order
+  qty as number
+
+table orders of Order in "orders.csv"
+
+feature fill
+  load orders
+  append Order with qty 3 to orders
+  add 1 to qty of item 1 of orders
+  append (Pet of main.gloss with name "Rex") to people of main.gloss
+  show qty of item 1 of orders, " ", count of people of main.gloss

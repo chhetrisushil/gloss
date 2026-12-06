@@ -1,0 +1,9 @@
+{"line":9,"event":"file","table":"people","file":"pets.csv","action":"load","rows":0,"values":{"list":[]}}
+{"line":10,"event":"enter","feature":"fill of shop/orders.gloss","inputs":{}}
+{"line":9,"source":"shop/orders.gloss","event":"file","table":"orders of shop/orders.gloss","file":"orders.csv","action":"load","rows":0,"values":{"list":[]}}
+{"line":10,"source":"shop/orders.gloss","event":"set","name":"orders of shop/orders.gloss","item":1,"to":{"record":"Order","fields":{"qty":{"number":"3"}}}}
+{"line":11,"source":"shop/orders.gloss","event":"set","name":"orders of shop/orders.gloss","item":1,"field":"qty","from":{"number":"3"},"to":{"number":"4"}}
+{"line":12,"source":"shop/orders.gloss","event":"set","name":"people","target":"people of main.gloss","item":1,"to":{"record":"Pet","fields":{"name":{"text":"Rex"}}}}
+{"line":13,"source":"shop/orders.gloss","event":"show","text":"4 1"}
+{"line":10,"event":"leave","feature":"fill of shop/orders.gloss"}
+{"line":11,"event":"show","text":"Rex"}

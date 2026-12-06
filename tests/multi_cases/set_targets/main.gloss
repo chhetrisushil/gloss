@@ -1,0 +1,11 @@
+use "shop/orders.gloss"
+
+record Pet
+  name as text
+
+table people of Pet in "pets.csv"
+
+feature start
+  load people
+  run fill of shop/orders.gloss
+  show name of item 1 of people

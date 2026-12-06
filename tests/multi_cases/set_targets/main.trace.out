@@ -1,0 +1,9 @@
+line 9: loaded people from pets.csv (0 rows)
+line 10: calling fill of shop/orders.gloss
+  shop/orders.gloss line 9: loaded orders of shop/orders.gloss from orders.csv (0 rows)
+  shop/orders.gloss line 10: Order with qty 3 is appended to orders of shop/orders.gloss (now 1 item)
+  shop/orders.gloss line 11: qty of item 1 of orders of shop/orders.gloss becomes 4
+  shop/orders.gloss line 12: Pet with name "Rex" is appended to people of main.gloss (now 1 item)
+4 1
+line 10: fill of shop/orders.gloss ends
+Rex
