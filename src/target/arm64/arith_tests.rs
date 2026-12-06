@@ -23,15 +23,26 @@ fn the_status_is_set_in_x9_and_x1_is_never_written() {
     assert!(xs.contains(&status(0)) && xs.contains(&status(1)) && xs.contains(&status(2)));
     let x1 = R::X(1);
     for a in &xs {
+        // Exhaustive, so a new variant must say whether it writes a register.
         let written = match a {
-            A::MovZ(d, ..) | A::MovN(d, ..) | A::MovK(d, ..) | A::MovR(d, _) => *d,
-            A::AddI(d, ..) | A::SubI(d, ..) | A::AddsI(d, ..) | A::SubsI(d, ..) => *d,
-            A::Add(d, ..) | A::Sub(d, ..) | A::Adds(d, ..) | A::Subs(d, ..) => *d,
-            A::And(d, ..) | A::Orr(d, ..) | A::Eor(d, ..) | A::Mul(d, ..) => *d,
-            A::Smulh(d, ..) | A::Umulh(d, ..) | A::Sdiv(d, ..) | A::Udiv(d, ..) => *d,
-            A::Msub(d, ..) | A::Lsl(d, ..) | A::Lsr(d, ..) | A::Asr(d, ..) | A::Neg(d, _) => *d,
-            _ => R::Xzr,
+            A::MovZ(d, ..) | A::MovN(d, ..) | A::MovK(d, ..) | A::MovR(d, _) => Some(*d),
+            A::MovSp(d, _) | A::Neg(d, _) | A::Negs(d, _) | A::Cset(d, _) => Some(*d),
+            A::AddI(d, ..) | A::SubI(d, ..) | A::AddsI(d, ..) | A::SubsI(d, ..) => Some(*d),
+            A::Add(d, ..) | A::Sub(d, ..) | A::Adds(d, ..) | A::Subs(d, ..) => Some(*d),
+            A::And(d, ..) | A::Orr(d, ..) | A::Eor(d, ..) | A::Mul(d, ..) => Some(*d),
+            A::Smulh(d, ..) | A::Umulh(d, ..) | A::Sdiv(d, ..) | A::Udiv(d, ..) => Some(*d),
+            A::Msub(d, ..) | A::Lsl(d, ..) | A::Lsr(d, ..) | A::Asr(d, ..) => Some(*d),
+            A::Ldr(t, ..) | A::Ldrb(t, ..) | A::LdrPost(t, ..) => Some(*t),
+            A::LdpPost(t, u, ..) => {
+                assert_ne!(*u, x1, "{}", text(a));
+                Some(*t)
+            }
+            A::Adrp(d, _) | A::AddLo(d, ..) => Some(*d),
+            A::Cmp(..) | A::CmpI(..) | A::Str(..) | A::Strb(..) | A::StrPre(..) => None,
+            A::StpPre(..) | A::B(_) | A::Bl(_) | A::Bcc(..) | A::Cbz(..) | A::Cbnz(..) => None,
+            A::Blr(_) | A::Ret | A::Svc | A::Label(_) | A::Comment(_) => None,
         };
+        let Some(written) = written else { continue };
         assert_ne!(written, x1, "{}", text(a));
         // Only x0 (the result) and x9-x17 are written.
         if let R::X(n) = written {
