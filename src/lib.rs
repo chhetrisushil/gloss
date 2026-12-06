@@ -31,6 +31,7 @@ pub use flowchart::{ChartArrow, ChartBox, TextChart};
 use ast::program::Program;
 use diag::Diagnostic;
 use source::Source;
+pub use target::TargetName;
 
 /// Lexes and parses a whole program. The source returned with it reads a statement written
 /// over several lines as one line, which is how diagnostics echo it.
@@ -96,19 +97,27 @@ impl Checked {
 
     /// Lowers and encodes the program as an x86-64 Linux executable.
     pub fn executable(&self) -> Result<Vec<u8>, Diagnostic> {
+        self.executable_for(TargetName::X86_64Linux)
+    }
+
+    /// Lowers and encodes the program as an executable for `target`.
+    pub fn executable_for(&self, target: TargetName) -> Result<Vec<u8>, Diagnostic> {
+        let machine = target::for_name(target).map_err(Diagnostic::program)?;
         let module = lower::lower_units(&self.loaded, &self.types)?;
-        target::x86_64_linux()
-            .executable(&module)
-            .map_err(Diagnostic::program)
+        machine.executable(&module).map_err(Diagnostic::program)
     }
 
     /// Lowers and encodes the test executable `gloss test` runs: the features and a driver
     /// that runs each test in a child process of its own.
     pub fn test_executable(&self) -> Result<Vec<u8>, Diagnostic> {
+        self.test_executable_for(TargetName::X86_64Linux)
+    }
+
+    /// `test_executable` for `target`.
+    pub fn test_executable_for(&self, target: TargetName) -> Result<Vec<u8>, Diagnostic> {
+        let machine = target::for_name(target).map_err(Diagnostic::program)?;
         let module = self.test_module()?;
-        target::x86_64_linux()
-            .executable(&module)
-            .map_err(Diagnostic::program)
+        machine.executable(&module).map_err(Diagnostic::program)
     }
 
     /// The program `test_executable` encodes, before encoding.
@@ -118,10 +127,14 @@ impl Checked {
 
     /// Lowers and encodes the executable `gloss trace` runs.
     pub fn trace_executable(&self) -> Result<Vec<u8>, Diagnostic> {
+        self.trace_executable_for(TargetName::X86_64Linux)
+    }
+
+    /// `trace_executable` for `target`.
+    pub fn trace_executable_for(&self, target: TargetName) -> Result<Vec<u8>, Diagnostic> {
+        let machine = target::for_name(target).map_err(Diagnostic::program)?;
         let module = self.trace_module()?;
-        target::x86_64_linux()
-            .executable(&module)
-            .map_err(Diagnostic::program)
+        machine.executable(&module).map_err(Diagnostic::program)
     }
 
     /// The program `trace_executable` encodes, before encoding.
@@ -131,12 +144,17 @@ impl Checked {
 
     /// The listing `gloss explain` prints for the program, named `name`.
     pub fn explanation(&self, name: &str) -> Result<String, Diagnostic> {
+        self.explanation_for(name, TargetName::X86_64Linux)
+    }
+
+    /// `explanation` for `target`.
+    pub fn explanation_for(&self, name: &str, target: TargetName) -> Result<String, Diagnostic> {
+        let machine = target::for_name(target).map_err(Diagnostic::program)?;
         let (module, notes) = lower::lower_explained_units(&self.loaded, &self.types)?;
-        let routines = target::x86_64_linux()
-            .listing(&module)
-            .map_err(Diagnostic::program)?;
+        let routines = machine.listing(&module).map_err(Diagnostic::program)?;
         Ok(explain::listing(
             name,
+            &*machine,
             &self.loaded,
             &self.types,
             &notes,

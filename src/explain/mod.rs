@@ -11,6 +11,7 @@ use crate::lower::{FunctionNotes, Notes, spell_invisible};
 use crate::program::key;
 use crate::program::load::Loaded;
 use crate::source::Source;
+use crate::target::Target;
 use crate::target::listing::{Item, Routine};
 
 /// The column the `;` of a comment starts in, counting from 0.
@@ -21,13 +22,15 @@ const COLUMN: usize = 36;
 /// that show them.
 pub(crate) fn listing(
     name: &str,
+    target: &dyn Target,
     loaded: &Loaded,
     types: &TypeInfo,
     notes: &Notes,
     routines: &[Routine],
     texts: &[Vec<u8>],
 ) -> String {
-    let mut out = format!("Explain {name} for x86-64 Linux\n\n");
+    let place = |offset: i64| target.place(offset);
+    let mut out = format!("Explain {name} for {}\n\n", target.name());
     for routine in routines {
         let Some(fnotes) = notes.functions.get(&routine.name) else {
             continue;
@@ -48,7 +51,7 @@ pub(crate) fn listing(
                 here: file,
                 main: &loaded.main_name,
             };
-            names(&mut out, info, fnotes, view);
+            names(&mut out, info, fnotes, view, &place);
         }
         out.push('\n');
         items(&mut out, src, routine, Some(fnotes), texts);
@@ -70,26 +73,32 @@ pub(crate) fn listing(
 }
 
 /// The slot of a named variable, as the code writes it.
-fn slot_of(notes: &FunctionNotes, name: &str) -> String {
+fn slot_of(notes: &FunctionNotes, name: &str, place: &dyn Fn(i64) -> String) -> String {
     let slot = notes
         .slots
         .iter()
         .find(|(_, n)| *n == name)
         .map(|(k, _)| *k)
         .unwrap_or_else(|| panic!("`{name}` has a slot in feature {}", notes.feature));
-    format!("[rbp-{}]", 8 * slot)
+    place(-8 * i64::from(slot))
 }
 
-fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes, view: View) {
+fn names(
+    out: &mut String,
+    info: &FeatureInfo,
+    notes: &FunctionNotes,
+    view: View,
+    place: &dyn Fn(i64) -> String,
+) {
     let count = info.inputs.len();
     let mut seen: Vec<&str> = Vec::new();
     for (k, (name, ty)) in info.inputs.iter().enumerate() {
         seen.push(name);
         out.push_str(&format!(
-            "  {name}: {}, input {}, at [rbp+{}]\n",
+            "  {name}: {}, input {}, at {}\n",
             ty.describe(view),
             k + 1,
-            16 + 8 * (count - k - 1)
+            place(16 + 8 * (count - k - 1) as i64)
         ));
     }
     for (name, ty, line) in &info.vars {
@@ -98,7 +107,7 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes, view: View
             out.push_str(&format!(
                 "  {name}: {}, created on line {line}, at {}\n",
                 ty.describe(view),
-                slot_of(notes, name)
+                slot_of(notes, name, place)
             ));
         }
     }
@@ -113,7 +122,7 @@ fn names(out: &mut String, info: &FeatureInfo, notes: &FunctionNotes, view: View
                 var.name,
                 pair.1,
                 var.line,
-                slot_of(notes, &var.name)
+                slot_of(notes, &var.name, place)
             ));
             loops.push(pair);
         }
@@ -227,9 +236,8 @@ mod tests {
         let program = crate::parse_source(&src).expect("parses");
         let types = check(&program, &src).types.expect("checks clean");
         let (module, notes) = lower_explained(&program, &types, &src).expect("lowers");
-        let routines = crate::target::x86_64_linux()
-            .listing(&module)
-            .expect("lists");
+        let target = crate::target::x86_64_linux();
+        let routines = target.listing(&module).expect("lists");
         let loaded = crate::program::load::Loaded {
             main_name: "main.gloss".into(),
             units: vec![crate::program::load::Unit {
@@ -239,7 +247,10 @@ mod tests {
                 program,
             }],
         };
-        super::listing("x.gloss", &loaded, &types, &notes, &routines, &module.texts)
+        let texts = &module.texts;
+        super::listing(
+            "x.gloss", &*target, &loaded, &types, &notes, &routines, texts,
+        )
     }
 
     #[test]
