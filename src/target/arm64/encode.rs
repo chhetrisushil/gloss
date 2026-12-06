@@ -145,6 +145,36 @@ fn wide(base: u32, d: R, v: u16, s: u8) -> Result<u32, String> {
     Ok(base | u32::from(s / 16) << 21 | u32::from(v) << 5 | zr(d)?)
 }
 
+/// A load or store of a register at `base + offset`. `scaled` is the opcode of the unsigned
+/// scaled-offset form (offset divided by `unit`, 12 bits); `unscaled` that of the 9-bit signed
+/// form. Both are checked against the ranges and named in the error.
+fn mem(scaled: u32, unscaled: u32, unit: i32, t: R, b: R, o: i32) -> Result<u32, String> {
+    let (rt, rn) = (zr(t)?, spr(b)?);
+    if o >= 0 && o % unit == 0 && o / unit <= 4095 {
+        return Ok(scaled | ((o / unit) as u32) << 10 | rn << 5 | rt);
+    }
+    if (-256..=255).contains(&o) {
+        return Ok(unscaled | ((o & 0x1ff) as u32) << 12 | rn << 5 | rt);
+    }
+    Err(format!("offset {o} is not encodable"))
+}
+
+/// `str` pre-indexed or `ldr` post-indexed: a 9-bit signed offset.
+fn indexed(base: u32, t: R, b: R, o: i32) -> Result<u32, String> {
+    if !(-256..=255).contains(&o) {
+        return Err(format!("offset {o} is not in -256..=255"));
+    }
+    Ok(base | ((o & 0x1ff) as u32) << 12 | spr(b)? << 5 | zr(t)?)
+}
+
+/// `stp` pre-indexed or `ldp` post-indexed: a multiple of 8 in -512..=504.
+fn pair(base: u32, t: R, u: R, b: R, o: i32) -> Result<u32, String> {
+    if o % 8 != 0 || !(-512..=504).contains(&o) {
+        return Err(format!("offset {o} is not a multiple of 8 in -512..=504"));
+    }
+    Ok(base | (((o / 8) & 0x7f) as u32) << 15 | zr(u)? << 10 | spr(b)? << 5 | zr(t)?)
+}
+
 fn one(a: &A) -> Result<u32, String> {
     Ok(match a {
         A::MovZ(d, v, s) => wide(0xd280_0000, *d, *v, *s)?,
@@ -184,6 +214,18 @@ fn one(a: &A) -> Result<u32, String> {
         A::Lsl(d, s, n) => bitfield(0xd340_0000, *d, *s, *n, true)?,
         A::Lsr(d, s, n) => bitfield(0xd340_0000, *d, *s, *n, false)?,
         A::Asr(d, s, n) => bitfield(0x9340_0000, *d, *s, *n, false)?,
+        A::Ldr(t, b, o) => mem(0xf940_0000, 0xf840_0000, 8, *t, *b, *o)?,
+        A::Str(t, b, o) => mem(0xf900_0000, 0xf800_0000, 8, *t, *b, *o)?,
+        A::Ldrb(t, b, o) => mem(0x3940_0000, 0x3840_0000, 1, *t, *b, *o)?,
+        A::Strb(t, b, o) => mem(0x3900_0000, 0x3800_0000, 1, *t, *b, *o)?,
+        A::StrPre(t, b, o) => indexed(0xf800_0c00, *t, *b, *o)?,
+        A::LdrPost(t, b, o) => indexed(0xf840_0400, *t, *b, *o)?,
+        A::StpPre(t, u, b, o) => pair(0xa980_0000, *t, *u, *b, *o)?,
+        A::LdpPost(t, u, b, o) => pair(0xa8c0_0000, *t, *u, *b, *o)?,
+        A::Blr(R::Xzr) => return Err("xzr is not allowed here".to_string()),
+        A::Blr(r) => 0xd63f_0000 | zr(*r)? << 5,
+        A::Ret => 0xd65f_03c0,
+        A::Svc => 0xd400_0001,
         _ => return Err(NOT_YET.to_string()),
     })
 }

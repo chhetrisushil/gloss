@@ -274,15 +274,7 @@ fn a_label_defined_twice_is_refused() {
 
 #[test]
 fn forms_that_belong_to_task_five_say_so() {
-    for a in [
-        A::Ldr(X0, X1, 0),
-        A::Str(X0, X1, 0),
-        A::B("x".to_string()),
-        A::Svc,
-        A::Ret,
-    ] {
-        assert_eq!(refuses(a), "not yet encoded");
-    }
+    assert_eq!(refuses(A::B("x".to_string())), "not yet encoded");
 }
 
 #[test]
