@@ -38,6 +38,10 @@ pub(crate) fn overview(loaded: &Loaded, types: &TypeInfo) -> Overview {
             features,
         });
     }
+    let mut unit_of: HashMap<&str, usize> = HashMap::new();
+    for u in 0..loaded.units.len() {
+        unit_of.entry(label_of(u)).or_insert(u);
+    }
     let mut arrows = BTreeSet::new();
     for (u, unit) in loaded.units.iter().enumerate() {
         for f in unit.program.features() {
@@ -45,7 +49,7 @@ pub(crate) fn overview(loaded: &Loaded, types: &TypeInfo) -> Overview {
             let mut callee = |name: &str, file: Option<&str>| {
                 let target = match file {
                     None => Some(u),
-                    Some(p) => (0..loaded.units.len()).find(|&v| label_of(v) == p),
+                    Some(p) => unit_of.get(p).copied(),
                 };
                 if let Some(&to) = target.and_then(|v| index.get(&(v, name))) {
                     arrows.insert((caller, to));
@@ -109,13 +113,41 @@ mod tests {
 
     #[test]
     fn overview_counts_bare_and_nested_calls() {
-        let used = "feature a\n  give 1\n\nfeature b\n  give 2\n\nfeature c\n  show 3\n";
+        let used = "feature a\n  give 1\n\nfeature b\n  needs n as number\n  give 2\n\nfeature c\n  show 3\n";
         let main = "use \"u.gloss\"\nfeature start\n  set x to a of u.gloss\n  repeat while x is 1\n    run c of u.gloss\n    set x to b of u.gloss with 1\n";
-        let used = used.replace("feature b\n", "feature b\n  needs n as number\n");
-        let o = of(main, &[("u.gloss", used.as_str())]);
+        let o = of(main, &[("u.gloss", used)]);
         assert_eq!(o.arrows, [(0, 1), (0, 2), (0, 3)]);
+    }
+
+    #[test]
+    fn overview_counts_a_bare_call_of_the_same_file() {
         let local = "feature start\n  set x to one\n  show x\n\nfeature one\n  give 1\n";
         assert_eq!(of(local, &[]).arrows, [(0, 1)]);
+    }
+
+    #[test]
+    fn overview_counts_calls_in_nested_expressions_and_otherwise_branches() {
+        let used = "feature a\n  give 1\n\nfeature b\n  needs n as number\n  give 2\n\nfeature c\n  show 3\n";
+        let main = "use \"u.gloss\"\nfeature start\n  show (b of u.gloss with a of u.gloss) + 1\n  if 1 is 2\n    show 1\n  otherwise\n    run c of u.gloss\n";
+        let o = of(main, &[("u.gloss", used)]);
+        assert_eq!(o.arrows, [(0, 1), (0, 2), (0, 3)]);
+    }
+
+    #[test]
+    fn overview_reads_a_name_as_a_call_only_when_the_checker_marks_it() {
+        let main = "use \"u.gloss\"\nfeature start\n  set x to one\n  set y to answer of u.gloss\n  show x + y\n\nfeature one\n  give 1\n";
+        let used = "feature answer\n  give 42\n";
+        let (ds, checked) =
+            crate::check_files("main.gloss", main, &MemFolder::new(&[("u.gloss", used)]));
+        assert!(ds.iter().all(|d| !d.is_error()), "{ds:?}");
+        let checked = checked.unwrap();
+        assert_eq!(
+            overview(&checked.loaded, &checked.types).arrows,
+            [(0, 1), (0, 2)]
+        );
+        // With no name marked as a call, neither a bare name nor an `of FILE` name is one.
+        let unmarked = TypeInfo::default();
+        assert_eq!(overview(&checked.loaded, &unmarked).arrows, []);
     }
 
     #[test]
