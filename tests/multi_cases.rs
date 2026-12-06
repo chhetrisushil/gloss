@@ -214,7 +214,9 @@ fn run_every_case() -> (usize, usize) {
             .unwrap_or_else(|d| panic!("{name}: {}", d.render()));
         let args = case_lines(&case, "args");
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let ran = run_in_work(&case, name, executable, &args).expect("a runner");
+        let Some(ran) = run_in_work(&case, name, executable, &args) else {
+            continue; // no runner: the build checks above were the case
+        };
         let want = (
             case_status(&case),
             beside("out").unwrap(),
@@ -230,13 +232,14 @@ fn run_every_case() -> (usize, usize) {
             let tests = checked
                 .test_executable_for(current_target())
                 .unwrap_or_else(|d| panic!("{name}: {}", d.render()));
-            let ran = run_in_work(&case, name, tests, &[]).expect("a runner");
-            let want = (tests_status(&want), want, Vec::new());
-            assert_eq!(
-                ran.unwrap_or_else(|e| panic!("{name}: {e}")),
-                want,
-                "{name} tests"
-            );
+            if let Some(ran) = run_in_work(&case, name, tests, &[]) {
+                let want = (tests_status(&want), want, Vec::new());
+                assert_eq!(
+                    ran.unwrap_or_else(|e| panic!("{name}: {e}")),
+                    want,
+                    "{name} tests"
+                );
+            }
         }
     }
     (ran_cases, left_out)
@@ -260,6 +263,7 @@ fn trace_cases() -> Vec<(String, PathBuf, gloss::Checked)> {
 fn multi_cases_trace_as_written() {
     let cases = trace_cases();
     each_target(|target| {
+        let mut ran_cases = 0;
         for (name, case, checked) in &cases {
             let bytes = checked
                 .trace_executable_for(target)
@@ -271,17 +275,20 @@ fn multi_cases_trace_as_written() {
                 std::fs::read(case.with_extension("trace")).unwrap(),
                 Vec::new(),
             );
-            let ran = run_in_work(case, &format!("{name}-trace"), bytes, &[]).expect("a runner");
+            let Some(ran) = run_in_work(case, &format!("{name}-trace"), bytes, &[]) else {
+                continue; // no runner: the trace build was the check
+            };
             assert_eq!(
                 ran.unwrap_or_else(|e| panic!("{name}: {e}")),
                 want,
                 "{name}"
             );
+            ran_cases += 1;
         }
         count_cases(
             "multi_cases trace",
             target,
-            cases.len(),
+            ran_cases,
             MIN_MULTI_TRACE_CASES,
         );
     });
