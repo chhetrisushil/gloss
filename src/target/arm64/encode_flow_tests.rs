@@ -38,6 +38,16 @@ fn word_offsets_outside_both_ranges_are_refused_naming_the_offset() {
 }
 
 #[test]
+fn an_offset_neither_form_holds_is_refused_without_naming_a_form() {
+    let want = "offset 300 is not encodable in a load or store of x0 from x1";
+    assert_eq!(refuses(A::Ldr(X0, X1, 300)), want);
+    assert_eq!(refuses(A::Str(X0, X1, 300)), want);
+    let want = "offset 5000 is not encodable in a load or store of x9 from x29";
+    assert_eq!(refuses(A::Ldrb(X9, X29, 5000)), want);
+    assert_eq!(refuses(A::Strb(X9, X29, 5000)), want);
+}
+
+#[test]
 fn byte_loads_and_stores() {
     check(A::Ldrb(X0, X1, 0), "ldrb w0, [x1]", 0x39400020);
     check(A::Ldrb(X0, X1, 4095), "ldrb w0, [x1, #4095]", 0x397ffc20);
@@ -239,6 +249,29 @@ fn twenty_six_bit_displacements_reach_128_mebibytes_either_way() {
     assert_eq!(field(262144, 19), None);
     assert_eq!(field(-262144, 19), Some(0x40000));
     assert_eq!(field(-262145, 19), None);
+}
+
+/// A program of 2^25 instructions would take over a gigabyte, so the 26-bit reach of `b` and
+/// `bl` is tested on `displacement`, the one function `encode` resolves every label with.
+#[test]
+fn a_b_or_bl_just_out_of_reach_is_refused_naming_the_label() {
+    use super::encode::displacement;
+    let words = 1usize << 25;
+    // forward: the last word the field reaches is words - 1 after the branch
+    assert_eq!(displacement(0, (words - 1) * 4, "far", 26), Ok(0x01ff_ffff));
+    assert_eq!(
+        displacement(0, words * 4, "far", 26),
+        Err("label far is out of range".to_string())
+    );
+    // backward: the field reaches `words` words back
+    assert_eq!(displacement(words, 0, "far", 26), Ok(0x0200_0000));
+    assert_eq!(
+        displacement(words + 1, 0, "far", 26),
+        Err("label far is out of range".to_string())
+    );
+    // the same arithmetic as the whole encoder does it, at a distance a test can build
+    let near = [A::B(l("t")), A::Label("t".to_string())];
+    assert_eq!(encode(&near).unwrap().words, vec![0x1400_0001]);
 }
 
 #[test]

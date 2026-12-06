@@ -1,8 +1,7 @@
 //! Typed arm64 instructions and their text, as GNU objdump prints the same bytes (branches and
 //! data addresses are written symbolically, as the x86-64 listing writes them).
 
-use crate::target::Sym;
-use crate::target::x86_64::inst::sym;
+use crate::target::{Sym, sym};
 
 /// A 64-bit register: `x0`..`x30`, the stack pointer, or the zero register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,7 +38,11 @@ pub enum A {
     MovK(R, u16, u8),
     MovR(R, R),
     MovSp(R, R),
+    /// `add d, n, #v`. The architecture's immediate is 12 bits, or 12 bits shifted left by 12;
+    /// this encoder takes the unshifted form only, 0..=4095 (larger values are an `Err`, so
+    /// the lowering sends them through `x16`).
     AddI(R, R, u16),
+    /// `sub d, n, #v`, with the immediates of `AddI`.
     SubI(R, R, u16),
     AddsI(R, R, u16),
     SubsI(R, R, u16),
@@ -227,7 +230,7 @@ fn cc(c: Cc) -> &'static str {
     }
 }
 
-fn reg(r: R) -> String {
+pub(super) fn reg(r: R) -> String {
     match r {
         R::X(n) => format!("x{n}"),
         R::Sp => "sp".to_string(),

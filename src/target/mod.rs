@@ -19,6 +19,16 @@ pub enum Sym {
     Label(String),
 }
 
+/// How a listing writes a named address.
+pub(crate) fn sym(s: &Sym) -> String {
+    match s {
+        Sym::Text(n) => format!("text_{n}"),
+        Sym::Desc(n) => format!("desc_{n}"),
+        Sym::Global(g) => g.name().to_string(),
+        Sym::Label(l) => l.clone(),
+    }
+}
+
 /// The targets `--target` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetName {
