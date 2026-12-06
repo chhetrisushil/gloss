@@ -16,6 +16,7 @@ mod run_support;
 use std::path::{Path, PathBuf};
 
 use gloss::program::folder::StdFolder;
+use gloss::trace::narrate::Narrator;
 use run_support::{DEADLINE, Ran, TempDir, copy_tree, run_case};
 
 include!("run_sweep.inc");
@@ -212,6 +213,68 @@ fn every_multi_case_builds_and_runs() {
                 );
             }
         }
+    }
+}
+
+/// The cases that hold a `main.trace`, built (they all build).
+fn trace_cases() -> Vec<(String, PathBuf, gloss::Checked)> {
+    let mains = multi_trace_cases(&cases()).unwrap();
+    assert!(mains.len() >= MIN_MULTI_TRACE_CASES, "too few trace cases");
+    mains
+        .into_iter()
+        .map(|case| {
+            let name = case.parent().unwrap().file_name().unwrap();
+            let name = name.to_str().unwrap().to_string();
+            let checked = build(&case).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name, case, checked)
+        })
+        .collect()
+}
+
+#[test]
+fn multi_cases_trace_as_written() {
+    for (name, case, checked) in trace_cases() {
+        let bytes = checked
+            .trace_executable()
+            .unwrap_or_else(|d| panic!("{}", d.render()));
+        // The trace run's standard error is empty: a failure is the trace's last event, and
+        // the narrator (not the trace program) writes it to standard error.
+        let want = (
+            case_status(&case),
+            std::fs::read(case.with_extension("trace")).unwrap(),
+            Vec::new(),
+        );
+        if let Some(ran) = run_in_work(&case, &format!("{name}-trace"), bytes, &[]) {
+            assert_eq!(
+                ran.unwrap_or_else(|e| panic!("{name}: {e}")),
+                want,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_cases_narrate_as_written() {
+    for (name, case, checked) in trace_cases() {
+        let mut narrator = Narrator::for_units(checked.units(), "main.gloss");
+        let trace = std::fs::read_to_string(case.with_extension("trace")).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for line in trace.lines() {
+            narrator
+                .line(line, &mut out, &mut err)
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{name}: {e} in {line}"));
+        }
+        let want = std::fs::read(case.with_extension("trace.out")).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap().as_bytes(), want, "{name}");
+        // What the narrator writes for a failure is what the real program writes.
+        let real = std::fs::read(case.with_extension("err")).unwrap_or_default();
+        assert_eq!(
+            String::from_utf8(err).unwrap().as_bytes(),
+            real,
+            "{name} stderr"
+        );
     }
 }
 

@@ -5,8 +5,13 @@
 /// Raised by every task that adds cases.
 const MIN_MULTI_CASES: usize = 16;
 
+/// The least number of cases that hold a `main.trace` (and its narration, `main.trace.out`).
+const MIN_MULTI_TRACE_CASES: usize = 1;
+
 /// The files a case folder may hold at its top level besides the program's own files.
-const CASE_FILES: [&str; 10] = [
+const CASE_FILES: [&str; 12] = [
+    "main.trace",
+    "main.trace.out",
     "main.gloss",
     "main.out",
     "main.in",
@@ -48,6 +53,8 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
                     "main.warn",
                     "main.allow",
                     "main.tests.out",
+                    "main.trace",
+                    "main.trace.out",
                     "main.files",
                 ],
             )
@@ -84,6 +91,25 @@ fn multi_sweep(dir: &Path) -> Result<Vec<PathBuf>, String> {
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// The cases among `mains` that hold a `main.trace`; one without its `main.trace.out` (or the
+/// reverse) is an error naming it.
+fn multi_trace_cases(mains: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    for main in mains {
+        let (trace, narrated) = (
+            main.with_extension("trace").is_file(),
+            main.with_extension("trace.out").is_file(),
+        );
+        if trace != narrated {
+            return Err(format!("{main:?} needs main.trace and main.trace.out together"));
+        }
+        if trace {
+            found.push(main.clone());
+        }
+    }
+    Ok(found)
 }
 
 /// The run's exit status a case expects: `main.status`, else 0.

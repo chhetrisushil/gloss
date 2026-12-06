@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::cases::{left_behind, link_name, seed_files};
 use crate::ir::Module;
 use crate::irsim::{Faults, Files, run_with};
-use crate::lower::{lower_tests_units, lower_units};
+use crate::lower::{lower_tests_units, lower_trace_units, lower_units};
 use crate::program::folder::StdFolder;
 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run_sweep.inc"));
@@ -106,6 +106,59 @@ fn every_multi_case_gives_the_expected_output_in_irsim() {
             panic!("{problem}");
         }
     }
+}
+
+/// The trace of a case under irsim (the run's standard error is empty), against `main.trace`.
+fn trace_multi_case(case: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(case).unwrap();
+    let folder = StdFolder::new(case.parent().unwrap());
+    let (_, checked) = crate::check_files("main.gloss", &text, &folder);
+    let checked = checked.unwrap_or_else(|| panic!("{case:?} does not build"));
+    let module = lower_trace_units(&checked.loaded, &checked.types).expect("lowers");
+    let trace = std::fs::read(case.with_extension("trace")).unwrap();
+    run_module(
+        case,
+        &module,
+        &case_input(case),
+        &[],
+        (case_status(case), trace, Vec::new()),
+    )
+}
+
+fn case_input(case: &Path) -> Vec<u8> {
+    std::fs::read(case.with_extension("in")).unwrap_or_default()
+}
+
+#[test]
+fn every_multi_case_traces_as_written_in_irsim() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");
+    let traced = multi_trace_cases(&multi_sweep(&dir).unwrap()).unwrap();
+    assert!(traced.len() >= MIN_MULTI_TRACE_CASES, "too few trace cases");
+    for case in traced {
+        if let Err(problem) = trace_multi_case(&case) {
+            panic!("{problem}");
+        }
+    }
+}
+
+#[test]
+fn a_wrong_expected_trace_is_reported() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases");
+    let case = multi_trace_cases(&multi_sweep(&dir).unwrap())
+        .unwrap()
+        .remove(0);
+    let copy = std::env::temp_dir().join(format!("gloss-multi-trace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).unwrap();
+    for (path, bytes) in read_tree(case.parent().unwrap()) {
+        let to = copy.join(&path);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, bytes).unwrap();
+    }
+    std::fs::write(copy.join("main.trace"), "wrong\n").unwrap();
+    let err = trace_multi_case(&copy.join("main.gloss")).unwrap_err();
+    let _ = std::fs::remove_dir_all(&copy);
+    assert!(err.contains("want"), "{err}");
 }
 
 #[test]
