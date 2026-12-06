@@ -158,7 +158,8 @@ impl Lowerer<'_> {
             self.emit(Inst::LoadSlot(Reg::A, held));
             // The declared type, so a `T or nothing` slot's box or 0 is written as such.
             let ty = self.declared_ty(target);
-            self.cell_set_event(&Cell::of(target, (index, steps), at), &ty);
+            let name = self.root_shown(target);
+            self.cell_set_event(&Cell::of((target, name), (index, steps), at), &ty);
             self.emit(Inst::LoadSlot(Reg::B, at));
         } else {
             self.emit(Inst::Move {

@@ -42,7 +42,7 @@ pub(super) fn lower_start(
 /// whole item number, the field, and the slot holding the cell's address. A path that is not
 /// one of the v0 shapes names itself by `target` instead of an item and a field.
 pub(super) struct Cell<'a> {
-    pub name: &'a str,
+    pub name: String,
     pub item: Option<u32>,
     pub field: Option<&'a str>,
     pub target: Option<String>,
@@ -55,8 +55,11 @@ impl<'a> Cell<'a> {
     /// The cell `target` names. A v0 shape (a field of a record variable, an item, or a field
     /// of an item) has its whole item number in slot `item` and its field; any other path has
     /// its text as the `target`.
-    pub fn of(target: &'a Target, (item, steps): (Option<u32>, Vec<u32>), at: u32) -> Self {
-        let name = target.root();
+    pub fn of(
+        (target, name): (&'a Target, String),
+        (item, steps): (Option<u32>, Vec<u32>),
+        at: u32,
+    ) -> Self {
         if !is_v0_shape(target) {
             let target = Some(target_text(target));
             return Cell {
@@ -214,7 +217,7 @@ impl Lowerer<'_> {
         });
         self.emit(Inst::StoreSlot(old, Reg::A));
         let pieces = SetPieces {
-            name: cell.name,
+            name: &cell.name,
             item: cell.item,
             field: cell.field,
             target: cell.target.as_deref(),
@@ -296,6 +299,33 @@ impl Lowerer<'_> {
         self.ev_close();
     }
 
+    /// The name a trace event gives table `index`: bare in the main file, `NAME of PATH` in a
+    /// used one.
+    fn table_shown(&self, index: usize) -> String {
+        let (unit, table) = self.cx.tables[index];
+        let path = self.cx.units[unit].path.as_deref();
+        match path.filter(|_| unit != 0) {
+            None => table.name.clone(),
+            Some(path) => {
+                let key = format!("{path}/{}", table.name);
+                crate::program::shown(&key, None, self.cx.main)
+            }
+        }
+    }
+
+    /// The name a trace event gives the root of `target`: a table as `file` events name it, a
+    /// variable bare.
+    pub(super) fn root_shown(&self, target: &Target) -> String {
+        let table = match target {
+            Target::Var(name) => self.table_index(name),
+            Target::InFile { name, file } => self.cx.table_slot_of(name, Some(file)),
+            Target::Field { of, .. } | Target::Item { of, .. } => {
+                return self.root_shown(of);
+            }
+        };
+        table.map_or_else(|| target.root().to_string(), |i| self.table_shown(i))
+    }
+
     /// Writes the `file` event of `action` on table `index`, once it has succeeded: the table's
     /// name, its file's display name and the row count read from the table's list. A `load` also
     /// carries the loaded rows as `values`, a list of the table's record.
@@ -304,8 +334,7 @@ impl Lowerer<'_> {
             return;
         }
         let (unit, table) = self.cx.tables[index];
-        let (name, path, record) = (
-            table.name.clone(),
+        let (path, record) = (
             crate::permissions::display_name(&table.path),
             self.cx
                 .record_key(unit, &table.record, table.record_file.as_deref()),
@@ -326,19 +355,7 @@ impl Lowerer<'_> {
         });
         self.ev_open(self.line, "file");
         self.ev_key("table");
-        let name = if unit == 0 {
-            name
-        } else {
-            crate::program::shown(
-                &format!(
-                    "{}/{name}",
-                    self.cx.units[unit].path.as_deref().unwrap_or("")
-                ),
-                None,
-                self.cx.main,
-            )
-        };
-        self.ev_fixed_text(&name);
+        self.ev_fixed_text(&self.table_shown(index));
         self.ev_key("file");
         self.ev_fixed_text(&path);
         self.ev_key("action");

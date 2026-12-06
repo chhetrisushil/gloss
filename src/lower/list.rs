@@ -333,7 +333,8 @@ impl Lowerer<'_> {
         if self.mode == Mode::Trace {
             // A bare name (a loop variable too, R41) is the list itself; only a longer path is named.
             let path = (!matches!(target, Target::Var(_))).then(|| target_text(target));
-            let at = (target.root(), path.as_deref());
+            let root = self.root_shown(target);
+            let at = (root.as_str(), path.as_deref());
             self.append_event(at, &steps, (slot, item), &self.expr_ty(value));
         }
         Ok(())

@@ -251,7 +251,8 @@ impl Lowerer<'_> {
             match (target, &cell) {
                 (Target::Var(name), _) => self.set_event(s.line, name, true),
                 (_, Some((at, index, steps))) => {
-                    let of = Cell::of(target, (*index, steps.clone()), *at);
+                    let name = self.root_shown(target);
+                    let of = Cell::of((target, name), (*index, steps.clone()), *at);
                     self.cell_set_event(&of, &ty);
                 }
                 _ => {}
