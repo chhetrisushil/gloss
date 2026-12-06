@@ -25,6 +25,17 @@ use run_support::{DEADLINE, Ran, TempDir, copy_tree, run_case};
 include!("run_sweep.inc");
 include!("multi_sweep.inc");
 
+/// The name of the case folder that holds `main`, a case's `main.gloss` (or a file beside it).
+fn case_name(main: &Path) -> String {
+    main.parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
 fn cases() -> Vec<PathBuf> {
     multi_sweep(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/multi_cases")).unwrap()
 }
@@ -164,13 +175,8 @@ fn run_in_work(case: &Path, name: &str, executable: Vec<u8>, args: &[&str]) -> O
 #[test]
 fn every_multi_case_builds_and_runs() {
     for case in cases() {
-        let name = case
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
+        let name = case_name(&case);
+        let name = name.as_str();
         let beside = |ext: &str| std::fs::read(case.with_extension(ext)).ok();
         if skipped_without_links(&case) {
             continue;
@@ -226,8 +232,7 @@ fn trace_cases() -> Vec<(String, PathBuf, gloss::Checked)> {
     mains
         .into_iter()
         .map(|case| {
-            let name = case.parent().unwrap().file_name().unwrap();
-            let name = name.to_str().unwrap().to_string();
+            let name = case_name(&case);
             let checked = build(&case).unwrap_or_else(|e| panic!("{name}: {e}"));
             (name, case, checked)
         })
@@ -247,12 +252,13 @@ fn multi_cases_trace_as_written() {
             std::fs::read(case.with_extension("trace")).unwrap(),
             Vec::new(),
         );
-        if let Some(ran) = run_in_work(&case, &format!("{name}-trace"), bytes, &[]) {
-            assert_eq!(
+        match run_in_work(&case, &format!("{name}-trace"), bytes, &[]) {
+            Some(ran) => assert_eq!(
                 ran.unwrap_or_else(|e| panic!("{name}: {e}")),
                 want,
                 "{name}"
-            );
+            ),
+            None => eprintln!("skipped {name}: the traced program runs on Linux x86-64 only"),
         }
     }
 }
@@ -282,8 +288,55 @@ fn multi_cases_narrate_as_written() {
 }
 
 #[test]
+fn the_sweep_reports_a_trace_without_its_narration_and_the_reverse() {
+    let dir = TempDir::new("multi-trace-pair");
+    let case = dir.0.join("a");
+    std::fs::create_dir(&case).unwrap();
+    std::fs::write(case.join("main.gloss"), "").unwrap();
+    std::fs::write(case.join("main.out"), "").unwrap();
+    let mains = multi_sweep(&dir.0).unwrap();
+    assert!(multi_trace_cases(&mains).unwrap().is_empty());
+    std::fs::write(case.join("main.trace"), "").unwrap();
+    let err = multi_trace_cases(&mains).unwrap_err();
+    assert!(
+        err.contains("needs main.trace and main.trace.out together"),
+        "{err}"
+    );
+    std::fs::write(case.join("main.trace.out"), "").unwrap();
+    assert_eq!(multi_trace_cases(&mains).unwrap(), mains);
+    std::fs::remove_file(case.join("main.trace")).unwrap();
+    let err = multi_trace_cases(&mains).unwrap_err();
+    assert!(
+        err.contains("needs main.trace and main.trace.out together"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_case_with_status_3_may_not_hold_a_trace() {
+    let dir = TempDir::new("multi-trace-status3");
+    let case = dir.0.join("a");
+    std::fs::create_dir(&case).unwrap();
+    std::fs::write(case.join("main.gloss"), "").unwrap();
+    std::fs::write(case.join("main.err"), "").unwrap();
+    std::fs::write(case.join("main.status"), "3\n").unwrap();
+    assert_eq!(multi_sweep(&dir.0).unwrap().len(), 1);
+    std::fs::write(case.join("main.trace"), "").unwrap();
+    let err = multi_sweep(&dir.0).unwrap_err();
+    assert!(
+        err.contains("main.trace is ignored by a case with status 3"),
+        "{err}"
+    );
+}
+
+#[test]
 fn every_multi_trace_case_has_its_steps() {
-    for case in multi_trace_cases(&cases()).unwrap() {
+    let with_trace = multi_trace_cases(&cases()).unwrap();
+    assert!(
+        with_trace.len() >= MIN_MULTI_TRACE_CASES,
+        "too few trace cases"
+    );
+    for case in with_trace {
         assert!(
             case.with_extension("steps").is_file(),
             "{case:?} has a main.trace but no main.steps"
@@ -301,8 +354,8 @@ fn every_multi_trace_case_has_its_steps() {
 fn multi_cases_step_as_written() {
     let mut problems = Vec::new();
     for (name, case, checked) in trace_cases() {
-        // A trace case without its golden is the guard's finding, not this test's.
         if !blessing() && !case.with_extension("steps").is_file() {
+            problems.push(format!("{name}/main.steps is missing"));
             continue;
         }
         let trace = std::fs::read_to_string(case.with_extension("trace")).unwrap();
@@ -332,8 +385,8 @@ fn the_tests_status_follows_the_summary() {
     );
 }
 
-/// The cases whose charts must be goldens; `GLOSS_BLESS=1` writes them for these and for any
-/// other case that already holds an `.svg`.
+/// The cases whose charts must be goldens; `GLOSS_BLESS=1` writes the charts of these cases
+/// only. Any other case that already holds an `.svg` is checked against it, not blessed.
 const CHART_CASES: [&str; 3] = ["features_across_files", "deep_paths", "cycle_works"];
 
 /// The least number of cases that hold charts.
@@ -413,15 +466,7 @@ fn multi_cases_hold_charts() {
     let held: Vec<String> = cases()
         .iter()
         .filter(|case| !case_svgs(case.parent().unwrap()).is_empty())
-        .map(|case| {
-            case.parent()
-                .unwrap()
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_string()
-        })
+        .map(|case| case_name(case))
         .collect();
     assert!(
         held.len() >= MIN_MULTI_CHART_CASES,
