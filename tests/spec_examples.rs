@@ -1278,3 +1278,56 @@ fn the_spec_no_longer_says_terminal_is_to_come() {
         assert!(!line.contains("unbuilt"), "{line}");
     }
 }
+
+/// Every message `--target` adds is quoted in the spec in full, and the code still says it (M11a).
+#[test]
+fn the_spec_quotes_the_target_messages() {
+    let cli = include_str!("../src/cli.rs");
+    let target = include_str!("../src/target/mod.rs");
+    let runners = include_str!("../src/target/runners.rs");
+    for (quoted, in_code, code) in [
+        (
+            "`unknown target \"NAME\"; use x86-64-linux, arm64-linux or arm64-macos`",
+            "unknown target \\\"{text}\\\"; use x86-64-linux, arm64-linux or arm64-macos",
+            cli,
+        ),
+        (
+            "`gloss cannot build for arm64 macOS yet`",
+            "gloss cannot build for arm64 macOS yet",
+            target,
+        ),
+        (
+            "`gloss test runs programs for this machine only (arm64 Linux)`",
+            "gloss {command} runs programs for this machine only ({machine})",
+            cli,
+        ),
+        (
+            "`gloss trace runs programs for this machine only (x86-64 Linux)`",
+            "gloss {command} runs programs for this machine only ({machine})",
+            cli,
+        ),
+        (
+            "`--target x86-64-linux|arm64-linux (build, test, trace, explain)`",
+            "--target x86-64-linux|arm64-linux (build, test, trace, explain)",
+            cli,
+        ),
+    ] {
+        assert!(SPEC.contains(quoted), "the spec no longer quotes {quoted}");
+        assert!(
+            code.contains(in_code),
+            "the code no longer says {in_code:?}"
+        );
+    }
+    // The harness's skip line is test tooling, so the design doc and the README quote it.
+    let skip = "run tests skipped for arm64 Linux: no runner (set GLOSS_RUNNER_ARM64)";
+    assert!(runners.contains(skip), "the code no longer says {skip:?}");
+    assert!(
+        DESIGN.contains(&format!("`{skip}`")),
+        "the design lacks {skip:?}"
+    );
+    let readme = include_str!("../README.md");
+    assert!(
+        readme.contains(&format!("`{skip}`")),
+        "the README lacks {skip:?}"
+    );
+}
