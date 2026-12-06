@@ -55,7 +55,8 @@ pub fn code_address() -> u64 {
     CODE_BASE + HEADERS as u64
 }
 
-fn target_address(img: &Image, sym: &Sym) -> Result<u64, String> {
+/// The address of a data symbol in the laid-out executable.
+pub(crate) fn target_address(img: &Image, sym: &Sym) -> Result<u64, String> {
     let missing = || format!("no address for {sym:?}");
     match sym {
         Sym::Text(_) | Sym::Desc(_) => {
