@@ -1232,7 +1232,7 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-12-04-compiler-m9b-step-t
 - **Build, test, explain, format (D92).** `gloss build` makes one executable; run-time failures in another file print `PATH line N: failure K: …`; `gloss test` runs every file's tests with a `PATH:` heading per used file; `gloss explain` writes one listing with paths on headers and lines outside the main file; `gloss format FILE` formats one file. `gloss trace`, `gloss flowchart` and `gloss step` refuse a program in several files until M10b.
 - **Tests.** `tests/multi_cases/` holds 16 programs as folders, run under `irsim` and as real executables; `examples/expenses_split/` is spec §16's sketch made real.
 
-**Pull requests.** 90 commits, each made on its own branch of at most 200 changed lines and 10 files, except accepted overages recorded as rulings (R3, R8, R9, R13, R14, R17: mechanical field and variant additions forced across every match, one new file with its own tests, formatter expansion), landed as one PR rebase-merged so each commit reaches `main` on its own.
+**Pull requests.** 94 commits (counting this entry and its correction), each made on its own branch of at most 200 changed lines and 10 files, except accepted overages recorded as rulings (R3, R8, R9, R13, R14, R17: mechanical field and variant additions forced across every match, one new file with its own tests, formatter expansion), landed as one PR rebase-merged so each commit reaches `main` on its own.
 
 **Deviations from D85 to D96 and section 4.14** (plan rulings P1–P20, ledger rulings R1–R18):
 1. **Keys (D86).** A key is a string, `NAME` in the main file and `PATH/NAME` in any other; names never contain `/`, so the path is everything before the last `/`. Readers see keys only through `shown` (`NAME` or `NAME of PATH`), and program output names a record by its bare name (R15).
@@ -1246,13 +1246,13 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-12-04-compiler-m9b-step-t
 
 **Known limits:**
 - A part of a `use` path swapped for a link between the check and the read is a residual race; it needs write access to the program's folder during the build.
-- Off unix, the main file reached through a link under another name is caught by path only.
+- Off unix, a program file swapped for another after its check is caught only when its size or modification time differs (unix also compares device and inode).
 - Two records named alike in two files print the same name in program output (R15).
 
 **Carried to M10b:** the trace backend and `lower/trace.rs` still index features by bare name; the step engine, the narrator and the flowchart read one file.
 
 **Tests:** new targets `multi_cases` (16 folder programs, `irsim` and real executables, with `gloss test` output) and a folder example in `examples`; the unit tests in `src/` grew from 1735 to 1920 `#[test]` functions. Every existing golden is unchanged.
 
-**Reviews.** The `use` path rules, the loader, per-file scopes and the run-time failure path had an Opus first review; every task had a review, every Important finding was fixed before the next task, and 18 deferred minors were fixed in one wave. The final review (Opus, over the whole milestone) found no Critical or Important issue ("ready"); its ten Minor findings were fixed and re-reviewed, two cosmetic residuals are recorded in the ledger.
+**Reviews.** The `use` path rules, the loader, per-file scopes and the run-time failure path had an Opus first review; every task had a review, every Important finding was fixed before the next task, and 18 deferred minors were fixed in one wave. The final review (Opus, over the whole milestone) found no Critical or Important issue ("ready"); its ten Minor findings were fixed and re-reviewed, and the two residuals the re-review noted (a note check that copied note text, a swap check that ran only on unix) were fixed after it.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-12-05-compiler-m10a-multi-file/progress.md`.
