@@ -1,6 +1,7 @@
 //! Naming the file in a failure line (P16): a line of a file after the main one is packed as
 //! `(index << 20) | line`. A program of several files carries `err_file` (`add_err_file`) and
-//! the messages that call it; a program of one file has neither.
+//! the messages that call it, and a trace build also carries `trace_source` (`add_trace_source`,
+//! the same table written to standard output); a program of one file has none of them.
 
 use super::Backend;
 use super::asm::Asm;

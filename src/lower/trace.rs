@@ -303,14 +303,9 @@ impl Lowerer<'_> {
     /// used one.
     fn table_shown(&self, index: usize) -> String {
         let (unit, table) = self.cx.tables[index];
-        let path = self.cx.units[unit].path.as_deref();
-        match path.filter(|_| unit != 0) {
-            None => table.name.clone(),
-            Some(path) => {
-                let key = format!("{path}/{}", table.name);
-                crate::program::shown(&key, None, self.cx.main)
-            }
-        }
+        let path = self.cx.units[unit].path.as_deref().filter(|_| unit != 0);
+        let key = crate::program::key(path, &table.name);
+        crate::program::shown(&key, None, self.cx.main)
     }
 
     /// The name a trace event gives the root of `target`: a table as `file` events name it, a
