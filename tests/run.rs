@@ -206,17 +206,40 @@ fn a_panic_leaves_the_modes_restored() {
 }
 
 #[test]
+fn the_minimum_gives_way_only_to_the_cases_left_out_for_a_named_reason() {
+    // A root runner skips the permission cases (counted, as at base); QEMU skips the cases
+    // with a memory limit; neither skip may fail the count, and nothing else may.
+    assert_eq!(least_cases(166, 0, 0), 166);
+    assert_eq!(least_cases(166, 5, 0), 161);
+    assert_eq!(least_cases(166, 0, 7), 159);
+    assert_eq!(least_cases(166, 5, 7), 154);
+    assert_eq!(least_cases(3, 5, 7), 0);
+}
+
+#[test]
 fn every_run_case_builds_and_runs_on_every_target() {
     each_target(|target| {
-        let (ran, limit_skipped) = run_cases();
-        // Only the cases whose memory limit the runner ignores (QEMU) may be left out.
-        count_cases("run", target, ran, MIN_CASES - limit_skipped);
+        let counted = run_cases();
+        let least = least_cases(MIN_CASES, counted.limit_skipped, counted.root_skipped);
+        count_cases("run", target, counted.ran, least);
     });
 }
 
-/// Builds and runs every case for the current target; how many ran, and how many were left
-/// out because the runner does not enforce their memory limit.
-fn run_cases() -> (usize, usize) {
+/// The fewest cases a target must have run: `min` less the cases left out because the runner
+/// ignores their memory limit and the permission cases skipped for a root runner.
+fn least_cases(min: usize, limit_skipped: usize, root_skipped: usize) -> usize {
+    min.saturating_sub(limit_skipped + root_skipped)
+}
+
+/// What a pass over the cases did on one target.
+struct Counted {
+    ran: usize,
+    limit_skipped: usize,
+    root_skipped: usize,
+}
+
+/// Builds every case for the current target and runs it when the target has a runner.
+fn run_cases() -> Counted {
     let (mut ran, mut skipped, mut total, mut limit_skipped) = (0, 0, 0, 0);
     let wanted = cases()
         .iter()
@@ -299,13 +322,19 @@ fn run_cases() -> (usize, usize) {
             let _ = writeln!(std::io::stderr(), "PASS {name}: ran with modes {modes:?}");
         }
     }
-    // A permission case ran or was counted.
-    let _ = writeln!(
-        std::io::stderr(),
-        "permission cases: {ran} ran, {skipped} skipped"
-    );
-    assert_eq!(ran + skipped, wanted, "a permission case vanished");
-    (total, limit_skipped)
+    // Without a runner every case is skipped; otherwise a permission case ran or was counted.
+    if runner_for(current_target()).is_some() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "permission cases: {ran} ran, {skipped} skipped"
+        );
+        assert_eq!(ran + skipped, wanted, "a permission case vanished");
+    }
+    Counted {
+        ran: total,
+        limit_skipped,
+        root_skipped: skipped,
+    }
 }
 
 /// A large environment sits above the stack pointer at entry; the limit must still be measured
@@ -323,7 +352,9 @@ fn too_deep_still_fails_cleanly_with_a_huge_environment() {
         let vars: Vec<(&str, String)> = ["BIG1", "BIG2", "BIG3", "BIG4"]
             .map(|k| (k, "x".repeat(60000)))
             .to_vec();
-        let ran = run_env(&dir.0.join("too_deep"), b"", DEADLINE, &vars).expect("a runner");
+        let Some(ran) = run_env(&dir.0.join("too_deep"), b"", DEADLINE, &vars) else {
+            return;
+        };
         let want = (2, Vec::new(), beside(&case, "err").unwrap());
         assert_eq!(ran.unwrap(), want);
     });

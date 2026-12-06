@@ -24,6 +24,20 @@ fn runners_agree_with_runner_and_list_arm64_when_its_variable_is_set() {
     assert_eq!(of(Arm64Linux), run_support::runner_for(Arm64Linux));
 }
 
+/// A suite's build-only checks run for x86-64 Linux even with no runner at all (as at base),
+/// and a target with a runner is visited after it.
+#[test]
+fn x86_64_is_always_visited_so_build_checks_run_without_a_runner() {
+    use gloss::target::TargetName::{Arm64Linux, X86_64Linux};
+    let (x86, arm) = ((X86_64Linux, vec![]), (Arm64Linux, vec!["orb".to_string()]));
+    assert_eq!(run_support::visited(&[]), [X86_64Linux]);
+    assert_eq!(
+        run_support::visited(std::slice::from_ref(&arm)),
+        [X86_64Linux, Arm64Linux]
+    );
+    assert_eq!(run_support::visited(&[x86, arm]), [X86_64Linux, Arm64Linux]);
+}
+
 fn syscall(n: i64, rdi: i64) -> Vec<X> {
     vec![
         X::MovRI(R::Rax, n),

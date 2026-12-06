@@ -59,15 +59,21 @@ pub fn current_target() -> TargetName {
     CURRENT.with(|c| c.get())
 }
 
-/// Runs `body` once for every target with a runner (ruling P15), the `run*` functions of this
-/// thread using that target's runner. A panic is re-raised with the target named first, as
-/// `arm64 Linux: ...`. The skip message is printed when there is no x86-64 runner.
+/// The targets a suite visits: x86-64 Linux always (its build-time checks need no runner, as at
+/// base; its `run*` calls give `None` without one), then every other target with a runner.
+pub fn visited(found: &[(TargetName, Vec<String>)]) -> Vec<TargetName> {
+    let others = found.iter().map(|(t, _)| *t);
+    let mut all = vec![TargetName::X86_64Linux];
+    all.extend(others.filter(|t| *t != TargetName::X86_64Linux));
+    all
+}
+
+/// Runs `body` once for x86-64 Linux and once for every other target with a runner (ruling
+/// P15), the `run*` functions of this thread using that target's runner (they give `None`, after
+/// the skip message, for a target with none: the body then does its build-only checks and
+/// skips the runs). A panic is re-raised with the target named first, as `arm64 Linux: ...`.
 pub fn each_target(mut body: impl FnMut(TargetName)) {
-    let found = runners();
-    if !found.iter().any(|(t, _)| *t == TargetName::X86_64Linux) {
-        skip();
-    }
-    for (target, _) in found {
+    for target in visited(&runners()) {
         CURRENT.with(|c| c.set(target));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(target)));
         CURRENT.with(|c| c.set(TargetName::X86_64Linux));
@@ -86,6 +92,9 @@ pub fn each_target(mut body: impl FnMut(TargetName)) {
 /// Prints how many cases `suite` really ran for `target` (to standard error, past the harness's
 /// capture) and fails when that is fewer than `min`: a runner that runs nothing must not pass.
 pub fn count_cases(suite: &str, target: TargetName, ran: usize, min: usize) {
+    if runner_for(target).is_none() {
+        return; // nothing could run: the skip message has said so
+    }
     let _ = writeln!(
         std::io::stderr(),
         "{suite}: {} ran {ran} cases",
@@ -105,12 +114,22 @@ pub fn build_command(source: &Path) -> Command {
 }
 
 /// Prints the skip message straight to standard error, past the test harness's capture.
+/// Once per test binary: the build-only checks go on, so a skipped run is not repeated per case.
 pub fn skip() {
-    let _ = writeln!(std::io::stderr(), "{SKIP}");
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        let _ = writeln!(std::io::stderr(), "{SKIP}");
+    });
 }
 
-pub const LIMITS_SKIP: &str =
-    "memory-limit run skipped: the runner ignores ulimit -v for x86-64 code (QEMU)";
+/// The message for a memory-limit run left out because that target's runner ignores `ulimit -v`
+/// (QEMU user emulation does); the suites' minimum case counts relax by one for each.
+pub fn limits_skip(target: TargetName) -> String {
+    format!(
+        "memory-limit run skipped for {}: the runner ignores ulimit -v",
+        target.display()
+    )
+}
 
 /// Whether the runner enforces `ulimit -v` on x86-64 programs: `dd` needs a 200 MB buffer,
 /// which a 64 MB limit must refuse. QEMU user emulation ignores the limit, so a program
@@ -221,7 +240,7 @@ fn run_core(
         return None;
     };
     if kib.is_some() && !limits_hold(&prefix) {
-        let _ = writeln!(std::io::stderr(), "{LIMITS_SKIP}");
+        let _ = writeln!(std::io::stderr(), "{}", limits_skip(current_target()));
         return None;
     }
     // OrbStack's `orb` drops the tail of a program's stdout and stderr when the program exits

@@ -139,7 +139,9 @@ fn check(name: &str, pairs: &[(i64, i64)]) {
         let path = dir.0.join("prog");
         std::fs::write(&path, bytes).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let ran = run(&path, b"").expect("a runner");
+        let Some(ran) = run(&path, b"") else {
+            return;
+        };
         let (status, out, err) = ran.unwrap();
         assert_eq!((status, err), (0, Vec::new()));
         assert_eq!(out.len(), want.len());
