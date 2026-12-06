@@ -293,10 +293,10 @@ fn the_tests_status_follows_the_summary() {
 
 /// The cases whose charts must be goldens; `GLOSS_BLESS=1` writes them for these and for any
 /// other case that already holds an `.svg`.
-const CHART_CASES: [&str; 1] = ["cycle_works"];
+const CHART_CASES: [&str; 3] = ["features_across_files", "deep_paths", "cycle_works"];
 
 /// The least number of cases that hold charts.
-const MIN_MULTI_CHART_CASES: usize = 1;
+const MIN_MULTI_CHART_CASES: usize = 3;
 
 /// The charts `gloss flowchart main.gloss` writes for a case, as a path in the case's folder and
 /// the SVG: every feature's chart, then the overview.

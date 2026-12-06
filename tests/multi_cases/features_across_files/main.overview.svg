@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="214" height="344" viewBox="0 0 214 344" font-family="monospace" font-size="15">
+<title>main.gloss: overview</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect width="100%" height="100%" fill="white"/>
+<rect x="16" y="16" width="101" height="76" fill="none" stroke="black"/>
+<text x="24" y="33">main.gloss</text>
+<rect x="32" y="40" width="69" height="36" fill="white" stroke="black"/>
+<text x="44" y="63">start</text>
+<rect x="16" y="108" width="110" height="128" fill="none" stroke="black"/>
+<text x="24" y="125">util/math.gloss</text>
+<rect x="32" y="132" width="69" height="36" fill="white" stroke="black"/>
+<text x="44" y="155">twice</text>
+<rect x="32" y="184" width="78" height="36" fill="white" stroke="black"/>
+<text x="44" y="207">answer</text>
+<rect x="16" y="252" width="101" height="76" fill="none" stroke="black"/>
+<text x="24" y="269">greet.gloss</text>
+<rect x="32" y="276" width="69" height="36" fill="white" stroke="black"/>
+<text x="44" y="299">hello</text>
+<polyline points="101,58 150,58 150,150 101,150" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="101,58 166,58 166,202 110,202" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="101,58 182,58 182,294 101,294" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="110,202 198,202 198,150 101,150" fill="none" stroke="black" marker-end="url(#arrow)"/>
+</svg>
