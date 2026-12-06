@@ -1,16 +1,18 @@
-//! A static ELF64 executable for x86-64 Linux: code, read-only data and a zeroed data segment.
+//! A static ELF64 executable for x86-64 or arm64 Linux: code, read-only data and a zeroed data segment.
 
 use std::collections::HashMap;
 
+use super::Sym;
 use super::x86_64::encode::Fixup;
-use super::x86_64::inst::Sym;
 use crate::ir::Global;
 
 pub const CODE_BASE: u64 = 0x40_0000;
 pub const RODATA_BASE: u64 = 0x1000_0000;
 pub const DATA_BASE: u64 = 0x2000_0000;
 
-const PAGE: u64 = 0x1000;
+pub const EM_X86_64: u16 = 62;
+pub const EM_AARCH64: u16 = 183;
+
 const EHDR_SIZE: usize = 64;
 const PHDR_SIZE: usize = 56;
 const PHDR_COUNT: usize = 4;
@@ -24,6 +26,8 @@ const PF_R: u32 = 4;
 
 /// Everything the writer needs to lay out one executable.
 pub struct Image {
+    pub machine: u16, // `e_machine`: `EM_X86_64` or `EM_AARCH64`
+    pub align: u64,   // segment alignment: 0x1000 on x86-64, 0x10000 on arm64
     pub code: Vec<u8>,
     pub entry: usize,
     pub fixups: Vec<Fixup>,
@@ -42,8 +46,13 @@ struct Segment {
     memsz: u64,
 }
 
-fn align_up(n: u64) -> u64 {
-    n.div_ceil(PAGE) * PAGE
+fn align_up(n: u64, align: u64) -> u64 {
+    n.div_ceil(align) * align
+}
+
+/// The address of the first code byte, just after the headers.
+pub fn code_address() -> u64 {
+    CODE_BASE + HEADERS as u64
 }
 
 fn target_address(img: &Image, sym: &Sym) -> Result<u64, String> {
@@ -90,17 +99,26 @@ fn put(out: &mut Vec<u8>, fields: &[(u64, usize)]) {
     }
 }
 
-fn put_header(out: &mut Vec<u8>, entry: u64) {
+fn put_header(out: &mut Vec<u8>, machine: u16, entry: u64) {
     out.extend_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     let (eh, ph, n) = (EHDR_SIZE as u64, PHDR_SIZE as u64, PHDR_COUNT as u64);
+    let machine = u64::from(machine);
     put(
         out,
-        &[(2, 2), (62, 2), (1, 4), (entry, 8), (eh, 8), (0, 8), (0, 4)],
+        &[
+            (2, 2),
+            (machine, 2),
+            (1, 4),
+            (entry, 8),
+            (eh, 8),
+            (0, 8),
+            (0, 4),
+        ],
     );
     put(out, &[(eh, 2), (ph, 2), (n, 2), (64, 2), (0, 2), (0, 2)]);
 }
 
-fn put_segment(out: &mut Vec<u8>, s: &Segment) {
+fn put_segment(out: &mut Vec<u8>, s: &Segment, align: u64) {
     let (kind, flags) = (u64::from(s.kind), u64::from(s.flags));
     put(
         out,
@@ -112,7 +130,7 @@ fn put_segment(out: &mut Vec<u8>, s: &Segment) {
             (s.vaddr, 8),
         ],
     );
-    put(out, &[(s.filesz, 8), (s.memsz, 8), (PAGE, 8)]);
+    put(out, &[(s.filesz, 8), (s.memsz, 8), (align, 8)]);
 }
 
 fn load(flags: u32, offset: u64, vaddr: u64, filesz: u64, memsz: u64) -> Segment {
@@ -146,8 +164,8 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
             "{rodata_len} bytes of read-only data overlap the data segment"
         ));
     }
-    let rodata_off = align_up(code_end);
-    let data_off = align_up(rodata_off + rodata_len);
+    let rodata_off = align_up(code_end, img.align);
+    let data_off = align_up(rodata_off + rodata_len, img.align);
     let segments = [
         load(PF_R | PF_X, 0, CODE_BASE, code_end, code_end),
         load(PF_R, rodata_off, RODATA_BASE, rodata_len, rodata_len),
@@ -168,9 +186,9 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
         },
     ];
     let mut out = Vec::new();
-    put_header(&mut out, CODE_BASE + HEADERS as u64 + img.entry as u64);
+    put_header(&mut out, img.machine, code_address() + img.entry as u64);
     for s in &segments {
-        put_segment(&mut out, s);
+        put_segment(&mut out, s, img.align);
     }
     out.extend_from_slice(&code);
     out.resize(rodata_off as usize, 0);
