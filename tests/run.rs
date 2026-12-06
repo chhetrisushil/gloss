@@ -14,9 +14,11 @@ mod run_support;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use run_support::{DEADLINE, TempDir, copy_tree, run_case, run_env, runner, runs_as_root};
+use run_support::{
+    DEADLINE, TempDir, build_command, copy_tree, count_cases, current_target, each_target,
+    run_case, run_env, runner_for, runs_as_root,
+};
 
 include!("run_sweep.inc");
 
@@ -204,26 +206,32 @@ fn a_panic_leaves_the_modes_restored() {
 }
 
 #[test]
-fn every_run_case_builds_and_runs() {
-    let (mut ran, mut skipped) = (0, 0);
+fn every_run_case_builds_and_runs_on_every_target() {
+    each_target(|target| {
+        let (ran, limit_skipped) = run_cases();
+        // Only the cases whose memory limit the runner ignores (QEMU) may be left out.
+        count_cases("run", target, ran, MIN_CASES - limit_skipped);
+    });
+}
+
+/// Builds and runs every case for the current target; how many ran, and how many were left
+/// out because the runner does not enforce their memory limit.
+fn run_cases() -> (usize, usize) {
+    let (mut ran, mut skipped, mut total, mut limit_skipped) = (0, 0, 0, 0);
     let wanted = cases()
         .iter()
         .filter(|c| c.with_extension("mode").is_file())
         .count();
     for case in cases() {
         let name = case.file_stem().unwrap().to_str().unwrap();
-        let dir = TempDir::new(&format!("run-{name}"));
+        let dir = TempDir::new(&format!("run-{name}-{}", current_target().flag()));
         let source = dir.0.join(format!("{name}.gloss"));
         std::fs::copy(&case, &source).unwrap();
         // The build reads `<source>.allow`, so it must be in place first.
         if case.with_extension("allow").is_file() {
             std::fs::copy(case.with_extension("allow"), source.with_extension("allow")).unwrap();
         }
-        let built = Command::new(env!("CARGO_BIN_EXE_gloss"))
-            .arg("build")
-            .arg(&source)
-            .output()
-            .unwrap();
+        let built = build_command(&source).output().unwrap();
         assert_eq!(built.status.code(), Some(0), "{name}: {built:?}");
         let kib = beside(&case, "ulimit").map(|k| {
             let text = String::from_utf8(k).unwrap();
@@ -246,7 +254,7 @@ fn every_run_case_builds_and_runs() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let modes = case_modes(&case);
         // Root ignores permission bits, so the program would not fail: skip, visibly.
-        if !modes.is_empty() && runner().is_some_and(|p| runs_as_root(&p)) {
+        if !modes.is_empty() && runner_for(current_target()).is_some_and(|p| runs_as_root(&p)) {
             skipped += 1;
             let _ = writeln!(std::io::stderr(), "SKIP {name}: the runner's user is root");
             continue;
@@ -264,9 +272,12 @@ fn every_run_case_builds_and_runs() {
             .collect();
         // Restored before the folder is read; the guard also restores if the run panics.
         drop(guard);
+        // A case with a memory limit the runner does not enforce gives `None`.
         let Some(result) = result else {
+            limit_skipped += 1;
             continue;
         };
+        total += 1;
         let status = beside(&case, "status")
             .map_or(0, |s| String::from_utf8(s).unwrap().trim().parse().unwrap());
         let want = (
@@ -288,14 +299,13 @@ fn every_run_case_builds_and_runs() {
             let _ = writeln!(std::io::stderr(), "PASS {name}: ran with modes {modes:?}");
         }
     }
-    // Without a runner every case is skipped; otherwise a permission case ran or was counted.
-    if runner().is_some() {
-        let _ = writeln!(
-            std::io::stderr(),
-            "permission cases: {ran} ran, {skipped} skipped"
-        );
-        assert_eq!(ran + skipped, wanted, "a permission case vanished");
-    }
+    // A permission case ran or was counted.
+    let _ = writeln!(
+        std::io::stderr(),
+        "permission cases: {ran} ran, {skipped} skipped"
+    );
+    assert_eq!(ran + skipped, wanted, "a permission case vanished");
+    (total, limit_skipped)
 }
 
 /// A large environment sits above the stack pointer at entry; the limit must still be measured
@@ -303,22 +313,18 @@ fn every_run_case_builds_and_runs() {
 #[test]
 fn too_deep_still_fails_cleanly_with_a_huge_environment() {
     let case = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/run/too_deep.gloss");
-    let dir = TempDir::new("run-big-env");
-    let source = dir.0.join("too_deep.gloss");
-    std::fs::copy(&case, &source).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_gloss"))
-        .arg("build")
-        .arg(&source)
-        .output()
-        .unwrap();
-    assert_eq!(built.status.code(), Some(0), "{built:?}");
-    // Four variables of 60000 bytes: a single string is limited to 128 KiB.
-    let vars: Vec<(&str, String)> = ["BIG1", "BIG2", "BIG3", "BIG4"]
-        .map(|k| (k, "x".repeat(60000)))
-        .to_vec();
-    let Some(ran) = run_env(&dir.0.join("too_deep"), b"", DEADLINE, &vars) else {
-        return;
-    };
-    let want = (2, Vec::new(), beside(&case, "err").unwrap());
-    assert_eq!(ran.unwrap(), want);
+    each_target(|target| {
+        let dir = TempDir::new(&format!("run-big-env-{}", target.flag()));
+        let source = dir.0.join("too_deep.gloss");
+        std::fs::copy(&case, &source).unwrap();
+        let built = build_command(&source).output().unwrap();
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        // Four variables of 60000 bytes: a single string is limited to 128 KiB.
+        let vars: Vec<(&str, String)> = ["BIG1", "BIG2", "BIG3", "BIG4"]
+            .map(|k| (k, "x".repeat(60000)))
+            .to_vec();
+        let ran = run_env(&dir.0.join("too_deep"), b"", DEADLINE, &vars).expect("a runner");
+        let want = (2, Vec::new(), beside(&case, "err").unwrap());
+        assert_eq!(ran.unwrap(), want);
+    });
 }
