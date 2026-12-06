@@ -1318,6 +1318,12 @@ fn the_spec_quotes_the_target_messages() {
             "the code no longer says {in_code:?}"
         );
     }
+    // The machine names in the quoted refusals and the explain header are the real display names.
+    use gloss::target::TargetName;
+    assert_eq!(TargetName::Arm64Linux.display(), "arm64 Linux");
+    assert_eq!(TargetName::X86_64Linux.display(), "x86-64 Linux");
+    assert!(SPEC.contains("`Explain expenses.gloss for arm64 Linux`"));
+    assert!(SPEC.contains("`[x29, #-8]`") && SPEC.contains("`[x29, #16]`"));
     // The harness's skip line is test tooling, so the design doc and the README quote it.
     let skip = "run tests skipped for arm64 Linux: no runner (set GLOSS_RUNNER_ARM64)";
     assert!(runners.contains(skip), "the code no longer says {skip:?}");

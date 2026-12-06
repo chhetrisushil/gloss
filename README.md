@@ -41,7 +41,7 @@ Agents now write most code, and fewer people read it. Gloss aims to make program
 
 ## Status
 
-Milestones 1 to 10b are built: all of v0, and v0.1's nested values (spec §17). The step viewer's two views are built too: the web view (milestone 9a) and the terminal view (milestone 9b). So are programs in several files (milestones 10a and 10b, with trace, charts, an overview chart and step-through across files; see [Programs in several files](#programs-in-several-files)). The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static x86-64 Linux executable. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)), and `gloss step --view web` replays a trace in a web page you can step through, forwards and backwards, and `gloss step --view terminal` does the same in the terminal (see [Step-through](#step-through)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
+Milestones 1 to 10b are built: all of v0, and v0.1's nested values (spec §17). The step viewer's two views are built too: the web view (milestone 9a) and the terminal view (milestone 9b). So are programs in several files (milestones 10a and 10b, with trace, charts, an overview chart and step-through across files; see [Programs in several files](#programs-in-several-files)). The compiler reads a Gloss program, reports every compile error and warning the spec defines, formats source into its one accepted form, and `gloss build` writes a static Linux executable, for x86-64 or, with `--target arm64-linux`, for arm64. Programs can declare tables, and `load` and `save` read and write CSV files, and `clear` empties a table. A program that touches files needs approval at build time (see [Tables and files](#tables-and-files)). Test blocks (`expect`, `input`) are left out of the built program; `gloss test` runs them (see [Tests](#tests)), `gloss trace` runs a program and narrates each step (see [Trace](#trace)), and `gloss explain` prints each source line beside the machine instructions it became (see [Explain](#explain)), and `gloss flowchart` draws each feature as an SVG chart (see [Flowchart](#flowchart)), and `gloss step --view web` replays a trace in a web page you can step through, forwards and backwards, and `gloss step --view terminal` does the same in the terminal (see [Step-through](#step-through)). Lists may hold lists, records may hold lists and other records, and a field may be `T or nothing`, so programs can build linked lists, trees and grids. Every value still behaves as its own copy: the compiler shares a value until something changes it, and frees it when nothing holds it any more, with no difference a program can see.
 
 | Milestone | What it adds | State |
 |---|---|---|
@@ -78,7 +78,7 @@ tar -xzf gloss-v0.1.0-x86_64-unknown-linux-musl.tar.gz
 
 - Rust **1.87 or later** (edition 2024), with `rustfmt` and `clippy`: `rustup component add rustfmt clippy`.
 - No other dependencies. The compiler uses only the Rust standard library.
-- Running the executables Gloss produces needs **x86-64 Linux**. On an Apple Silicon Mac this means an x86-64 Linux machine in [OrbStack](https://orbstack.dev), run under QEMU; see [OrbStack setup](#orbstack-setup-macos). Building the compiler itself works on any platform Rust supports.
+- Running the executables Gloss produces needs **Linux of the program's architecture**: x86-64 Linux, or arm64 Linux for `--target arm64-linux`. On an Apple Silicon Mac this means an x86-64 Linux machine in [OrbStack](https://orbstack.dev), run under QEMU, and an arm64 Linux machine, run natively; see [OrbStack setup](#orbstack-setup-macos). Building the compiler itself works on any platform Rust supports.
 
 ### Build
 
@@ -214,7 +214,7 @@ pass  a cost that is not a number is asked for again
 - Each test runs in its own process, so a failing or crashing test cannot disturb the next one. A test that ends without a result is reported as `ended without a result (status N)`.
 - Never a real file: every table starts empty and counts as cleared, and its file is a pretend file in memory, so `load` and `save` work as in a real run, with no approval and nothing written. `input` queues the answers `ask` gives, and `shown` lists what `show` printed. Output is quiet unless the test fails.
 - The test executable is written to a private folder, run, and deleted. Nothing is written beside the source.
-- **x86-64 Linux only.** A test is run as a real program, so on any other host `gloss test` prints `gloss test runs tests on Linux only` and exits 3, after reporting any compile errors. On a Mac, run it inside the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)). A test that loops forever hangs the run; there is no time limit.
+- **Linux only.** A test is run as a real program, for the host's own target (x86-64 or arm64 Linux), so on any other host `gloss test` prints `gloss test runs tests on Linux only` and exits 3, after reporting any compile errors. On a Linux host asked for the other target with `--target`, it prints `gloss test runs programs for this machine only (arm64 Linux)` (the host's name) and exits 3. On a Mac, run it inside the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)). A test that loops forever hangs the run; there is no time limit.
 
 Every example carries tests; `tests/examples.rs` checks their reports.
 
@@ -244,7 +244,7 @@ line 6: total becomes 150
 - The program's own output is in the story where it happens: shown lines are printed as they are, and a call is `line 6: calling double with n = 21`, then `line 6: double gives 42`, indented as the caller is.
 - The run is also written, one event per line, to `spec_trace.trace` beside the source. Each line is a JSON object (section 10 of the spec has the keys) and is what a viewer will replay.
 - A run-time failure prints its usual message on standard error and exits **2**. A run that starts and then ends any other way prints `the traced run ended without finishing (status N)` and exits 2. The exit statuses are listed under Commands.
-- `gloss trace` asks for approval of the program's files like `build`, and takes `--allow`. It needs x86-64 Linux, and elsewhere prints `gloss trace runs programs on Linux only` and exits 3.
+- `gloss trace` asks for approval of the program's files like `build`, and takes `--allow`. It needs Linux (x86-64 or arm64, the host's own target), and elsewhere prints `gloss trace runs programs on Linux only` and exits 3. On a Linux host asked for the other target it prints `gloss trace runs programs for this machine only (x86-64 Linux)` (the host's name) and exits 3.
 - There is no limit on the number of events: a long loop gives a long story, and Ctrl-C stops it.
 
 ## Explain
@@ -330,7 +330,7 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
 - **Panels.** At every step the page shows the source with the current line marked (a line that is waiting on a call is marked too), the calls (`start` and each open feature, with the line it was called from), the values of the selected call and of the tables, the flowchart of the feature the cursor is in, the condition just checked with its values and its `yes` or `no`, and the program's output so far, with the failure at the end of a run that failed. The step's narration and `step N of M` are above them. Click a call to see its values and its chart.
 - **Controls.** Buttons for first, back, next, over (past a call), out (to the caller), last, a slider, a box to type a step number and press Enter, and play or pause with a speed slider. Play stops at the last step.
 - **Keys.** `n` or `→` next, `b` or `←` back, `o` over, `u` out, `g` first, `G` last, space play or pause, `+` and `-` the speed.
-- **Where it runs.** `gloss step` works on any host, as `explain` and `flowchart` do. `gloss trace` needs x86-64 Linux, so on a Mac run it in the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)), with the x86-64 Linux `gloss` from a [release](#download), then run `gloss step` on the Mac. It asks for no approval, and `--allow` is a usage error.
+- **Where it runs.** `gloss step` works on any host, as `explain` and `flowchart` do. `gloss trace` needs Linux, so on a Mac run it in the OrbStack machine (see [OrbStack setup](#orbstack-setup-macos)), with the Linux `gloss` from a [release](#download) (x86-64) or built for that machine, then run `gloss step` on the Mac. It asks for no approval, and `--allow` is a usage error.
 - **Refusals.** `gloss step` needs `--view terminal` or `--view web`. A compile error is printed as `build` prints it. Every refusal exits **3**. The web view leaves an existing page untouched; the terminal view writes no page. The terminal view adds the last three:
   - `gloss step needs --view terminal or --view web`
   - `unknown view "x"; use --view terminal or --view web`
@@ -359,8 +359,8 @@ Open `spec_trace.step.html` in any browser. It is one self-contained file, with 
 |---|---|---|
 | `gloss build FILE [--allow F]...` | Checks the program, then writes the executable beside the source and prints `Built NAME`. Prints errors and warnings to standard error. | Now |
 | `gloss format FILE` | Rewrites the file into the one accepted form. A file that does not parse is left untouched. Formats only that file, never the files it uses. | Now |
-| `gloss test FILE` | Runs every test block, in the file and every file it uses, and prints each title with `pass` or `fail`, with a heading for each used file. x86-64 Linux only. | Now |
-| `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. x86-64 Linux only. Takes a program of several files. | Now |
+| `gloss test FILE` | Runs every test block, in the file and every file it uses, and prints each title with `pass` or `fail`, with a heading for each used file. Linux only, for the host's own target. | Now |
+| `gloss trace FILE [--allow F]...` | Runs the program, narrates each step in plain words and writes the events to `NAME.trace`. Linux only, for the host's own target. Takes a program of several files. | Now |
 | `gloss explain FILE` | Prints each source line beside the machine instructions it became, then the runtime routines; one listing for a program of several files. Works on any host. | Now |
 | `gloss flowchart FILE` | Writes one SVG flowchart per feature beside the source and prints `Wrote NAME.FEATURE.svg` for each. Works on any host. For a program of several files it writes each file's charts and the overview. | Now |
 | `gloss step FILE --view terminal` | Shows the same steps in the terminal, with keys to step, jump and play. Needs a terminal; works on any host. Takes a program of several files. | Now |
@@ -378,7 +378,7 @@ Run this before every pull request; CI runs the same three steps:
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-- **Run tests** (`tests/run.rs`, `tests/examples.rs` and others) build real programs and run the executables. They use the command in `GLOSS_RUNNER`, split on spaces: `orb -m gloss-amd64` on macOS when `orb` is on the path, nothing (run directly) on x86-64 Linux when it is unset. With no runner they are skipped, and print `run tests skipped: no x86-64 Linux runner (set GLOSS_RUNNER)`. Every case also runs under `irsim`, the test-only IR interpreter, on any host. `irsim` also checks memory: at every exit with status 0 the blocks the program still holds must be exactly the live ones, each with the right count, and any read or write of a freed block fails the run.
+- **Run tests** (`tests/run.rs`, `tests/examples.rs` and others) build real programs and run the executables. They use the command in `GLOSS_RUNNER`, split on spaces: `orb -m gloss-amd64` on macOS when `orb` is on the path, nothing (run directly) on x86-64 Linux when it is unset. With no runner they are skipped, and print `run tests skipped: no x86-64 Linux runner (set GLOSS_RUNNER)`. Each case is also built and run for arm64 Linux when a runner for it exists (`GLOSS_RUNNER_ARM64`; see [OrbStack setup](#orbstack-setup-macos)), against the same expected output. Every case also runs under `irsim`, the test-only IR interpreter, on any host. `irsim` also checks memory: at every exit with status 0 the blocks the program still holds must be exactly the live ones, each with the right count, and any read or write of a freed block fails the run.
 - **Unit tests** sit beside each module (`#[cfg(test)]`) and assert exact diagnostic text, because messages are part of the language design.
 - **`tests/cli.rs`** runs the real `gloss` binary.
 - **Test cases** (`tests/test_cases/*.gloss`, with `.out`, `.err` and `.status`) are programs with test blocks. Each is built with `build_test_executable`, run as a real executable through the runner, and also run under `irsim`; the two must agree. The tests of `gloss test` itself (`src/testrun.rs`, the Linux-only cases of `tests/cli.rs`) need a real x86-64 Linux host; on a Mac, see below.
@@ -438,7 +438,7 @@ Rosetta is turned off because it does not implement `openat2`, which the file co
 | `src/check/` | Names, types, statements, feature results, flow and mutation rules |
 | `src/permissions.rs`, `src/approve.rs` | The permission list, the `.allow` file, and build-time approval |
 | `src/ir/`, `src/lower/`, `src/runtime/` | The Gloss IR, lowering from the checked program, and the runtime written in IR |
-| `src/target/` | The x86-64 backend, encoder, static ELF writer and Linux system calls |
+| `src/target/` | The x86-64 and arm64 backends, encoders, static ELF writer and Linux system calls |
 | `src/irsim/` | Test-only IR interpreter, with the heap check |
 | `src/explain/` | `gloss explain`: the listing printer, comments and failure headers |
 | `src/trace/` | `gloss trace`: reading the traced executable's events and narrating them |
