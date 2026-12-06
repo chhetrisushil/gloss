@@ -127,13 +127,9 @@ impl Folder for StdFolder {
         if !meta.is_file() {
             return Err(not_regular());
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (meta.dev(), meta.ino()) != (entry.dev(), entry.ino()) {
-                let changed = "it changed while it was being read";
-                return Err(FolderError::Unreadable(changed.to_string()));
-            }
+        if !same_entry(&meta, &entry) {
+            let changed = "it changed while it was being read";
+            return Err(FolderError::Unreadable(changed.to_string()));
         }
         let mut bytes = Vec::new();
         file.take(MAX_BYTES + 1)
@@ -149,6 +145,21 @@ impl Folder for StdFolder {
 
     fn identity(&self, path: &str) -> Option<PathBuf> {
         self.locate(path).ok().map(|(here, _)| here)
+    }
+}
+
+/// Whether an open file's metadata and a path's entry are the same file: the same size and
+/// modification time everywhere, and on unix also the same device and inode.
+fn same_entry(open: &std::fs::Metadata, entry: &std::fs::Metadata) -> bool {
+    let portable = open.len() == entry.len() && open.modified().ok() == entry.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        portable && (open.dev(), open.ino()) == (entry.dev(), entry.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        portable
     }
 }
 
@@ -249,6 +260,18 @@ mod tests {
             Err(FolderError::Spelling("Sub/Deep.gloss".to_string()))
         );
         assert_eq!(folder.read("Reports.gloss"), Ok("x\n".to_string()));
+    }
+
+    #[test]
+    fn same_entry_tells_one_file_from_another() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("a.gloss"), "a\n").unwrap();
+        std::fs::write(dir.join("b.gloss"), "bb\n").unwrap();
+        let a = std::fs::symlink_metadata(dir.join("a.gloss")).unwrap();
+        let open = std::fs::File::open(dir.join("a.gloss")).unwrap();
+        let b = std::fs::symlink_metadata(dir.join("b.gloss")).unwrap();
+        assert!(same_entry(&open.metadata().unwrap(), &a));
+        assert!(!same_entry(&b, &a));
     }
 
     #[cfg(unix)]
