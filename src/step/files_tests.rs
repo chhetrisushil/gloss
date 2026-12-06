@@ -53,6 +53,33 @@ fn a_used_files_line_must_fit_that_file() {
 }
 
 #[test]
+fn step_data_lists_used_files_only_when_there_are_some() {
+    let t = timeline(&[ENTER, &show(2, "greet.gloss"), LEAVE]).unwrap();
+    let data = t.data_json();
+    assert!(data.contains(
+        r#""files":[{"path":"greet.gloss","source":["feature hello","  show \"hi\""]}]"#
+    ));
+    assert!(data.contains(r#"{"name":"hello of greet.gloss","line":1,"unit":1}"#));
+    assert!(data.contains(r#"{"name":"start","line":3}"#));
+    let (_, one) = crate::check_program("feature start\n  show 1\n");
+    let one = one.unwrap().timeline("").unwrap().data_json();
+    assert!(!one.contains("files") && !one.contains("unit"));
+}
+
+#[test]
+fn steps_dump_names_a_used_files_lines() {
+    let t = timeline(&[ENTER, &show(2, "greet.gloss"), LEAVE]).unwrap();
+    let dump = t.steps_dump();
+    let heads: Vec<&str> = dump.lines().filter(|l| l.starts_with("step ")).collect();
+    assert!(heads[0].starts_with("step 1 depth 0 line 4:"), "{heads:?}");
+    assert!(
+        heads[1].starts_with("step 2 depth 1 greet.gloss line 2:"),
+        "{heads:?}"
+    );
+    assert!(heads[2].starts_with("step 3 depth 0 line 4:"), "{heads:?}");
+}
+
+#[test]
 fn a_source_the_program_does_not_have_is_refused() {
     let e = timeline(&[ENTER, &show(2, "other.gloss")]).unwrap_err();
     assert_eq!((e.line, e.kind), (2, ErrorKind::NoFit));

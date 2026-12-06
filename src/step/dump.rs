@@ -108,7 +108,11 @@ impl Timeline {
     pub fn steps_dump(&self) -> String {
         let mut out = format!("steps {}\n", self.steps.len());
         for (i, s) in self.steps.iter().enumerate() {
-            let head = format!("step {} depth {} line {}", i + 1, s.depth, s.line);
+            let file = match s.unit {
+                0 => String::new(),
+                u => format!("{} ", self.used[u - 1].0),
+            };
+            let head = format!("step {} depth {} {file}line {}", i + 1, s.depth, s.line);
             out.push_str(&format!("{head}: {}\n", quoted(&s.caption)));
             for c in &s.changes {
                 out.push_str(&format!("  {}\n", change(c)));
@@ -127,6 +131,7 @@ mod tests {
         let step = Step {
             caption: caption.into(),
             line: 3,
+            unit: 0,
             depth: 1,
             changes,
         };

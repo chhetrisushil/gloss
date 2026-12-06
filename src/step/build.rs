@@ -479,6 +479,7 @@ impl Builder<'_> {
         Ok(Step {
             caption,
             line,
+            unit: self.unit,
             depth,
             changes,
         })
