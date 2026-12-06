@@ -56,6 +56,54 @@ fn the_output_starts_with_the_function_label() {
 }
 
 #[test]
+fn slots_have_frame_addresses_and_far_ones_go_through_x16() {
+    assert_eq!(one(Inst::LoadSlot(RA, 2)), ["ldur x0, [x29, #-16]"]);
+    assert_eq!(one(Inst::StoreSlot(1, RB)), ["stur x1, [x29, #-8]"]);
+    let far = func(0, 40, vec![Inst::LoadSlot(RA, 40), Inst::StoreSlot(33, RB)]);
+    assert_eq!(
+        lines(&far),
+        [
+            "mov x16, #0x140",
+            "sub x16, x29, x16",
+            "ldr x0, [x16]",
+            "mov x16, #0x108",
+            "sub x16, x29, x16",
+            "str x1, [x16]",
+        ]
+    );
+    assert_eq!(
+        lines(&func(0, 32, vec![Inst::LoadSlot(RA, 32)])),
+        ["ldur x0, [x29, #-256]"]
+    );
+}
+
+#[test]
+fn inputs_are_sixteen_bytes_apart_above_the_saved_registers() {
+    for (params, k, offset) in [(1, 1, 16), (2, 1, 32), (2, 2, 16), (3, 1, 48), (3, 3, 16)] {
+        let f = func(params, 0, vec![Inst::LoadArg(RA, k)]);
+        assert_eq!(lines(&f), [format!("ldr x0, [x29, #{offset}]")]);
+    }
+    let far = func(2100, 0, vec![Inst::LoadArg(RB, 1)]);
+    assert_eq!(
+        lines(&far),
+        ["mov x16, #0x8340", "add x16, x29, x16", "ldr x1, [x16]"]
+    );
+}
+
+#[test]
+fn bad_slots_and_arguments_are_refused() {
+    let err = |f: &Function| lower_function(f, &known()).unwrap_err();
+    let f = func(1, 2, vec![Inst::LoadSlot(RA, 0)]);
+    assert_eq!(err(&f), "slot 0 is outside 1..=2 in f");
+    let f = func(1, 2, vec![Inst::StoreSlot(3, RA)]);
+    assert_eq!(err(&f), "slot 3 is outside 1..=2 in f");
+    let f = func(1, 2, vec![Inst::LoadArg(RA, 2)]);
+    assert_eq!(err(&f), "argument 2 is outside 1..=1 in f");
+    let f = func(1, 2, vec![Inst::LoadArg(RA, 0)]);
+    assert_eq!(err(&f), "argument 0 is outside 1..=1 in f");
+}
+
+#[test]
 fn constants_use_the_shortest_wide_move_sequence() {
     assert_eq!(one(Inst::Const(RA, 0)), ["mov x0, #0x0"]);
     assert_eq!(one(Inst::Const(RA, 1)), ["mov x0, #0x1"]);

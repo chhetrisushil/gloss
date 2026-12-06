@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 
-use super::inst::{A, R};
+use super::inst::{A, R, scaled_word_offset};
 use crate::ir::{Function, Inst, Reg};
 
+const FP: R = R::X(29);
 /// The scratch register for a far offset or a large immediate.
 const FAR: R = R::X(16);
 
@@ -27,6 +28,46 @@ fn reg(r: Reg) -> R {
         Reg::A => R::X(0),
         Reg::B => R::X(1),
     }
+}
+
+/// Whether a 64-bit load or store can name `offset` directly (scaled or unscaled form).
+fn word_reach(offset: i32) -> bool {
+    scaled_word_offset(offset) || (-256..=255).contains(&offset)
+}
+
+/// The base and offset a word access at `base + offset` uses: as given when it fits, else
+/// `x16` holds the address and the offset is 0.
+fn word_at(base: R, offset: i64, out: &mut Vec<A>) -> (R, i32) {
+    match i32::try_from(offset) {
+        Ok(o) if word_reach(o) => return (base, o),
+        _ => {}
+    }
+    constant(FAR, offset.unsigned_abs() as i64, out);
+    out.push(if offset < 0 {
+        A::Sub(FAR, base, FAR)
+    } else {
+        A::Add(FAR, base, FAR)
+    });
+    (FAR, 0)
+}
+
+/// Slot `k`, which must be in `1..=f.slots`, so the saved `b` word is never aliased.
+fn slot(f: &Function, k: u32, out: &mut Vec<A>) -> Result<(R, i32), String> {
+    if !(1..=f.slots).contains(&k) {
+        return Err(format!("slot {k} is outside 1..={} in {}", f.slots, f.name));
+    }
+    Ok(word_at(FP, -8 * i64::from(k), out))
+}
+
+/// Argument `k` of the function, which must be in `1..=f.params`.
+fn arg(f: &Function, k: u32, out: &mut Vec<A>) -> Result<(R, i32), String> {
+    if !(1..=f.params).contains(&k) {
+        return Err(format!(
+            "argument {k} is outside 1..={} in {}",
+            f.params, f.name
+        ));
+    }
+    Ok(word_at(FP, 16 + 16 * i64::from(f.params - k), out))
 }
 
 /// `d = v` as the shortest of `movz`, `movn`, or either followed by `movk`s (ruling P8).
@@ -77,12 +118,24 @@ fn adjust_sp(n: u64, up: bool, out: &mut Vec<A>) {
 }
 
 fn inst_a(
-    _f: &Function,
+    f: &Function,
     params: &HashMap<String, u32>,
     inst: &Inst,
     out: &mut Vec<A>,
 ) -> Result<(), String> {
     match inst {
+        Inst::LoadSlot(r, k) => {
+            let (b, o) = slot(f, *k, out)?;
+            out.push(A::Ldr(reg(*r), b, o));
+        }
+        Inst::StoreSlot(k, r) => {
+            let (b, o) = slot(f, *k, out)?;
+            out.push(A::Str(reg(*r), b, o));
+        }
+        Inst::LoadArg(r, k) => {
+            let (b, o) = arg(f, *k, out)?;
+            out.push(A::Ldr(reg(*r), b, o));
+        }
         Inst::Const(r, v) => constant(reg(*r), *v, out),
         Inst::Call(name) => {
             let Some(p) = params.get(name) else {
