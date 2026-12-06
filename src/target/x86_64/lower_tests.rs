@@ -93,6 +93,27 @@ fn moves() {
 }
 
 #[test]
+fn a_pushed_word_lowers_as_the_stack_pointer_plus_eight_per_push() {
+    let old = |r, k: i32| {
+        let mut body = vec![Inst::StackPointer(r)];
+        if k > 0 {
+            body.push(Inst::AddImm(r, 8 * k));
+        }
+        lines(&func(0, 0, body))
+    };
+    for r in [A, B] {
+        for k in [0, 1, 2, 7] {
+            let new = lines(&func(0, 0, vec![Inst::PushedWord(r, k as u32)]));
+            assert_eq!(new, old(r, k), "{r:?} {k}");
+        }
+    }
+    assert_eq!(
+        lines(&func(0, 0, vec![Inst::PushedWord(A, 1)])),
+        ["mov rax, rsp", "add rax, 8"]
+    );
+}
+
+#[test]
 fn memory() {
     assert_eq!(one(Inst::StackPointer(A)), ["mov rax, rsp"]);
     assert_eq!(

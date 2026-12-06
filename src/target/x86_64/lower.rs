@@ -108,6 +108,14 @@ fn inst_x(
             out.push(X::Lea(reg(*r), Mem::Rip(sym)));
         }
         Inst::StackPointer(r) => out.push(X::MovRR(reg(*r), R::Rsp)),
+        Inst::PushedWord(r, k) => {
+            out.push(X::MovRR(reg(*r), R::Rsp));
+            if *k > 0 {
+                let offset = i32::try_from(8 * u64::from(*k))
+                    .map_err(|_| format!("pushed word {k} is out of reach"))?;
+                out.push(X::AluI(AluOp::Add, reg(*r), offset));
+            }
+        }
         Inst::Load { to, base, offset } => {
             out.push(X::MovRM(reg(*to), Mem::Base(reg(*base), *offset)));
         }

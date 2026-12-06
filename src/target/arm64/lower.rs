@@ -27,17 +27,8 @@ pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec
         address(R::X(10), Sym::Global(Global::EntrySp), &mut out);
         out.push(A::Str(R::X(9), R::X(10), 0));
     }
-    let mut previous: Option<&Inst> = None;
     for inst in &f.body {
-        match (previous, inst) {
-            // The IR names the word `n / 8` above the stack pointer as `sp + n`; a push takes
-            // 16 bytes here, so the offset doubles. The runtime's `emit_byte` is the user.
-            (Some(Inst::StackPointer(s)), Inst::AddImm(r, n)) if s == r && *n > 0 => {
-                add_imm(reg(*r), n.saturating_mul(2), &mut out);
-            }
-            _ => inst_a(f, params, inst, &mut out)?,
-        }
-        previous = Some(inst);
+        inst_a(f, params, inst, &mut out)?;
     }
     Ok(out)
 }
@@ -229,6 +220,15 @@ fn inst_a(
         }
         Inst::Enter(n) => enter(f, *n, out)?,
         Inst::StackPointer(r) => out.push(A::MovSp(reg(*r), R::Sp)),
+        // A push takes 16 bytes here.
+        Inst::PushedWord(r, k) => {
+            out.push(A::MovSp(reg(*r), R::Sp));
+            if *k > 0 {
+                let bytes = i32::try_from(16 * u64::from(*k))
+                    .map_err(|_| format!("pushed word {k} is out of reach"))?;
+                add_imm(reg(*r), bytes, out);
+            }
+        }
         Inst::AddressOf(r, d) => {
             let sym = match d {
                 Data::Text(n) => Sym::Text(*n),
