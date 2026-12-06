@@ -4,7 +4,7 @@ use super::encode::encode;
 use super::inst::{A, R, text};
 use super::lower::lower_function;
 use crate::ir::Reg::{A as RA, B as RB};
-use crate::ir::{Data, Function, Global, Inst, Reg};
+use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Reg, Shift};
 
 fn func(params: u32, slots: u32, body: Vec<Inst>) -> Function {
     Function {
@@ -336,6 +336,93 @@ fn byte_loads_and_stores() {
         from: RA,
     };
     assert_eq!(one(sb), ["strb w0, [x1]"]);
+}
+
+#[test]
+fn integer_operations() {
+    let ops = [
+        (IntOp::Add, "add x0, x0, x1"),
+        (IntOp::Sub, "sub x0, x0, x1"),
+        (IntOp::And, "and x0, x0, x1"),
+        (IntOp::Or, "orr x0, x0, x1"),
+        (IntOp::Mul, "mul x0, x0, x1"),
+        (IntOp::Div, "sdiv x0, x0, x1"),
+    ];
+    for (op, expected) in ops {
+        assert_eq!(one(Inst::Int(op)), [expected]);
+    }
+    assert_eq!(
+        one(Inst::Int(IntOp::Rem)),
+        ["sdiv x9, x0, x1", "msub x0, x9, x1, x0"]
+    );
+}
+
+#[test]
+fn immediates_and_shifts() {
+    assert_eq!(one(Inst::AddImm(RA, 5)), ["add x0, x0, #0x5"]);
+    assert_eq!(one(Inst::AddImm(RB, -5)), ["sub x1, x1, #0x5"]);
+    assert_eq!(one(Inst::AddImm(RA, 4095)), ["add x0, x0, #0xfff"]);
+    assert_eq!(one(Inst::AddImm(RA, -4095)), ["sub x0, x0, #0xfff"]);
+    assert_eq!(
+        one(Inst::AddImm(RA, 4096)),
+        ["mov x16, #0x1000", "add x0, x0, x16"]
+    );
+    assert_eq!(
+        one(Inst::AddImm(RB, -4096)),
+        ["mov x16, #0x1000", "sub x1, x1, x16"]
+    );
+    assert_eq!(
+        one(Inst::AddImm(RA, i32::MIN)),
+        ["mov x16, #0x80000000", "sub x0, x0, x16"]
+    );
+    assert_eq!(one(Inst::Shift(Shift::Left, 3)), ["lsl x0, x0, #3"]);
+    assert_eq!(one(Inst::Shift(Shift::Right, 63)), ["asr x0, x0, #63"]);
+    assert_eq!(one(Inst::Shift(Shift::RightLogical, 1)), ["lsr x0, x0, #1"]);
+}
+
+#[test]
+fn comparisons_jump_and_set_for_every_condition() {
+    assert_eq!(one(Inst::Compare), ["cmp x0, x1"]);
+    let conds = [
+        (Cond::Eq, "eq"),
+        (Cond::Ne, "ne"),
+        (Cond::Lt, "lt"),
+        (Cond::Le, "le"),
+        (Cond::Gt, "gt"),
+        (Cond::Ge, "ge"),
+    ];
+    for (c, name) in conds {
+        assert_eq!(
+            one(Inst::JumpIf(c, Label(1))),
+            [format!("b.{name} Lf_1")],
+            "{name}"
+        );
+        assert_eq!(one(Inst::SetIf(c)), [format!("cset x0, {name}")], "{name}");
+    }
+    assert_eq!(one(Inst::Jump(Label(2))), ["b Lf_2"]);
+    let f = func(0, 0, vec![Inst::Mark(Label(2)), Inst::Jump(Label(2))]);
+    assert_eq!(lines(&f), ["Lf_2:", "b Lf_2"]);
+}
+
+#[test]
+fn a_stack_check_compares_against_the_limit() {
+    let check = |bytes| Inst::StackCheck {
+        bytes,
+        fail: Label(3),
+    };
+    let tail = [
+        "adrp x10, stack_limit",
+        "add x10, x10, :lo12:stack_limit",
+        "ldr x10, [x10]",
+        "cmp x9, x10",
+        "b.cc Lf_3",
+    ];
+    let mut near = vec!["sub x9, sp, #0x40"];
+    near.extend(tail);
+    assert_eq!(one(check(64)), near);
+    let mut far = vec!["mov x16, #0x1388", "sub x9, sp, x16"];
+    far.extend(tail);
+    assert_eq!(one(check(5000)), far);
 }
 
 #[test]
