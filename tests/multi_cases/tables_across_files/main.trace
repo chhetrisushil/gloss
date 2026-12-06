@@ -11,7 +11,7 @@
 {"line":5,"event":"show","text":"Bo"}
 {"line":6,"event":"enter","feature":"enroll of data/people.gloss","inputs":{"who":{"text":"Cy"},"years":{"number":"70"}}}
 {"line":17,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":2,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}}
-{"line":18,"source":"data/people.gloss","event":"set","name":"people","item":3,"to":{"record":"Person","fields":{"name":{"text":"Cy"},"age":{"number":"70"}}}}
+{"line":18,"source":"data/people.gloss","event":"set","name":"people of data/people.gloss","item":3,"to":{"record":"Person","fields":{"name":{"text":"Cy"},"age":{"number":"70"}}}}
 {"line":6,"event":"leave","feature":"enroll of data/people.gloss","result":{"number":"3"}}
 {"line":6,"event":"set","name":"n","to":{"number":"3"}}
 {"line":7,"event":"show","text":"3"}

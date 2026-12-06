@@ -11,7 +11,7 @@ line 4: before is "Bo"
 Bo
 line 6: calling enroll of data/people.gloss with who = "Cy", years = 70
   data/people.gloss line 17: loaded people of data/people.gloss from people.csv (2 rows)
-  data/people.gloss line 18: Person with name "Cy", age 70 is appended to people (now 3 items)
+  data/people.gloss line 18: Person with name "Cy", age 70 is appended to people of data/people.gloss (now 3 items)
 line 6: enroll of data/people.gloss gives 3
 line 6: n is 3
 3
