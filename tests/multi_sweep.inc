@@ -6,7 +6,7 @@
 const MIN_MULTI_CASES: usize = 16;
 
 /// The least number of cases that hold a `main.trace` (and its narration, `main.trace.out`).
-const MIN_MULTI_TRACE_CASES: usize = 4;
+const MIN_MULTI_TRACE_CASES: usize = 5;
 
 /// The files a case folder may hold at its top level besides the program's own files.
 const CASE_FILES: [&str; 12] = [
