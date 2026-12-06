@@ -706,3 +706,55 @@ fn a_selected_caller_after_a_leave_lights_nothing() {
     let to = "selected === frames.length - 1 ? [cur[0], cur[1], 0] : null";
     view_fails("call_recursion", from, to, "chart of frame");
 }
+
+/// The page of the several-file case `features_across_files`, with its data.
+fn multi_page() -> (String, String) {
+    let dir = root().join("tests/multi_cases/features_across_files");
+    let text = std::fs::read_to_string(dir.join("main.gloss")).unwrap();
+    let trace = std::fs::read_to_string(dir.join("main.trace")).unwrap();
+    let folder = gloss::program::folder::StdFolder::new(&dir);
+    let checked = gloss::check_files("main.gloss", &text, &folder).1.unwrap();
+    let t = checked.timeline(&trace).unwrap();
+    (checked.step_page("main.gloss", &t), t.data_json())
+}
+
+#[test]
+fn page_embeds_every_files_source_and_charts() {
+    let (page, data) = multi_page();
+    assert!(
+        data.contains("\"files\":[{\"path\":\"util/math.gloss\""),
+        "{data}"
+    );
+    assert!(
+        data.contains("{\"path\":\"greet.gloss\",\"source\":[\"feature hello\""),
+        "{data}"
+    );
+    assert!(page.contains(&data));
+    for feature in [
+        "start",
+        "hello of greet.gloss",
+        "twice of util/math.gloss",
+        "answer of util/math.gloss",
+    ] {
+        let tag = format!("<div class=\"chart\" data-feature=\"{feature}\">");
+        assert_eq!(page.matches(&tag).count(), 1, "{feature}");
+    }
+    assert!(
+        page.contains("<title>greet.gloss: feature hello</title>"),
+        "used chart title"
+    );
+}
+
+#[test]
+fn marker_ids_are_unique_across_files() {
+    let (page, _) = multi_page();
+    let mut ids: Vec<&str> = page
+        .split("<marker id=\"")
+        .skip(1)
+        .map(|r| &r[..r.find('"').unwrap()])
+        .collect();
+    assert_eq!(ids.len(), 4, "one marker per chart: {ids:?}");
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 4, "{ids:?}");
+}
