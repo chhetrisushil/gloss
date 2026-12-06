@@ -1,7 +1,7 @@
 # Gloss v0 compiler - design spec
 
 - **Date:** 2026-11-22
-- **Status:** built (milestones 1 to 10a, section 6); milestone 10b, trace, flowchart and step across files, designed (section 4.14)
+- **Status:** built (milestones 1 to 10b, section 6)
 - **Context:** Implements the language defined in `spec/v0.md` (the *language spec*). This document decides *how* the compiler is built. Where the two disagree about the language, the language spec wins. Where they disagree about the implementation, this document wins.
 - **Plans:** `docs/plans/2026-11-22-compiler-m1-front-end.md` (milestone 1). Milestone 2: `docs/plans/2026-11-23-compiler-m2-codegen.md`. Milestone 3: `docs/plans/2026-11-24-compiler-m3-tables-files.md`. Milestone 4: `docs/plans/2026-11-24-compiler-m4-tests.md`. Later milestones get their own plans.
 
@@ -1258,3 +1258,31 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-12-04-compiler-m9b-step-t
 **Reviews.** The `use` path rules, the loader, per-file scopes and the run-time failure path had an Opus first review; every task had a review, every Important finding was fixed before the next task, and 18 deferred minors were fixed in one wave. The final review (Opus, over the whole milestone) found no Critical or Important issue ("ready"); its ten Minor findings were fixed and re-reviewed, and the two residuals the re-review noted (a note check that copied note text, a swap check that ran only on unix) were fixed after it.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-12-05-compiler-m10a-multi-file/progress.md`.
+
+### Milestone 10b (programs in several files: trace, flowchart with the overview, step), finished 2026-12-06
+
+**What shipped:**
+- **Trace (D94, D97).** `gloss trace MAIN` runs a program in several files. An event whose line is in a used file has `"source":"PATH"` right after `"line"`; main-file events are unchanged. A feature in `enter` and `leave`, a table in `file` events, and the root `name` of a `set` event on a table are `NAME of PATH` for a used file's item; a `set` event's `target` keeps the statement's spelling. The runtime-written `fail` and `ask` events split the packed `(unit << 20) | line` constant and write the path from a table only a multi-file trace module holds (`trace_source`). Narration prefixes `PATH line N:`, failures included.
+- **Flowchart (D94).** Each file's charts are written beside it (`billing/reports.print_invoice.svg`, title `billing/reports.gloss: feature print_invoice`), main file first, then load order. A bare `NAME of FILE` call gets call bars.
+- **Overview (D95, D98).** `MAIN.overview.svg` (or `MAIN.overview-of-files.svg` when the main file has a feature named `overview`), title `NAME: overview`: a frame per file (main first) sized to its label and boxes, a box per feature, an arrow per calling pair on its own lane right of the widest frame, arrivals into one callee 6 pixels apart. A single-file program gets none; the step viewer does not show it.
+- **Step (D94).** `gloss step` takes a program in several files, refuses a trace older than any file, checks each event's line against its own file and its file against the running feature's. Both views show the file of the cursor's line (the running feature's file, or at a leave step the caller's), titled `source PATH` / `Source PATH`; the web page embeds every file's lines and charts.
+- **Tests.** `tests/multi_cases/` cases gained `main.trace`, `main.trace.out`, `main.steps` and chart and overview goldens, run on any host (irsim and the narrator) and as real executables on Linux; two new cases (`tables_same_name`, `set_targets`); screen goldens of the source panel changing file; a node check of the web view over real multi-file step data.
+
+**Pull requests.** 50 commits, each made on its own branch of at most 200 changed lines and 10 files except one accepted overage (R8: a 248-line branch whose `main.steps` golden alone is 232 lines), landed as one PR rebase-merged so each commit reaches `main` on its own.
+
+**Deviations from D94 to D98 and section 4.14** (plan rulings Q1–Q16, ledger rulings R1–R11):
+1. **The trace key (D94, D97).** `source`, not `file`, because `file` events already use `"file"` for the CSV name.
+2. **Names in events (R4).** The root `name` of a `set` event on a used file's table is `NAME of PATH`, like `file` events, so two files' tables never share a name in the step model; `target` keeps the statement's own spelling and the step engine reads it in the event's own file (R10).
+3. **Which file a view shows (R6, R7).** The file of the cursor's line: the running feature's file, except at a leave step, where the line is the caller's. Steps carry their unit (`"u"` in the step data only when it is not the main file).
+4. **The overview's layout (Q10, D95).** It shares the flowchart's box size, font, colours and arrow marker but not its row router: a call graph across files has back edges and cycles that a top-to-bottom flow does not.
+5. **Refusals (R5).** `gloss step` refuses an event whose file differs from the running feature's: `F is in X but the event is in Y`.
+
+**Known limits:**
+- At 80 columns a long chart title in the terminal view is cut with an ellipsis and can lose `(follow)`, as for one file (R9 kept the single-file cut unchanged).
+- The overview draws one arrow per calling pair however many calls; it shows no counts.
+
+**Tests:** `multi_cases` grew to 18 folder programs with trace, narration, step and chart goldens; the unit tests in `src/` grew from 1921 to 1975 `#[test]` functions. Every golden from before M10b is unchanged.
+
+**Reviews.** Every task had a review; the runtime change (task 2) and the step engine (task 11) had an Opus first review, which found the table-name defect fixed by R4. 42 deferred minors were fixed in one wave. The final review (Opus, over the whole milestone) found three Important issues (two step refusals of valid traces, overview labels outside their frames, a single-file title change from the wave); they and every remaining minor were fixed and re-reviewed.
+
+The milestone ledger is kept in `~/.gloss/ledgers/2026-12-06-compiler-m10b-multi-file-views/progress.md`.
