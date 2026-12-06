@@ -111,7 +111,11 @@ impl Lowerer<'_> {
     /// Writes `{"line":L,"event":"kind"`.
     pub fn ev_open(&mut self, line: u32, kind: &str) {
         let kind = json_escape_host(kind);
-        self.ev_raw(&format!("{{\"line\":{line},\"event\":\"{kind}\""));
+        let source = match &self.cx.units[self.cx.unit].path {
+            Some(path) if self.cx.unit != 0 => format!(",\"source\":\"{path}\""),
+            _ => String::new(),
+        };
+        self.ev_raw(&format!("{{\"line\":{line}{source},\"event\":\"{kind}\""));
     }
 
     /// Writes `,"key":`.
@@ -322,6 +326,18 @@ impl Lowerer<'_> {
         });
         self.ev_open(self.line, "file");
         self.ev_key("table");
+        let name = if unit == 0 {
+            name
+        } else {
+            crate::program::shown(
+                &format!(
+                    "{}/{name}",
+                    self.cx.units[unit].path.as_deref().unwrap_or("")
+                ),
+                None,
+                self.cx.main,
+            )
+        };
         self.ev_fixed_text(&name);
         self.ev_key("file");
         self.ev_fixed_text(&path);
@@ -494,11 +510,12 @@ impl Lowerer<'_> {
 
     /// Writes the `enter` event of a call of `feature` whose input values are in the slots
     /// `held`, then pushes them for the call.
-    pub(super) fn enter_event(&mut self, feature: &str, held: &[u32]) {
-        let names = self.types.features[feature].inputs.clone();
+    pub(super) fn enter_event(&mut self, key: &str, held: &[u32]) {
+        let names = self.types.features[key].inputs.clone();
+        let shown = crate::program::shown(key, None, self.cx.main);
         self.ev_open(self.line, "enter");
         self.ev_key("feature");
-        self.ev_fixed_text(feature);
+        self.ev_fixed_text(&shown);
         self.ev_raw(",\"inputs\":{");
         for (i, ((name, ty), slot)) in names.iter().zip(held).enumerate() {
             let comma = if i == 0 { "" } else { "," };
@@ -515,15 +532,16 @@ impl Lowerer<'_> {
 
     /// Writes the `leave` event of a call of `feature` that returned, its result in `a`
     /// (left there; the event has no `result` when the feature gives nothing).
-    pub(super) fn leave_event(&mut self, feature: &str) {
-        let ty = self.types.features[feature].result.clone();
+    pub(super) fn leave_event(&mut self, key: &str) {
+        let ty = self.types.features[key].result.clone();
+        let shown = crate::program::shown(key, None, self.cx.main);
         let slot = (ty != Ty::NoValue).then(|| self.new_temp());
         if let Some(slot) = slot {
             self.emit(Inst::StoreSlot(slot, Reg::A));
         }
         self.ev_open(self.line, "leave");
         self.ev_key("feature");
-        self.ev_fixed_text(feature);
+        self.ev_fixed_text(&shown);
         if let Some(slot) = slot {
             self.ev_key("result");
             self.ev_value_from_slot(slot, &ty);

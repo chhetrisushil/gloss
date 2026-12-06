@@ -75,6 +75,7 @@ impl Checked {
         &self.loaded.units[0].program
     }
 
+    #[cfg(test)]
     fn src(&self) -> &Source {
         &self.loaded.units[0].src
     }
@@ -121,7 +122,7 @@ impl Checked {
 
     /// The program `trace_executable` encodes, before encoding.
     pub fn trace_module(&self) -> Result<ir::Module, Diagnostic> {
-        lower::lower_trace(self.program(), &self.types, self.src())
+        lower::lower_trace_units(&self.loaded, &self.types)
     }
 
     /// The listing `gloss explain` prints for the program, named `name`.
