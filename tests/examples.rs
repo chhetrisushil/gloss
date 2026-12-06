@@ -9,7 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use run_support::{DEADLINE, TempDir, copy_tree, run_case, skip};
+use run_support::{
+    DEADLINE, TempDir, build_command, copy_tree, count_cases, each_target, run_case,
+};
 
 /// The `.gloss` files of `examples/expenses_split/`, so a lost file fails its test.
 const MIN_SPLIT_FILES: usize = 5;
@@ -75,31 +77,38 @@ fn every_example_builds_runs_and_shows_its_output() {
     let before = snapshot();
     let examples_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let deep_before = deep_snapshot(&examples_dir);
-    let folder = TempDir::new("examples");
-    // Every file of `examples/` (sources, approvals, data) is copied beside the executables.
-    for (path, bytes) in &before {
-        std::fs::write(folder.0.join(path.file_name().unwrap()), bytes).unwrap();
-    }
-    for example in found {
-        let name = example.file_stem().unwrap().to_str().unwrap();
-        let source = folder.0.join(format!("{name}.gloss"));
-        let built = gloss(&["build"], &source);
-        assert_eq!(built.status.code(), Some(0), "{name}: {built:?}");
-        // The build rewrites a changed `.allow` (D28), so compare it with the committed one: a
-        // stale or over-broad approval must fail here.
-        if let Ok(committed) = std::fs::read(example.with_extension("allow")) {
-            let rebuilt = std::fs::read(source.with_extension("allow")).unwrap();
-            assert_eq!(
-                rebuilt, committed,
-                "{name}.allow is not what the build writes"
-            );
+    each_target(|target| {
+        // A fresh folder per target: a program that saves would otherwise start the next
+        // target from the files the last one left. Every file of `examples/` (sources,
+        // approvals, data) is copied beside the executables.
+        let folder = TempDir::new(&format!("examples-{}", target.flag()));
+        for (path, bytes) in &before {
+            std::fs::write(folder.0.join(path.file_name().unwrap()), bytes).unwrap();
         }
-        let Some(ran) = run_case(&folder.0.join(name), b"", DEADLINE, &folder.0, &[], None) else {
-            continue;
-        };
-        let want = std::fs::read(example.with_extension("out")).expect("every example has an .out");
-        assert_eq!(ran.unwrap(), (0, want, Vec::new()), "{name}");
-    }
+        let mut ran_examples = 0;
+        for example in &found {
+            let name = example.file_stem().unwrap().to_str().unwrap();
+            let source = folder.0.join(format!("{name}.gloss"));
+            let built = build_command(&source).output().unwrap();
+            assert_eq!(built.status.code(), Some(0), "case {name}: {built:?}");
+            // The build rewrites a changed `.allow` (D28), so compare it with the committed
+            // one: a stale or over-broad approval must fail here.
+            if let Ok(committed) = std::fs::read(example.with_extension("allow")) {
+                let rebuilt = std::fs::read(source.with_extension("allow")).unwrap();
+                assert_eq!(
+                    rebuilt, committed,
+                    "case {name}: {name}.allow is not what the build writes"
+                );
+            }
+            let ran = run_case(&folder.0.join(name), b"", DEADLINE, &folder.0, &[], None)
+                .expect("a runner");
+            let want =
+                std::fs::read(example.with_extension("out")).expect("every example has an .out");
+            assert_eq!(ran.unwrap(), (0, want, Vec::new()), "case {name}");
+            ran_examples += 1;
+        }
+        count_cases("examples", target, ran_examples, MIN_EXAMPLES);
+    });
     // A tripwire for harness regressions (such as running in the real folder), not a check on
     // programs: RESOLVE_BENEATH and the temporary folder already keep a save out of `examples/`.
     assert!(
@@ -120,39 +129,39 @@ fn the_folder_example_builds_runs_tests_and_is_formatted() {
     let dir = TempDir::new("expenses-split");
     let copy = dir.0.join("program");
     copy_tree(&source, &copy);
-    let main = copy.join("main.gloss");
-    let built = gloss(&["build"], &main);
-    assert_eq!(built.status.code(), Some(0), "{built:?}");
-    let allowed = std::fs::read(source.join("main.allow")).expect("a committed main.allow");
-    assert_eq!(std::fs::read(copy.join("main.allow")).unwrap(), allowed);
-    // The program runs in a folder seeded with `main.files`, beside the executable.
-    let work = dir.0.join("work");
-    copy_tree(&source.join("main.files"), &work);
-    let want = std::fs::read(source.join("main.out")).expect("a committed main.out");
-    assert!(!want.is_empty());
-    let ran = run_case(&copy.join("main"), b"", DEADLINE, &work, &[], None);
-    if let Some(ran) = ran {
-        assert_eq!(ran.unwrap(), (0, want, Vec::new()));
-    } else {
-        skip();
-    }
-    // The tests of every file, through the test build as in `every_example_with_tests_passes_them`.
     let text = std::fs::read_to_string(source.join("main.gloss")).unwrap();
     let folder = gloss::program::folder::StdFolder::new(&source);
     let checked = gloss::check_files("main.gloss", &text, &folder)
         .1
         .expect("the folder example checks clean");
-    let bytes = checked.test_executable().expect("builds as tests");
-    let exe = dir.0.join("tests");
-    std::fs::write(&exe, bytes).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let empty = dir.0.join("empty");
-    std::fs::create_dir(&empty).unwrap();
-    let want = std::fs::read(source.join("main.tests.out")).expect("a committed main.tests.out");
-    match run_case(&exe, b"", DEADLINE, &empty, &[], None) {
-        Some(ran) => assert_eq!(ran.unwrap(), (0, want, Vec::new())),
-        None => skip(),
-    }
+    each_target(|target| {
+        let main = copy.join("main.gloss");
+        let built = build_command(&main).output().unwrap();
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let allowed = std::fs::read(source.join("main.allow")).expect("a committed main.allow");
+        assert_eq!(std::fs::read(copy.join("main.allow")).unwrap(), allowed);
+        // The program runs in a folder seeded with `main.files`, beside the executable.
+        let work = dir.0.join(format!("work-{}", target.flag()));
+        copy_tree(&source.join("main.files"), &work);
+        let want = std::fs::read(source.join("main.out")).expect("a committed main.out");
+        assert!(!want.is_empty());
+        let ran = run_case(&copy.join("main"), b"", DEADLINE, &work, &[], None).expect("a runner");
+        assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+        // The tests of every file, through the test build as in
+        // `every_example_with_tests_passes_them`.
+        let bytes = checked
+            .test_executable_for(target)
+            .expect("builds as tests");
+        let exe = dir.0.join(format!("tests-{}", target.flag()));
+        std::fs::write(&exe, bytes).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let empty = dir.0.join(format!("empty-{}", target.flag()));
+        std::fs::create_dir(&empty).unwrap();
+        let want =
+            std::fs::read(source.join("main.tests.out")).expect("a committed main.tests.out");
+        let ran = run_case(&exe, b"", DEADLINE, &empty, &[], None).expect("a runner");
+        assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+    });
     // Every file is already in the layout `gloss format` writes.
     for file in files {
         let rel = file.strip_prefix(&source).unwrap();
@@ -241,38 +250,45 @@ fn every_example_with_tests_passes_them() {
         outs.len() >= MIN_EXAMPLES_WITH_TESTS,
         "too few examples with tests"
     );
-    let folder = TempDir::new("example-tests");
-    for out in outs {
-        let program = program_of(&out);
-        let name = program.file_stem().unwrap().to_str().unwrap();
-        let text = std::fs::read_to_string(&program).unwrap();
-        let checked = gloss::check_program(&text)
-            .1
-            .unwrap_or_else(|| panic!("{name}: does not check clean"));
-        let module = checked.test_module().unwrap();
-        assert!(
-            !module.has_file_primitive(),
-            "{name} reaches a file primitive"
+    each_target(|target| {
+        let folder = TempDir::new(&format!("example-tests-{}", target.flag()));
+        let mut ran_examples = 0;
+        for out in &outs {
+            let program = program_of(out);
+            let name = program.file_stem().unwrap().to_str().unwrap();
+            let text = std::fs::read_to_string(&program).unwrap();
+            let checked = gloss::check_program(&text)
+                .1
+                .unwrap_or_else(|| panic!("{name}: does not check clean"));
+            let module = checked.test_module().unwrap();
+            assert!(
+                !module.has_file_primitive(),
+                "{name} reaches a file primitive"
+            );
+            let bytes = checked
+                .test_executable_for(target)
+                .unwrap_or_else(|d| panic!("{name}: does not build as tests: {d:?}"));
+            let exe = folder.0.join(format!("{name}.tests"));
+            std::fs::write(&exe, bytes).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let ran = run_case(&exe, b"", DEADLINE, &folder.0, &[], None).expect("a runner");
+            let want = std::fs::read(out).unwrap();
+            assert_eq!(ran.unwrap(), (0, want, Vec::new()), "case {name}");
+            ran_examples += 1;
+        }
+        count_cases(
+            "examples tests",
+            target,
+            ran_examples,
+            MIN_EXAMPLES_WITH_TESTS,
         );
-        let bytes = checked
-            .test_executable()
-            .unwrap_or_else(|d| panic!("{name}: does not build as tests: {d:?}"));
-        let exe = folder.0.join(format!("{name}.tests"));
-        std::fs::write(&exe, bytes).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let Some(ran) = run_case(&exe, b"", DEADLINE, &folder.0, &[], None) else {
-            skip();
-            return;
-        };
-        let want = std::fs::read(&out).unwrap();
-        assert_eq!(ran.unwrap(), (0, want, Vec::new()), "{name}");
-    }
-    let left: Vec<_> = std::fs::read_dir(&folder.0)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert!(
-        left.iter().all(|f| f.to_str().unwrap().ends_with(".tests")),
-        "a test run left files behind: {left:?}"
-    );
+        let left: Vec<_> = std::fs::read_dir(&folder.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            left.iter().all(|f| f.to_str().unwrap().ends_with(".tests")),
+            "a test run left files behind: {left:?}"
+        );
+    });
 }
