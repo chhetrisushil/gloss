@@ -316,7 +316,10 @@ fn the_usage_lists_the_options() {
     let (code, _, err) = gloss(&[]);
     assert_eq!(code, 3);
     assert!(
-        err.ends_with("\noptions: --allow <file> (build, trace), --view terminal|web (step)\n"),
+        err.ends_with(
+            "\noptions: --allow <file> (build, trace), --view terminal|web (step), \
+             --target x86-64-linux|arm64-linux (build, test, trace, explain)\n"
+        ),
         "{err}"
     );
 }

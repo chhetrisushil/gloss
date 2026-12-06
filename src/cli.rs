@@ -14,7 +14,7 @@ use crate::step::term::std_tty::StdTerminal;
 use crate::step::term::tty::Terminal;
 use crate::target::TargetName;
 
-const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step)\n";
+const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step), --target x86-64-linux|arm64-linux (build, test, trace, explain)\n";
 
 /// Where questions to the person at the terminal go, and where their answers come from.
 pub trait Prompt {
@@ -63,6 +63,9 @@ const COMMANDS: [&str; 7] = [
 /// The commands that take `--allow` (the USAGE text names the same two).
 const ALLOW_COMMANDS: [&str; 2] = ["build", "trace"];
 
+/// The commands that take `--target` (the USAGE text names the same four).
+const TARGET_COMMANDS: [&str; 4] = ["build", "test", "trace", "explain"];
+
 /// The arguments of one command line.
 #[derive(Debug, PartialEq)]
 struct Args<'a> {
@@ -71,17 +74,23 @@ struct Args<'a> {
     allow: Vec<String>,
     /// The value of `--view`, which only `step` takes (P14).
     view: Option<String>,
+    /// The value of `--target`, not yet looked up (P2).
+    target: Option<String>,
 }
 
-/// The arguments after the command: the file, then any number of `--allow <file>`, or for
-/// `step` one `--view <name>`. A value that is empty or starts with `-` is not a value.
+/// The arguments after the command: the file, then any number of `--allow <file>`, one
+/// `--target <name>` for the commands that build, or for `step` one `--view <name>`. A value
+/// that is empty or starts with `-` is not a value.
 fn parse_args(args: &[String]) -> Option<Args<'_>> {
     let (command, file) = (args.first()?, args.get(1)?);
-    let (mut allow, mut view) = (Vec::new(), None);
+    let (mut allow, mut view, mut target) = (Vec::new(), None, None);
     let mut rest = args[2..].iter();
     while let Some(arg) = rest.next() {
         let is_view = arg == "--view" && command == "step" && view.is_none();
-        if !is_view && (arg != "--allow" || !ALLOW_COMMANDS.contains(&command.as_str())) {
+        let is_target =
+            arg == "--target" && TARGET_COMMANDS.contains(&command.as_str()) && target.is_none();
+        let is_allow = arg == "--allow" && ALLOW_COMMANDS.contains(&command.as_str());
+        if !is_view && !is_target && !is_allow {
             return None;
         }
         let value = rest.next()?;
@@ -90,6 +99,8 @@ fn parse_args(args: &[String]) -> Option<Args<'_>> {
         }
         if is_view {
             view = Some(value.clone());
+        } else if is_target {
+            target = Some(value.clone());
         } else {
             allow.push(value.clone());
         }
@@ -99,6 +110,7 @@ fn parse_args(args: &[String]) -> Option<Args<'_>> {
         file,
         allow,
         view,
+        target,
     })
 }
 
@@ -128,6 +140,7 @@ pub fn run_in(
         file,
         allow,
         view,
+        target: _,
     }) = parse_args(args)
     else {
         let _ = err.write_all(USAGE.as_bytes());
@@ -959,6 +972,33 @@ mod tests {
             file: "x.gloss",
             allow: words(allow),
             view: view.map(String::from),
+            target: None,
+        }
+    }
+
+    #[test]
+    fn parse_args_accepts_target_after_the_file_once_only() {
+        for command in ["build", "test", "trace", "explain"] {
+            let a = words(&[command, "x.gloss", "--target", "arm64-linux"]);
+            let want = Args {
+                target: Some("arm64-linux".into()),
+                ..args(command, &[], None)
+            };
+            assert_eq!(parse_args(&a), Some(want), "{command}");
+        }
+        let a = words(&["build", "x.gloss", "--allow", "a.csv", "--target", "x"]);
+        assert!(parse_args(&a).is_some());
+        for bad in [
+            &["build", "x.gloss", "--target", "a", "--target", "b"][..],
+            &["build", "x.gloss", "--target"],
+            &["build", "x.gloss", "--target", ""],
+            &["build", "x.gloss", "--target", "-x"],
+            &["build", "--target", "arm64-linux", "x.gloss"],
+            &["format", "x.gloss", "--target", "arm64-linux"],
+            &["flowchart", "x.gloss", "--target", "arm64-linux"],
+            &["step", "x.gloss", "--target", "arm64-linux"],
+        ] {
+            assert_eq!(parse_args(&words(bad)), None, "{bad:?}");
         }
     }
 
