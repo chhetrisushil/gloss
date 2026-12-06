@@ -1,0 +1,31 @@
+steps 10
+step 1 depth 0 line 9: "line 9: loaded people from pets.csv (1 row)"
+  cursor 8 start -> 9 start
+  set t0.people: {"list":[]} -> {"list":[{"record":"Pet","fields":{"name":{"text":"Fido"}}}]}
+step 2 depth 0 line 10: "line 10: Pet with name \"Rex\" is appended to people (now 2 items)"
+  cursor 9 start -> 10 start
+  set item 2 of t0.people: none -> {"record":"Pet","fields":{"name":{"text":"Rex"}}}
+step 3 depth 0 line 11: "line 11: calling enroll of data/people.gloss"
+  cursor 10 start -> 6 enroll of data/people.gloss
+  push enroll of data/people.gloss call 11
+step 4 depth 1 data/people.gloss line 7: "data/people.gloss line 7: loaded people of data/people.gloss from people.csv (1 row)"
+  cursor 6 enroll of data/people.gloss -> 7 enroll of data/people.gloss
+  set t1.people of data/people.gloss: {"list":[]} -> {"list":[{"record":"Person","fields":{"name":{"text":"Ann"}}}]}
+step 5 depth 1 data/people.gloss line 8: "data/people.gloss line 8: Person with name \"Cy\" is appended to people of data/people.gloss (now 2 items)"
+  cursor 7 enroll of data/people.gloss -> 8 enroll of data/people.gloss
+  set item 2 of t1.people of data/people.gloss: none -> {"record":"Person","fields":{"name":{"text":"Cy"}}}
+step 6 depth 0 line 11: "line 11: enroll of data/people.gloss gives 2"
+  cursor 8 enroll of data/people.gloss -> 11 enroll of data/people.gloss end
+  pop enroll of data/people.gloss call 11
+step 7 depth 0 line 11: "line 11: n is 2"
+  cursor 11 enroll of data/people.gloss end -> 11 start
+  set f0.n: none -> {"number":"2"}
+step 8 depth 0 line 12: "line 12: loaded people of data/people.gloss from people.csv (1 row)"
+  cursor 11 start -> 12 start
+  set t1.people of data/people.gloss: {"list":[{"record":"Person","fields":{"name":{"text":"Ann"}}},{"record":"Person","fields":{"name":{"text":"Cy"}}}]} -> {"list":[{"record":"Person","fields":{"name":{"text":"Ann"}}}]}
+step 9 depth 0 line 13: "line 13: Person with name \"Di\" is appended to people of data/people.gloss (now 2 items)"
+  cursor 12 start -> 13 start
+  set item 2 of t1.people of data/people.gloss: none -> {"record":"Person","fields":{"name":{"text":"Di"}}}
+step 10 depth 0 line 14: "2 2 2"
+  cursor 13 start -> 14 start
+  output "2 2 2"

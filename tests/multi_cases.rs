@@ -282,6 +282,31 @@ fn multi_cases_narrate_as_written() {
 }
 
 #[test]
+fn multi_cases_step_as_written() {
+    let mut problems = Vec::new();
+    for (name, case, checked) in trace_cases() {
+        // A trace case without its golden is the guard's finding, not this test's.
+        if !blessing() && !case.with_extension("steps").is_file() {
+            continue;
+        }
+        let trace = std::fs::read_to_string(case.with_extension("trace")).unwrap();
+        let timeline = checked
+            .timeline(&trace)
+            .unwrap_or_else(|e| panic!("{name}: trace line {}: {}", e.line, e.why));
+        let got = timeline.steps_dump();
+        let file = case.with_extension("steps");
+        if blessing() {
+            std::fs::write(&file, &got).unwrap();
+        } else {
+            let want = std::fs::read_to_string(&file).unwrap_or_default();
+            problems.extend(first_difference(&format!("{name}/main.steps"), &got, &want));
+        }
+    }
+    assert!(!blessing(), "blessed: rerun without GLOSS_BLESS");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn the_tests_status_follows_the_summary() {
     assert_eq!(tests_status(b"pass  a\n\n1 passed, 0 failed\n"), 0);
     assert_eq!(tests_status(b"fail  a\n\n0 passed, 1 failed\n"), 1);
