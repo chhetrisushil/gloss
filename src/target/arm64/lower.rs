@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use super::inst::{A, R, scaled_byte_offset, scaled_word_offset};
-use crate::ir::{Data, Function, Global, Inst, Reg};
+use super::inst::{A, Cc, R, scaled_byte_offset, scaled_word_offset};
+use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Reg, Shift};
 use crate::target::Sym;
 
 const FP: R = R::X(29);
@@ -36,6 +36,55 @@ fn reg(r: Reg) -> R {
         Reg::A => R::X(0),
         Reg::B => R::X(1),
     }
+}
+
+fn label(f: &Function, l: Label) -> String {
+    format!("L{}_{}", f.name, l.0)
+}
+
+fn cc(c: Cond) -> Cc {
+    match c {
+        Cond::Eq => Cc::Eq,
+        Cond::Ne => Cc::Ne,
+        Cond::Lt => Cc::Lt,
+        Cond::Le => Cc::Le,
+        Cond::Gt => Cc::Gt,
+        Cond::Ge => Cc::Ge,
+    }
+}
+
+fn int_op(op: IntOp, out: &mut Vec<A>) {
+    let (a, b) = (R::X(0), R::X(1));
+    match op {
+        IntOp::Add => out.push(A::Add(a, a, b)),
+        IntOp::Sub => out.push(A::Sub(a, a, b)),
+        IntOp::And => out.push(A::And(a, a, b)),
+        IntOp::Or => out.push(A::Orr(a, a, b)),
+        IntOp::Mul => out.push(A::Mul(a, a, b)),
+        // The divisor is greater than 0 (ruling M2-R7), so `sdiv` needs no check.
+        IntOp::Div => out.push(A::Sdiv(a, a, b)),
+        IntOp::Rem => out.extend([A::Sdiv(R::X(9), a, b), A::Msub(a, R::X(9), b, a)]),
+    }
+}
+
+/// `r = r + n`, through `x16` when `|n|` does not fit 12 bits.
+fn add_imm(r: R, n: i32, out: &mut Vec<A>) {
+    let magnitude = i64::from(n).unsigned_abs();
+    if magnitude <= 4095 {
+        let v = magnitude as u16;
+        out.push(if n < 0 {
+            A::SubI(r, r, v)
+        } else {
+            A::AddI(r, r, v)
+        });
+        return;
+    }
+    constant(FAR, magnitude as i64, out);
+    out.push(if n < 0 {
+        A::Sub(r, r, FAR)
+    } else {
+        A::Add(r, r, FAR)
+    });
 }
 
 /// Whether a 64-bit load or store can name `offset` directly (scaled or unscaled form).
@@ -192,6 +241,36 @@ fn inst_a(
         Inst::StoreByte { base, offset, from } => {
             let (b, o) = at(reg(*base), i64::from(*offset), byte_reach, out);
             out.push(A::Strb(reg(*from), b, o));
+        }
+        Inst::Int(op) => int_op(*op, out),
+        Inst::AddImm(r, n) => add_imm(reg(*r), *n, out),
+        Inst::Shift(s, n) => {
+            debug_assert!(*n < 64, "shift count {n} out of range");
+            out.push(match s {
+                Shift::Left => A::Lsl(R::X(0), R::X(0), *n),
+                Shift::Right => A::Asr(R::X(0), R::X(0), *n),
+                Shift::RightLogical => A::Lsr(R::X(0), R::X(0), *n),
+            });
+        }
+        Inst::Compare => out.push(A::Cmp(R::X(0), R::X(1))),
+        Inst::JumpIf(c, l) => out.push(A::Bcc(cc(*c), label(f, *l))),
+        Inst::SetIf(c) => out.push(A::Cset(R::X(0), cc(*c))),
+        Inst::Jump(l) => out.push(A::B(label(f, *l))),
+        Inst::Mark(l) => out.push(A::Label(label(f, *l))),
+        Inst::StackCheck { bytes, fail } => {
+            // The number helpers and syscall wrappers use a few words below the IR's stack;
+            // the plan's `8 * (slots + 3) + 64` margin per frame covers them.
+            let (x9, x10) = (R::X(9), R::X(10));
+            if *bytes <= 4095 {
+                out.push(A::SubI(x9, R::Sp, *bytes as u16));
+            } else {
+                constant(FAR, i64::from(*bytes), out);
+                out.push(A::Sub(x9, R::Sp, FAR));
+            }
+            address(x10, Sym::Global(Global::StackLimit), out);
+            out.push(A::Ldr(x10, x10, 0));
+            out.push(A::Cmp(x9, x10));
+            out.push(A::Bcc(Cc::Lo, label(f, *fail)));
         }
         Inst::Const(r, v) => constant(reg(*r), *v, out),
         Inst::Call(name) => {
