@@ -1125,6 +1125,69 @@ fn the_spec_lists_the_terminal_keys() {
     }
 }
 
+/// Every file under `dir`, recursively.
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_under(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn nothing_says_the_visual_commands_refuse_several_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("README.md")];
+    files_under(&root.join("spec"), &mut files);
+    files_under(&root.join("src"), &mut files);
+    assert!(files.len() > 50, "too few files seen: {}", files.len());
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        assert!(
+            !text.contains("does not handle programs in several files"),
+            "{} still says a visual command refuses several files",
+            file.display()
+        );
+    }
+}
+
+#[test]
+fn the_spec_quotes_the_step_messages_about_several_files() {
+    let cli = include_str!("../src/cli.rs");
+    let build = include_str!("../src/step/build.rs");
+    for (quoted, in_code, code) in [
+        (
+            "main.trace is older than reports.gloss; run gloss trace main.gloss again",
+            "{trace_name} is older than {shown}; run gloss trace {name} again",
+            cli,
+        ),
+        (
+            "line L is not in reports.gloss",
+            "line {line} is not in {place}",
+            build,
+        ),
+        (
+            "line L is not in the program",
+            "unwrap_or(\"the program\")",
+            build,
+        ),
+    ] {
+        assert!(
+            SPEC.contains(quoted),
+            "the spec no longer quotes {quoted:?}"
+        );
+        assert!(
+            code.contains(in_code),
+            "the code no longer says {in_code:?}"
+        );
+    }
+}
+
 #[test]
 fn the_spec_no_longer_says_terminal_is_to_come() {
     assert!(!SPEC.contains("not built yet"));
