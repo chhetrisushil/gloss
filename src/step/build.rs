@@ -85,17 +85,23 @@ fn body_last_line(stmts: &[Stmt]) -> u32 {
 }
 
 /// The name a list path starts from, and its steps: `Some(field)` or `None` for an item.
-fn spine(e: &Expr) -> Option<(String, Vec<Option<String>>)> {
+/// The root is a name and the file it is written with, if any (`people of data.gloss`).
+type Spine = ((String, Option<String>), Vec<Option<String>>);
+
+fn spine(e: &Expr) -> Option<Spine> {
     let (of, step) = match &e.kind {
         ExprKind::Paren(x) => return spine(x),
-        ExprKind::Name(n) => return Some((n.clone(), vec![])),
+        ExprKind::Name(n) => return Some(((n.clone(), None), vec![])),
+        ExprKind::InFile { name, file } => {
+            return Some(((name.clone(), Some(file.clone())), vec![]));
+        }
         ExprKind::FieldOf { field, of } => (of, Some(field.clone())),
         ExprKind::ItemOf { of, .. } => (of, None),
         _ => return None,
     };
-    let (name, mut steps) = spine(of)?;
+    let (root, mut steps) = spine(of)?;
     steps.push(step);
-    Some((name, steps))
+    Some((root, steps))
 }
 
 /// One file of the program: `path` is none for the main file.
@@ -123,7 +129,7 @@ fn written_lines(source: &Source) -> Vec<String> {
 
 pub(super) fn build(
     parts: &[Part],
-    _main_name: &str,
+    main_name: &str,
     narrator: Narrator,
     trace: &str,
 ) -> Result<Timeline, StepError> {
@@ -168,6 +174,7 @@ pub(super) fn build(
             .map(|(p, l)| (p.path, l.len() as u32))
             .collect(),
         unit: 0,
+        main: main_name,
         at: 0,
     };
     let mut steps = vec![];
@@ -197,11 +204,15 @@ fn parse_target(
     name: &str,
     positions: Option<&[i64]>,
 ) -> Result<Vec<Seg>, (ErrorKind, String)> {
+    // A table of another file is named `NAME of PATH`, which is several words of its own.
     let mut words = split_top(target);
-    if words.pop() != Some(name) {
+    let tail = split_top(name);
+    let at = words.len().saturating_sub(tail.len());
+    if words[at..] != tail[..] {
         let why = "the target does not end in its name".to_string();
         return Err((ErrorKind::NoFit, why));
     }
+    words.truncate(at);
     let items = words.iter().filter(|w| w.starts_with("item ")).count();
     let given = positions.unwrap_or(&[]);
     if items != given.len() {
@@ -276,6 +287,8 @@ struct Builder<'p> {
     files: Vec<(Option<&'p str>, u32)>,
     /// The file the event being read is in.
     unit: usize,
+    /// The main file's name, as another file writes it after `of`.
+    main: &'p str,
     /// The 1-based number of the trace line being read.
     at: usize,
 }
@@ -508,8 +521,30 @@ impl Builder<'_> {
         if self.model.frames[top].vars.iter().any(|(k, _)| k == name) {
             return Some(Root::Frame(top));
         }
+        // A table of a used file is named `NAME of PATH`; a bare name is a table of the main
+        // file, which a used file's feature cannot see by it.
+        if self.unit > 0 && !name.contains(" of ") {
+            return None;
+        }
         let table = self.model.tables.iter().position(|(n, _)| n == name);
         table.map(Root::Table)
+    }
+
+    /// The place a loop's list starts from, written in the file being read as `name`, with
+    /// `file` after it or not, and the name its events give it: a variable of the top frame,
+    /// else a table of that file (or of the named one).
+    fn list_root(&self, (name, file): (&str, Option<&str>)) -> Option<(Root, String)> {
+        let top = self.open();
+        if file.is_none() && self.model.frames[top].vars.iter().any(|(k, _)| k == name) {
+            return Some((Root::Frame(top), name.to_string()));
+        }
+        let shown = match (file, self.files[self.unit].0) {
+            (Some(file), _) => crate::program::shown(&format!("{file}/{name}"), None, self.main),
+            (None, Some(path)) => format!("{name} of {path}"),
+            (None, None) => name.to_string(),
+        };
+        let table = self.model.tables.iter().position(|(n, _)| *n == shown)?;
+        Some((Root::Table(table), shown))
     }
 
     /// A set event becomes one `Set` at its path (P6); `old` is the model's (P7).
@@ -755,12 +790,13 @@ impl Builder<'_> {
     /// Where the list of a loop is, when it is a path: only its shape is read from the program,
     /// and each item step takes its number from the event's `positions` (R17).
     fn list_loc(&self, e: &Expr, positions: Option<&[i64]>) -> Result<Option<Loc>, StepError> {
-        let Some((name, steps)) = spine(e) else {
+        let Some(((name, file), steps)) = spine(e) else {
             return Ok(None);
         };
         // A root that is not a variable or a table (a feature called by its bare name) is not a
         // place, and the writer gives it no positions: nothing to mark, so nothing to count.
-        let Some(root) = self.resolve(&name) else {
+        // It is read in the loop's own file, whatever the event's name for it.
+        let Some((root, name)) = self.list_root((&name, file.as_deref())) else {
             return Ok(None);
         };
         let given = positions.unwrap_or(&[]);
