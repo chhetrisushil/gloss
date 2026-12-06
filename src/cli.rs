@@ -489,10 +489,6 @@ fn prepare(
         return Err(3);
     }
     let checked = outcome.map_err(|_| 3)?;
-    // After the checks and before anything is listed, asked or written.
-    if options.command == Command::Trace {
-        refuse_several(&checked, "trace", err)?;
-    }
     let entries = checked.permissions();
     crate::approve::check_flags(&entries, &options.allow, err).map_err(|_| 3)?;
     if !entries.is_empty() {
@@ -662,9 +658,9 @@ fn trace(
         failed: false,
         unreadable: None,
     };
-    // The narrator borrows `checked`'s program, so it lives only inside this block.
+    // The narrator borrows `checked`'s programs, so it lives only inside this block.
     let ended = {
-        let mut narrator = crate::trace::narrate::Narrator::new(checked.program());
+        let mut narrator = crate::trace::narrate::Narrator::for_units(checked.units(), name);
         let borrowed: &mut dyn Write = &mut *err;
         let shared = std::cell::RefCell::new(borrowed);
         let mut on_line = |line: &str| {

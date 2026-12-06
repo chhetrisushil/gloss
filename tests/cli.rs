@@ -1399,7 +1399,6 @@ fn trace_flowchart_and_step_refuse_programs_in_several_files() {
     let path = p.to_str().unwrap();
     let before = leftovers(&p);
     for (args, word) in [
-        (vec!["trace", path], "trace"),
         (vec!["flowchart", path], "flowchart"),
         (vec!["step", path, "--view", "terminal"], "step"),
         (vec!["step", path, "--view", "web"], "step"),
@@ -1409,6 +1408,27 @@ fn trace_flowchart_and_step_refuse_programs_in_several_files() {
         assert_eq!((code, out.as_str(), err.as_str()), (3, "", said.as_str()));
     }
     assert_eq!(leftovers(&p), before);
+}
+
+/// Q5: `gloss trace` runs a program in several files, on Linux x86-64; elsewhere it gets as
+/// far as the host check, never the refusal for several files.
+#[test]
+fn trace_writes_a_trace_for_several_files() {
+    let p = two_files("multitrace", USING, USED);
+    let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        eprintln!("skipped the run of the trace: gloss trace runs programs on Linux only");
+        assert_eq!((code, out.as_str()), (3, ""));
+        assert_eq!(err, "gloss trace runs programs on Linux only\n");
+        return;
+    }
+    let narration = "line 3: calling f of r.gloss\n1\nline 3: f of r.gloss ends\n";
+    assert_eq!((code, out.as_str(), err.as_str()), (0, narration, ""));
+    let trace = std::fs::read_to_string(p.with_extension("trace")).unwrap();
+    assert!(
+        trace.contains("{\"line\":2,\"source\":\"r.gloss\",\"event\":\"show\",\"text\":\"1\"}\n"),
+        "{trace}"
+    );
 }
 
 #[test]

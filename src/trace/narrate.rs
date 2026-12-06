@@ -727,6 +727,73 @@ mod tests {
         assert_eq!(Narrator::new(&program).check(2, &[], true), None);
     }
 
+    const MAIN: &str = "use \"greet.gloss\"\nfeature start\n  set n to 0\n  if n is 0\n    run hello of greet.gloss\n";
+    const GREET: &str = "feature hello\n  set k to 5\n  if k is 5\n    show \"hi\"\n";
+
+    /// The narration of `lines` for MAIN and GREET: (stdout, stderr).
+    fn narrate_two(lines: &[&str]) -> (String, String) {
+        let folder = crate::program::folder::MemFolder::new(&[("greet.gloss", GREET)]);
+        let (ds, checked) = crate::check_files("main.gloss", MAIN, &folder);
+        let checked = checked.unwrap_or_else(|| panic!("checks: {ds:?}"));
+        let mut n = Narrator::for_units(checked.units(), "main.gloss");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for l in lines {
+            n.line(l, &mut out, &mut err).unwrap().unwrap();
+        }
+        (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    #[test]
+    fn narration_prefixes_a_used_files_lines() {
+        let (out, _) = narrate_two(&[
+            r#"{"line":5,"event":"enter","feature":"hello of greet.gloss","inputs":{}}"#,
+            r#"{"line":2,"source":"greet.gloss","event":"set","name":"k","to":{"number":"5"}}"#,
+            r#"{"line":4,"source":"greet.gloss","event":"show","text":"hi"}"#,
+            r#"{"line":5,"event":"leave","feature":"hello of greet.gloss"}"#,
+        ]);
+        assert_eq!(
+            out,
+            "line 5: calling hello of greet.gloss\n  greet.gloss line 2: k is 5\nhi\nline 5: hello of greet.gloss ends\n"
+        );
+    }
+
+    #[test]
+    fn narration_finds_a_used_files_conditions() {
+        // Both `if`s start on line 3 of their file's text.
+        let main =
+            "use \"greet.gloss\"\nfeature start\n  if 1 is 1\n    run hello of greet.gloss\n";
+        let used = "feature hello\n  set k to 5\n  if k is 5\n    show \"hi\"\n";
+        let folder = crate::program::folder::MemFolder::new(&[("greet.gloss", used)]);
+        let (_, checked) = crate::check_files("main.gloss", main, &folder);
+        let checked = checked.expect("checks");
+        let n = Narrator::for_units(checked.units(), "main.gloss");
+        let v = [("k".to_string(), num("5"))];
+        assert_eq!(
+            n.check_at(Some("greet.gloss"), 3, &v, true).as_deref(),
+            Some("greet.gloss line 3: 5 is 5, so the block runs")
+        );
+        assert_eq!(
+            n.check_at(None, 3, &[], true).as_deref(),
+            Some("line 3: 1 is 1, so the block runs")
+        );
+        assert_eq!(n.check_at(Some("nope.gloss"), 3, &[], true), None);
+    }
+
+    #[test]
+    fn narration_of_a_failure_in_a_used_file() {
+        let (out, err) = narrate_two(&[
+            r#"{"line":3,"source":"greet.gloss","event":"fail","failure":1,"message":"dividing by zero (n is 0)"}"#,
+        ]);
+        assert_eq!(out, "");
+        assert_eq!(
+            err,
+            "greet.gloss line 3: failure 1: dividing by zero (n is 0)\n"
+        );
+    }
+
     #[test]
     fn at_names_the_file_only_for_a_used_file() {
         assert_eq!(at(None, 4), "line 4");
