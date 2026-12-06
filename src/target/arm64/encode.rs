@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::inst::{A, R, text};
+use super::inst::{A, Cc, R, text};
 use crate::target::Sym;
 
 /// The part of an address a data reference fills in.
@@ -88,6 +88,36 @@ fn imm12(v: u16) -> Result<u32, String> {
     Ok(u32::from(v) << 10)
 }
 
+/// `add`, `sub`, `adds`, `subs` of registers. Naming `sp` needs the extended-register form
+/// (`uxtx #0`), which GNU as picks too; the shifted form reads register 31 as `xzr`.
+fn addsub(base: u32, flags: bool, d: R, n: R, m: R) -> Result<u32, String> {
+    if d != R::Sp && n != R::Sp {
+        return Ok(base | zr(m)? << 16 | zr(n)? << 5 | zr(d)?);
+    }
+    let rd = if flags { zr(d)? } else { spr(d)? };
+    Ok(base | 0x0020_6000 | zr(m)? << 16 | spr(n)? << 5 | rd)
+}
+
+/// The condition field of `c`.
+fn cond(c: Cc) -> u32 {
+    match c {
+        Cc::Eq => 0,
+        Cc::Ne => 1,
+        Cc::Hs => 2,
+        Cc::Lo => 3,
+        Cc::Mi => 4,
+        Cc::Pl => 5,
+        Cc::Vs => 6,
+        Cc::Vc => 7,
+        Cc::Hi => 8,
+        Cc::Ls => 9,
+        Cc::Ge => 10,
+        Cc::Lt => 11,
+        Cc::Gt => 12,
+        Cc::Le => 13,
+    }
+}
+
 /// `movz`, `movn` or `movk`: `base` carries `sf` and the opcode.
 fn wide(base: u32, d: R, v: u16, s: u8) -> Result<u32, String> {
     if !matches!(s, 0 | 16 | 32 | 48) {
@@ -111,6 +141,17 @@ fn one(a: &A) -> Result<u32, String> {
         A::SubsI(d, n, v) => 0xf100_0000 | imm12(*v)? | spr(*n)? << 5 | zr(*d)?,
         // `subs xzr, n, #v`
         A::CmpI(n, v) => 0xf100_001f | imm12(*v)? | spr(*n)? << 5,
+        A::Add(d, n, m) => addsub(0x8b00_0000, false, *d, *n, *m)?,
+        A::Sub(d, n, m) => addsub(0xcb00_0000, false, *d, *n, *m)?,
+        A::Adds(d, n, m) => addsub(0xab00_0000, true, *d, *n, *m)?,
+        A::Subs(d, n, m) => addsub(0xeb00_0000, true, *d, *n, *m)?,
+        // `sub d, xzr, s` and `subs d, xzr, s`
+        A::Neg(d, s) => 0xcb00_03e0 | zr(*s)? << 16 | zr(*d)?,
+        A::Negs(d, s) => 0xeb00_03e0 | zr(*s)? << 16 | zr(*d)?,
+        // `subs xzr, n, m`
+        A::Cmp(n, m) => addsub(0xeb00_0000, true, R::Xzr, *n, *m)?,
+        // `csinc d, xzr, xzr, !c`
+        A::Cset(d, c) => 0x9a9f_07e0 | (cond(*c) ^ 1) << 12 | zr(*d)?,
         _ => return Err(NOT_YET.to_string()),
     })
 }
