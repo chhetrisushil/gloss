@@ -234,6 +234,7 @@ mod tests {
             main_name: "main.gloss".into(),
             units: vec![crate::program::load::Unit {
                 path: None,
+                written: src.clone(),
                 src,
                 program,
             }],

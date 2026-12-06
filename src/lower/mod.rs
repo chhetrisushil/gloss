@@ -521,6 +521,7 @@ fn single(program: &Program, src: &Source) -> Loaded {
         units: vec![Unit {
             path: None,
             src: src.clone(),
+            written: src.clone(),
             program: program.clone(),
         }],
     }

@@ -331,7 +331,7 @@ fn label_at(src: &Source, line: u32) -> (Vec<String>, u32) {
 }
 
 fn has_call(e: &Expr, types: &TypeInfo) -> bool {
-    let named = matches!(e.kind, ExprKind::Name(_))
+    let named = matches!(e.kind, ExprKind::Name(_) | ExprKind::InFile { .. })
         && types.names.get(&e.id) == Some(&NameKind::FeatureCall);
     matches!(e.kind, ExprKind::Call { .. })
         || named

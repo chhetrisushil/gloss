@@ -14,6 +14,9 @@ use crate::source::Source;
 pub struct Unit {
     pub path: Option<String>,
     pub src: Source,
+    /// The file's text as read, before statements are joined: the flowcharts label a box with
+    /// each line as written.
+    pub written: Source,
     pub program: Program,
 }
 
@@ -55,6 +58,7 @@ fn placeholder(text: &str) -> Unit {
     Unit {
         path: None,
         src: Source::new(text),
+        written: Source::new(text),
         program: Program {
             uses: Vec::new(),
             leading: 0,
@@ -102,6 +106,7 @@ pub fn load(
             units.push(Unit {
                 path: None,
                 src,
+                written: Source::new(main_text),
                 program,
             });
         }
@@ -230,6 +235,20 @@ mod tests {
         let loaded = loaded.unwrap();
         let order = [None, Some("b.gloss"), Some("a.gloss"), Some("c.gloss")];
         assert_eq!(paths(&loaded), order);
+    }
+
+    #[test]
+    fn loader_keeps_each_files_written_text() {
+        let used = "feature f\n  show 1,\n    2\n";
+        let folder = MemFolder::new(&[("a.gloss", used)]);
+        let main = "use \"a.gloss\"\nfeature start\n  show 1,\n    2\n";
+        let (_, loaded) = load("main.gloss", main, &folder);
+        let loaded = loaded.unwrap();
+        for (unit, text) in loaded.units.iter().zip([main, used]) {
+            let n = unit.written.line_count();
+            let lines: Vec<&str> = (1..=n).map(|i| unit.written.line(i)).collect();
+            assert_eq!(lines.join("\n"), text);
+        }
     }
 
     #[test]
