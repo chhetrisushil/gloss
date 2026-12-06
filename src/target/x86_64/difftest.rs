@@ -80,18 +80,23 @@ fn value_cases_agree() {
     agree(&value_module(calls::helpers(), &cases), &names, b"");
 }
 
-/// Writes the `words` 8-byte words on top of the stack to standard output, then pops them.
-/// It uses `b` as scratch.
-fn write_words(words: i64) -> Vec<Inst> {
-    vec![
-        Inst::StackPointer(B),
-        Inst::Const(A, 1),
-        Inst::Push(A),
-        Inst::Push(B),
-        Inst::Const(A, 8 * words),
-        Inst::Push(A),
-        Inst::System(Prim::Write),
-    ]
+/// Writes the `words` words on top of the stack to standard output, one 8-byte write each, the
+/// top one first (the push stride is 8 or 16 bytes, depending on the target, so the words are
+/// not read as one block). It uses `b` as scratch.
+fn write_words(words: u32) -> Vec<Inst> {
+    let mut body = Vec::new();
+    for k in 0..words {
+        body.extend([
+            Inst::PushedWord(B, k),
+            Inst::Const(A, 1),
+            Inst::Push(A),
+            Inst::Push(B),
+            Inst::Const(A, 8),
+            Inst::Push(A),
+            Inst::System(Prim::Write),
+        ]);
+    }
+    body
 }
 
 /// Writes the text constant `text` (bytes only) to standard output, then clobbers `a`.

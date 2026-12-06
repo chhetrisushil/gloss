@@ -143,7 +143,7 @@ pub fn cases() -> Vec<Function> {
                 Enter(0),
                 StackPointer(A),
                 Push(A),
-                StackPointer(B),
+                PushedWord(B, 1),
                 Pop(A),
                 Int(IntOp::Sub),
                 Return,
