@@ -356,7 +356,18 @@ fn explain_names_the_target() {
     let p = temp_file("named", "feature start\n  show 1\n");
     let (code, default, _) = gloss(&["explain", p.to_str().unwrap()]);
     assert_eq!(code, 0);
-    assert!(default.starts_with("Explain named.gloss for x86-64 Linux\n"));
+    // an arm64 Linux host defaults to arm64 (P1); every other host to x86-64 Linux
+    let host = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "arm64 Linux"
+    } else {
+        "x86-64 Linux"
+    };
+    assert!(default.starts_with(&format!("Explain named.gloss for {host}\n")));
+    let (_, explicit, _) = gloss(&["explain", p.to_str().unwrap(), "--target", "x86-64-linux"]);
+    assert!(explicit.starts_with("Explain named.gloss for x86-64 Linux\n"));
+    if host == "arm64 Linux" {
+        return;
+    }
     let args = ["explain", p.to_str().unwrap(), "--target", "x86-64-linux"];
     assert_eq!(gloss(&args), (0, default, String::new()));
 }
@@ -624,7 +635,7 @@ fn test_refuses_allow() {
 
 /// Runs `gloss test` on a program that has a table, `load`, `save` and a test, with an `.allow`
 /// file beside it: the listing and the `.allow` bytes must be the same afterwards.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn test_never_touches_allow_or_beside_the_source() {
     let text = "record Row\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  load rows\n  save rows\n\ntest \"saves and loads\"\n  append Row with name \"a\" to rows\n  save rows\n  load rows\n  expect count of rows is 1\n";
@@ -649,7 +660,7 @@ fn test_never_touches_allow_or_beside_the_source() {
     assert_eq!(std::fs::read(&allow).unwrap(), b"note keep me\n");
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn test_refuses_off_linux() {
     let p = temp_file(
@@ -661,7 +672,7 @@ fn test_refuses_off_linux() {
     assert_eq!(err, "gloss test runs tests on Linux only\n");
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_passing_program_exits_0() {
     let p = temp_file(
@@ -676,7 +687,7 @@ fn a_passing_program_exits_0() {
     assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_failing_program_exits_1() {
     let text = "feature start\n  show 1\n\ntest \"t\"\n  expect 1 is 2\n";
@@ -688,10 +699,10 @@ fn a_failing_program_exits_1() {
 }
 
 /// The program of the trace tests: a call, a set, an if and a show.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 const TRACED: &str = "feature double\n  needs n as number\n  give n * 2\n\nfeature start\n  set r to double with 21\n  if r is greater than 5\n    show \"big\"\n";
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn trace_narrates_and_writes_the_trace_file() {
     let p = temp_file("tracenarrates", TRACED);
@@ -711,7 +722,7 @@ fn trace_narrates_and_writes_the_trace_file() {
     );
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn trace_of_a_failure_exits_2() {
     let text = "feature start\n  set n to 0\n  set x to 10\n  divide x by n\n";
@@ -734,7 +745,7 @@ fn trace_of_a_failure_exits_2() {
 }
 
 /// On a host that runs the default target; elsewhere the host check comes first.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn trace_with_a_table_asks_for_approval() {
     let p = tabled("tracenoapproval", "feature start\n  load es\n");
@@ -747,7 +758,7 @@ fn trace_with_a_table_asks_for_approval() {
     assert!(!p.with_extension("trace").exists() && !p.with_extension("allow").exists());
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn trace_with_allow_runs() {
     let p = tabled("traceallow", "feature start\n  show 1\n  load es\n");
@@ -759,7 +770,7 @@ fn trace_with_allow_runs() {
     assert!(p.with_extension("trace").exists());
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn trace_refuses_off_linux() {
     let p = temp_file("traceoff", "feature start\n  show 1\n");
@@ -770,7 +781,7 @@ fn trace_refuses_off_linux() {
 }
 
 /// Off Linux the refusal comes first: no approval is asked for or recorded.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn trace_refuses_off_linux_before_recording_an_approval() {
     let p = tabled("traceoffallow", "feature start\n  load es\n");
@@ -781,7 +792,7 @@ fn trace_refuses_off_linux_before_recording_an_approval() {
 }
 
 /// A folder where the private folder for a run cannot be made, so setup fails.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 fn gloss_with_no_temp_folder(args: &[&str]) -> (i32, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_gloss"))
         .args(args)
@@ -794,7 +805,7 @@ fn gloss_with_no_temp_folder(args: &[&str]) -> (i32, String) {
     )
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn trace_setup_failures_do_not_say_test() {
     let p = temp_file("tracesetup", TRACED);
@@ -807,7 +818,7 @@ fn trace_setup_failures_do_not_say_test() {
     assert!(!err.contains("test"), "{err}");
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn test_setup_failures_keep_the_test_wording() {
     let text = "feature start\n  show 1\n\ntest \"t\"\n  expect 1 is 1\n";
@@ -820,7 +831,7 @@ fn test_setup_failures_keep_the_test_wording() {
     );
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn trace_file_that_cannot_be_created_says_why() {
     let p = temp_file("tracecreate", TRACED);
@@ -837,7 +848,8 @@ fn trace_file_that_cannot_be_created_says_why() {
 fn explain_prints_the_listing_and_exits_0() {
     let p = temp_file("x", "feature start\n  show 1\n");
     let dir = p.parent().unwrap().to_path_buf();
-    let (code, out, err) = gloss(&["explain", p.to_str().unwrap()]);
+    let args = ["explain", p.to_str().unwrap(), "--target", "x86-64-linux"];
+    let (code, out, err) = gloss(&args);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
     assert!(
         out.starts_with("Explain x.gloss for x86-64 Linux\n\nfeature start (line 1)\n"),
@@ -1548,7 +1560,7 @@ fn step_refuses_a_trace_older_than_a_used_file() {
 fn trace_writes_a_trace_for_several_files() {
     let p = two_files("multitrace", USING, USED);
     let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !cfg!(target_os = "linux") {
         eprintln!("skipped the run of the trace: gloss trace runs programs on Linux only");
         assert_eq!((code, out.as_str()), (3, ""));
         assert_eq!(err, "gloss trace runs programs on Linux only\n");
@@ -1593,7 +1605,7 @@ fn no_tests_only_when_no_file_has_one() {
     let p = two_files("multinotests2", USING, &used);
     let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
     assert!(!out.contains("No tests in"), "{out}");
-    let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let linux = cfg!(target_os = "linux");
     if !linux {
         eprintln!("skipped the run of r.gloss's test: tests run on Linux x86-64 only");
     }
@@ -1628,7 +1640,7 @@ fn the_used_file_test_check_accepts_each_hosts_output_and_refuses_the_other() {
     assert!(wrong(false, 0, run, ""));
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn tests_of_every_file_run_and_a_failing_one_fails_the_run() {
     let main = format!("{USING}\ntest \"m\"\n  set y to 1\n");
@@ -1801,4 +1813,96 @@ fn flowchart_writes_each_files_charts_beside_it() {
     );
     assert!(dir.join("reports.print_invoice.svg").exists());
     assert!(p.with_file_name("main.start.svg").exists());
+}
+
+/// `gloss` on a pretend host (P1, P3): the default target and the refusals follow the machine.
+fn gloss_on(host: (&'static str, &'static str), args: &[&str]) -> (i32, String, String) {
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let env = |_: &str| None;
+    let mut term = gloss::step::term::fake::FakeTerminal::new();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = gloss::cli::run_on(
+        host,
+        &args,
+        &mut out,
+        &mut err,
+        &mut NoPrompt,
+        &mut term,
+        &env,
+    );
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+#[test]
+fn the_default_target_is_the_hosts() {
+    let machine = |host, arg: &[&str]| {
+        let p = temp_file("hostdefault", "feature start\n  show 1\n");
+        let mut args = vec!["explain", p.to_str().unwrap()];
+        args.extend_from_slice(arg);
+        gloss_on(host, &args).1
+    };
+    let header = |text: &str| text.lines().next().unwrap().to_string();
+    assert_eq!(
+        header(&machine(("linux", "aarch64"), &[])),
+        "Explain hostdefault.gloss for arm64 Linux"
+    );
+    for host in [
+        ("linux", "x86_64"),
+        ("macos", "aarch64"),
+        ("macos", "x86_64"),
+    ] {
+        assert_eq!(
+            header(&machine(host, &[])),
+            "Explain hostdefault.gloss for x86-64 Linux"
+        );
+    }
+    let flagged = machine(("linux", "aarch64"), &["--target", "x86-64-linux"]);
+    assert_eq!(
+        header(&flagged),
+        "Explain hostdefault.gloss for x86-64 Linux"
+    );
+}
+
+#[test]
+fn an_arm64_linux_host_builds_arm64_by_default() {
+    let p = temp_file("hostbuild", "feature start\n  show 1\n");
+    let path = p.to_str().unwrap();
+    assert_eq!(gloss_on(("linux", "aarch64"), &["build", path]).0, 0);
+    let bytes = std::fs::read(p.with_extension("")).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[18], bytes[19]]), 183);
+    assert_eq!(gloss_on(("linux", "x86_64"), &["build", path]).0, 0);
+    let bytes = std::fs::read(p.with_extension("")).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[18], bytes[19]]), 62);
+}
+
+#[test]
+fn test_and_trace_refuse_by_host_and_default() {
+    let tested = "feature start\n  show 1\n\ntest \"t\"\n  expect 1 is 1\n";
+    let p = temp_file("hostrefuse", tested);
+    let path = p.to_str().unwrap();
+    let only = |m: &str, c: &str| format!("gloss {c} runs programs for this machine only ({m})\n");
+    let linux_only = |c: &str, w: &str| format!("gloss {c} runs {w} on Linux only\n");
+    for (command, what) in [("test", "tests"), ("trace", "programs")] {
+        // macOS keeps the Linux-only refusal, whatever the target
+        for host in [("macos", "aarch64"), ("macos", "x86_64")] {
+            let err = gloss_on(host, &[command, path]).2;
+            assert_eq!(err, linux_only(command, what), "{host:?}");
+        }
+        // a Linux host refuses the other machine's target, before anything is written
+        let arm = gloss_on(
+            ("linux", "aarch64"),
+            &[command, path, "--target", "x86-64-linux"],
+        );
+        assert_eq!(arm.2, only("arm64 Linux", command));
+        let x86 = gloss_on(
+            ("linux", "x86_64"),
+            &[command, path, "--target", "arm64-linux"],
+        );
+        assert_eq!(x86.2, only("x86-64 Linux", command));
+        assert!(!p.with_extension("trace").exists());
+    }
 }

@@ -192,6 +192,7 @@ mod tests {
             allow,
             command,
             target,
+            host: ("linux", "x86_64"),
         };
         let entries: Vec<Entry> = files.iter().map(|f| entry(f)).collect();
         let (mut out, mut err) = (Vec::new(), Vec::new());
