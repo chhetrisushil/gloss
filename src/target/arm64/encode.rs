@@ -71,6 +71,23 @@ fn zr(r: R) -> Result<u32, String> {
     }
 }
 
+/// A register number where 31 is the stack pointer: `xzr` is refused.
+fn spr(r: R) -> Result<u32, String> {
+    match r {
+        R::Sp => Ok(31),
+        R::Xzr => Err("xzr is not allowed here".to_string()),
+        R::X(_) => zr(r),
+    }
+}
+
+/// The 12-bit immediate of `add`, `sub`, `adds`, `subs`, `cmp`, already in place.
+fn imm12(v: u16) -> Result<u32, String> {
+    if v > 4095 {
+        return Err(format!("immediate {v} is not in 0..=4095"));
+    }
+    Ok(u32::from(v) << 10)
+}
+
 /// `movz`, `movn` or `movk`: `base` carries `sf` and the opcode.
 fn wide(base: u32, d: R, v: u16, s: u8) -> Result<u32, String> {
     if !matches!(s, 0 | 16 | 32 | 48) {
@@ -84,6 +101,16 @@ fn one(a: &A) -> Result<u32, String> {
         A::MovZ(d, v, s) => wide(0xd280_0000, *d, *v, *s)?,
         A::MovN(d, v, s) => wide(0x9280_0000, *d, *v, *s)?,
         A::MovK(d, v, s) => wide(0xf280_0000, *d, *v, *s)?,
+        // `orr d, xzr, s`
+        A::MovR(d, s) => 0xaa00_03e0 | zr(*s)? << 16 | zr(*d)?,
+        // `add d, s, #0`
+        A::MovSp(d, s) => 0x9100_0000 | spr(*s)? << 5 | spr(*d)?,
+        A::AddI(d, n, v) => 0x9100_0000 | imm12(*v)? | spr(*n)? << 5 | spr(*d)?,
+        A::SubI(d, n, v) => 0xd100_0000 | imm12(*v)? | spr(*n)? << 5 | spr(*d)?,
+        A::AddsI(d, n, v) => 0xb100_0000 | imm12(*v)? | spr(*n)? << 5 | zr(*d)?,
+        A::SubsI(d, n, v) => 0xf100_0000 | imm12(*v)? | spr(*n)? << 5 | zr(*d)?,
+        // `subs xzr, n, #v`
+        A::CmpI(n, v) => 0xf100_001f | imm12(*v)? | spr(*n)? << 5,
         _ => return Err(NOT_YET.to_string()),
     })
 }
