@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="266" height="344" viewBox="0 0 266 344" font-family="monospace" font-size="15">
+<title>main.gloss: overview</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect width="100%" height="100%" fill="white"/>
+<rect x="16" y="16" width="101" height="128" fill="none" stroke="black"/>
+<text x="24" y="33">main.gloss</text>
+<rect x="32" y="40" width="69" height="36" fill="white" stroke="black"/>
+<text x="44" y="63">shout</text>
+<rect x="32" y="92" width="69" height="36" fill="white" stroke="black"/>
+<text x="44" y="115">start</text>
+<rect x="16" y="160" width="146" height="76" fill="none" stroke="black"/>
+<text x="24" y="177">even.gloss</text>
+<rect x="32" y="184" width="114" height="36" fill="white" stroke="black"/>
+<text x="44" y="207">check_even</text>
+<rect x="16" y="252" width="137" height="76" fill="none" stroke="black"/>
+<text x="24" y="269">odd.gloss</text>
+<rect x="32" y="276" width="105" height="36" fill="white" stroke="black"/>
+<text x="44" y="299">check_odd</text>
+<polyline points="101,110 186,110 186,202 146,202" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="101,110 202,110 202,294 137,294" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="146,202 218,202 218,294 137,294" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="137,294 234,294 234,58 101,58" fill="none" stroke="black" marker-end="url(#arrow)"/>
+<polyline points="137,294 250,294 250,202 146,202" fill="none" stroke="black" marker-end="url(#arrow)"/>
+</svg>
