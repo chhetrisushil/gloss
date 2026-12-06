@@ -444,13 +444,30 @@ fn checked_numbers_branch_to_range_on_overflow() {
 }
 
 #[test]
-fn helpers_and_primitives_are_stubs_until_tasks_8_and_9() {
-    let (range, zero) = (Label(1), Label(2));
+fn mul_div_and_rem_call_their_helpers_and_dispatch_on_the_status() {
+    let (zero, range) = (Label(1), Label(2));
+    assert_eq!(
+        one(Inst::NumMul { range }),
+        ["bl arm64.multiply_number", "cbnz x9, Lf_2"]
+    );
+    assert_eq!(
+        one(Inst::NumDiv { zero, range }),
+        [
+            "bl arm64.divide_number",
+            "cmp x9, #0x2",
+            "b.eq Lf_1",
+            "cbnz x9, Lf_2"
+        ]
+    );
+    assert_eq!(
+        one(Inst::NumRem { zero }),
+        ["bl arm64.remainder_number", "cbnz x9, Lf_1"]
+    );
+}
+
+#[test]
+fn primitives_are_a_stub_until_task_9() {
     let err = |inst| lower_function(&func(0, 0, vec![inst]), &known()).unwrap_err();
-    let helpers = "arm64 number helpers arrive in task 8";
-    assert_eq!(err(Inst::NumMul { range }), helpers);
-    assert_eq!(err(Inst::NumDiv { zero, range }), helpers);
-    assert_eq!(err(Inst::NumRem { zero }), helpers);
     assert_eq!(
         err(Inst::System(Prim::Write)),
         "arm64 Linux primitives arrive in task 9"

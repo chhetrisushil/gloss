@@ -5,6 +5,8 @@ pub mod arith;
 mod arith_model;
 #[cfg(test)]
 mod arith_model_tests;
+#[cfg(test)]
+mod arith_tests;
 pub mod encode;
 #[cfg(test)]
 mod encode_flow_tests;
