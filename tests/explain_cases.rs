@@ -40,12 +40,16 @@ fn golden(full: &str) -> String {
 }
 
 fn explained(case: &Path) -> String {
+    explained_on(case, gloss::TargetName::X86_64Linux)
+}
+
+fn explained_on(case: &Path, target: gloss::TargetName) -> String {
     let name = case.file_name().unwrap().to_str().unwrap();
     let text = std::fs::read_to_string(case).unwrap();
     let (diagnostics, checked) = gloss::check_program(&text);
     let checked = checked.unwrap_or_else(|| panic!("{name}: does not check: {diagnostics:?}"));
     let full = checked
-        .explanation(name)
+        .explanation_for(name, target)
         .unwrap_or_else(|d| panic!("{name}: cannot be explained: {d:?}"));
     golden(&full)
 }
@@ -166,4 +170,23 @@ fn every_explain_case_matches() {
             );
         }
     }
+}
+
+/// Every case with an `.arm64-linux.explain` beside it must explain to that file for arm64
+/// Linux; a bless run rewrites the files that exist, then fails like the `.out` one.
+#[test]
+fn every_arm64_explain_golden_matches() {
+    let mut found = cases();
+    found.retain(|c| c.with_extension("arm64-linux.explain").is_file());
+    assert!(found.len() >= MIN_ARM64_EXPLAIN, "too few arm64 goldens");
+    for case in &found {
+        let file = case.with_extension("arm64-linux.explain");
+        let got = explained_on(case, gloss::TargetName::Arm64Linux);
+        if blessing() {
+            std::fs::write(&file, &got).unwrap();
+        }
+        let want = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(got, want, "{}", file.display());
+    }
+    assert!(!blessing(), "blessed, rerun without GLOSS_BLESS");
 }
