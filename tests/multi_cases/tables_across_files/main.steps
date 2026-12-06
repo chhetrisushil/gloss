@@ -1,0 +1,110 @@
+steps 34
+step 1 depth 0 line 4: "line 4: calling oldest of data/people.gloss"
+  cursor 3 start -> 7 oldest of data/people.gloss
+  push oldest of data/people.gloss call 4
+step 2 depth 1 data/people.gloss line 8: "data/people.gloss line 8: loaded people of data/people.gloss from people.csv (2 rows)"
+  cursor 7 oldest of data/people.gloss -> 8 oldest of data/people.gloss
+  set t0.people of data/people.gloss: {"list":[]} -> {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}
+step 3 depth 1 data/people.gloss line 9: "data/people.gloss line 9: best is Person with name \"Ann\", age 31"
+  cursor 8 oldest of data/people.gloss -> 9 oldest of data/people.gloss
+  set f1.best: none -> {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}
+step 4 depth 1 data/people.gloss line 10: "data/people.gloss line 10: p is Person with name \"Ann\", age 31"
+  cursor 9 oldest of data/people.gloss -> 10 oldest of data/people.gloss
+  set f1.p: none -> {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}
+  marker t0.people of data/people.gloss in f1: none -> 1
+step 5 depth 1 data/people.gloss line 11: "data/people.gloss line 11: 31 is greater than 31 is no, so the block is skipped"
+  cursor 10 oldest of data/people.gloss -> 11 oldest of data/people.gloss
+  condition none -> line 11: "age of p is greater than age of best" age of p={"number":"31"} age of best={"number":"31"} = no
+step 6 depth 1 data/people.gloss line 10: "data/people.gloss line 10: p is Person with name \"Bo\", age 64"
+  cursor 11 oldest of data/people.gloss -> 10 oldest of data/people.gloss
+  set f1.p: {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}} -> {"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}
+  marker t0.people of data/people.gloss in f1: 1 -> 2
+step 7 depth 1 data/people.gloss line 11: "data/people.gloss line 11: 64 is greater than 31, so the block runs"
+  cursor 10 oldest of data/people.gloss -> 11 oldest of data/people.gloss
+  condition line 11: "age of p is greater than age of best" age of p={"number":"31"} age of best={"number":"31"} = no -> line 11: "age of p is greater than age of best" age of p={"number":"64"} age of best={"number":"31"} = yes
+step 8 depth 1 data/people.gloss line 12: "data/people.gloss line 12: best becomes Person with name \"Bo\", age 64"
+  cursor 11 oldest of data/people.gloss -> 12 oldest of data/people.gloss
+  set f1.best: {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}} -> {"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}
+step 9 depth 0 line 4: "line 4: oldest of data/people.gloss gives \"Bo\""
+  cursor 12 oldest of data/people.gloss -> 4 oldest of data/people.gloss end
+  marker t0.people of data/people.gloss in f1: 2 -> none
+  forget f1.p at 2: {"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}} -> none
+  pop oldest of data/people.gloss call 4 best={"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}
+step 10 depth 0 line 4: "line 4: before is \"Bo\""
+  cursor 4 oldest of data/people.gloss end -> 4 start
+  set f0.before: none -> {"text":"Bo"}
+step 11 depth 0 line 5: "Bo"
+  cursor 4 start -> 5 start
+  output "Bo"
+step 12 depth 0 line 6: "line 6: calling enroll of data/people.gloss with who = \"Cy\", years = 70"
+  cursor 5 start -> 15 enroll of data/people.gloss
+  push enroll of data/people.gloss call 6 who={"text":"Cy"} years={"number":"70"}
+step 13 depth 1 data/people.gloss line 17: "data/people.gloss line 17: loaded people of data/people.gloss from people.csv (2 rows)"
+  cursor 15 enroll of data/people.gloss -> 17 enroll of data/people.gloss
+  set t0.people of data/people.gloss: {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]} -> {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}
+step 14 depth 1 data/people.gloss line 18: "data/people.gloss line 18: Person with name \"Cy\", age 70 is appended to people of data/people.gloss (now 3 items)"
+  cursor 17 enroll of data/people.gloss -> 18 enroll of data/people.gloss
+  set item 3 of t0.people of data/people.gloss: none -> {"record":"Person","fields":{"name":{"text":"Cy"},"age":{"number":"70"}}}
+step 15 depth 0 line 6: "line 6: enroll of data/people.gloss gives 3"
+  cursor 18 enroll of data/people.gloss -> 6 enroll of data/people.gloss end
+  pop enroll of data/people.gloss call 6 who={"text":"Cy"} years={"number":"70"}
+step 16 depth 0 line 6: "line 6: n is 3"
+  cursor 6 enroll of data/people.gloss end -> 6 start
+  set f0.n: none -> {"number":"3"}
+step 17 depth 0 line 7: "3"
+  cursor 6 start -> 7 start
+  output "3"
+step 18 depth 0 line 8: "line 8: calling oldest of data/people.gloss"
+  cursor 7 start -> 7 oldest of data/people.gloss
+  push oldest of data/people.gloss call 8
+step 19 depth 1 data/people.gloss line 8: "data/people.gloss line 8: loaded people of data/people.gloss from people.csv (2 rows)"
+  cursor 7 oldest of data/people.gloss -> 8 oldest of data/people.gloss
+  set t0.people of data/people.gloss: {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}},{"record":"Person","fields":{"name":{"text":"Cy"},"age":{"number":"70"}}}]} -> {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}
+step 20 depth 1 data/people.gloss line 9: "data/people.gloss line 9: best is Person with name \"Ann\", age 31"
+  cursor 8 oldest of data/people.gloss -> 9 oldest of data/people.gloss
+  set f1.best: none -> {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}
+step 21 depth 1 data/people.gloss line 10: "data/people.gloss line 10: p is Person with name \"Ann\", age 31"
+  cursor 9 oldest of data/people.gloss -> 10 oldest of data/people.gloss
+  set f1.p: none -> {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}
+  marker t0.people of data/people.gloss in f1: none -> 1
+step 22 depth 1 data/people.gloss line 11: "data/people.gloss line 11: 31 is greater than 31 is no, so the block is skipped"
+  cursor 10 oldest of data/people.gloss -> 11 oldest of data/people.gloss
+  condition line 11: "age of p is greater than age of best" age of p={"number":"64"} age of best={"number":"31"} = yes -> line 11: "age of p is greater than age of best" age of p={"number":"31"} age of best={"number":"31"} = no
+step 23 depth 1 data/people.gloss line 10: "data/people.gloss line 10: p is Person with name \"Bo\", age 64"
+  cursor 11 oldest of data/people.gloss -> 10 oldest of data/people.gloss
+  set f1.p: {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}} -> {"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}
+  marker t0.people of data/people.gloss in f1: 1 -> 2
+step 24 depth 1 data/people.gloss line 11: "data/people.gloss line 11: 64 is greater than 31, so the block runs"
+  cursor 10 oldest of data/people.gloss -> 11 oldest of data/people.gloss
+  condition line 11: "age of p is greater than age of best" age of p={"number":"31"} age of best={"number":"31"} = no -> line 11: "age of p is greater than age of best" age of p={"number":"64"} age of best={"number":"31"} = yes
+step 25 depth 1 data/people.gloss line 12: "data/people.gloss line 12: best becomes Person with name \"Bo\", age 64"
+  cursor 11 oldest of data/people.gloss -> 12 oldest of data/people.gloss
+  set f1.best: {"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}} -> {"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}
+step 26 depth 0 line 8: "line 8: oldest of data/people.gloss gives \"Bo\""
+  cursor 12 oldest of data/people.gloss -> 8 oldest of data/people.gloss end
+  marker t0.people of data/people.gloss in f1: 2 -> none
+  forget f1.p at 2: {"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}} -> none
+  pop oldest of data/people.gloss call 8 best={"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}
+step 27 depth 0 line 8: "line 8: after is \"Bo\""
+  cursor 8 oldest of data/people.gloss end -> 8 start
+  set f0.after: none -> {"text":"Bo"}
+step 28 depth 0 line 9: "Bo"
+  cursor 8 start -> 9 start
+  output "Bo"
+step 29 depth 0 line 10: "line 10: calling keep of data/people.gloss"
+  cursor 9 start -> 21 keep of data/people.gloss
+  push keep of data/people.gloss call 10
+step 30 depth 1 data/people.gloss line 22: "data/people.gloss line 22: loaded people of data/people.gloss from people.csv (2 rows)"
+  cursor 21 keep of data/people.gloss -> 22 keep of data/people.gloss
+  set t0.people of data/people.gloss: {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]} -> {"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}
+step 31 depth 1 data/people.gloss line 23: "data/people.gloss line 23: saved people of data/people.gloss to people.csv (2 rows)"
+  cursor 22 keep of data/people.gloss -> 23 keep of data/people.gloss
+step 32 depth 0 line 10: "line 10: keep of data/people.gloss gives 2"
+  cursor 23 keep of data/people.gloss -> 10 keep of data/people.gloss end
+  pop keep of data/people.gloss call 10
+step 33 depth 0 line 10: "line 10: kept is 2"
+  cursor 10 keep of data/people.gloss end -> 10 start
+  set f0.kept: none -> {"number":"2"}
+step 34 depth 0 line 11: "2"
+  cursor 10 start -> 11 start
+  output "2"
