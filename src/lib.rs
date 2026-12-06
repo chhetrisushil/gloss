@@ -344,6 +344,16 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_target_gives_a_program_diagnostic_with_one_full_stop() {
+        use crate::target::TargetName::Arm64Macos;
+        let (_, checked) = super::check_program("feature start\n  show 1\n");
+        let d = checked.unwrap().executable_for(Arm64Macos).unwrap_err();
+        assert_eq!(d.line, None);
+        assert_eq!(d.problem, "gloss cannot build for arm64 macOS yet");
+        assert_eq!(d.render(), "gloss cannot build for arm64 macOS yet.");
+    }
+
+    #[test]
     fn flowcharts_label_a_continued_statement_on_two_lines() {
         let text = "feature start\n  show 1,\n    2\n";
         let (_, checked) = super::check_program(text);
