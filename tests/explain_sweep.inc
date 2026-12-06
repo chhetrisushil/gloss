@@ -5,7 +5,7 @@
 const MIN_EXPLAIN_CASES: usize = 17;
 
 /// The cases with an `.arm64-linux.explain` golden; raised by every change that adds one.
-const MIN_ARM64_EXPLAIN: usize = 1;
+const MIN_ARM64_EXPLAIN: usize = 2;
 
 /// The program `<stem>.gloss` that the golden `<stem>.arm64-linux.explain` belongs to.
 fn arm64_program(path: &Path) -> Option<PathBuf> {
