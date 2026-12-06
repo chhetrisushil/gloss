@@ -110,6 +110,10 @@ pub fn text(a: &A) -> String {
         A::MovN(d, v, s) => mov_wide(*d, *v, *s, true),
         A::MovK(d, v, 0) => format!("movk {}, #{v:#x}", reg(*d)),
         A::MovK(d, v, s) => format!("movk {}, #{v:#x}, lsl #{s}", reg(*d)),
+        // `add d, s, #0` names `sp` for the alias; with neither, objdump prints the `add`.
+        A::MovSp(d, s) if *d != R::Sp && *s != R::Sp => {
+            format!("add {}, {}, #0x0", reg(*d), reg(*s))
+        }
         A::MovR(d, s) | A::MovSp(d, s) => format!("mov {}, {}", reg(*d), reg(*s)),
         // objdump prints `add x0, sp, #0` (and every `add` of 0 that touches sp) as `mov`.
         A::AddI(d, n, 0) if *d == R::Sp || *n == R::Sp => {
@@ -117,15 +121,27 @@ pub fn text(a: &A) -> String {
         }
         A::AddI(d, n, v) => format!("add {}, {}, #{v:#x}", reg(*d), reg(*n)),
         A::SubI(d, n, v) => format!("sub {}, {}, #{v:#x}", reg(*d), reg(*n)),
+        // objdump prints `adds`/`subs` into `xzr` as `cmn`/`cmp`.
+        A::AddsI(R::Xzr, n, v) => format!("cmn {}, #{v:#x}", reg(*n)),
+        A::SubsI(R::Xzr, n, v) => format!("cmp {}, #{v:#x}", reg(*n)),
         A::AddsI(d, n, v) => format!("adds {}, {}, #{v:#x}", reg(*d), reg(*n)),
         A::SubsI(d, n, v) => format!("subs {}, {}, #{v:#x}", reg(*d), reg(*n)),
         A::Add(d, n, m) => three("add", *d, *n, *m),
+        // `sub d, xzr, m` is `neg`, `subs d, xzr, m` is `negs`.
+        A::Sub(d, R::Xzr, m) => format!("neg {}, {}", reg(*d), reg(*m)),
         A::Sub(d, n, m) => three("sub", *d, *n, *m),
+        A::Adds(R::Xzr, n, m) => format!("cmn {}, {}", reg(*n), reg(*m)),
         A::Adds(d, n, m) => three("adds", *d, *n, *m),
+        A::Subs(R::Xzr, n, m) => format!("cmp {}, {}", reg(*n), reg(*m)),
+        A::Subs(d, R::Xzr, m) => format!("negs {}, {}", reg(*d), reg(*m)),
         A::Subs(d, n, m) => three("subs", *d, *n, *m),
         A::Neg(d, s) => format!("neg {}, {}", reg(*d), reg(*s)),
+        // `subs xzr, xzr, s` is `cmp xzr, s`.
+        A::Negs(R::Xzr, s) => format!("cmp xzr, {}", reg(*s)),
         A::Negs(d, s) => format!("negs {}, {}", reg(*d), reg(*s)),
         A::And(d, n, m) => three("and", *d, *n, *m),
+        // `orr d, xzr, m` is `mov`.
+        A::Orr(d, R::Xzr, m) => format!("mov {}, {}", reg(*d), reg(*m)),
         A::Orr(d, n, m) => three("orr", *d, *n, *m),
         A::Eor(d, n, m) => three("eor", *d, *n, *m),
         A::Mul(d, n, m) => three("mul", *d, *n, *m),
@@ -133,6 +149,8 @@ pub fn text(a: &A) -> String {
         A::Umulh(d, n, m) => three("umulh", *d, *n, *m),
         A::Sdiv(d, n, m) => three("sdiv", *d, *n, *m),
         A::Udiv(d, n, m) => three("udiv", *d, *n, *m),
+        // `msub d, n, m, xzr` is `mneg`.
+        A::Msub(d, n, m, R::Xzr) => three("mneg", *d, *n, *m),
         A::Msub(d, n, m, a) => format!("msub {}, {}, {}, {}", reg(*d), reg(*n), reg(*m), reg(*a)),
         // `lsl #0` is `ubfm #0, #63`, which objdump prints as `lsr #0`.
         A::Lsl(d, s, 0) => format!("lsr {}, {}, #0", reg(*d), reg(*s)),

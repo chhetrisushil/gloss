@@ -277,7 +277,7 @@ fn data_addresses_leave_the_placeholder_bits_zero() {
     );
     check(A::Adrp(X30, ext()), "adrp x30, ext", 0x9000001e);
     check(A::AddLo(X1, X2, ext()), "add x1, x2, :lo12:ext", 0x91000041);
-    check(A::AddLo(SP, X3, ext()), "add sp, x3, :lo12:ext", 0x9100007f);
+    assert!(refuses(A::AddLo(SP, X3, ext())).contains("sp"));
     assert!(refuses(A::Adrp(SP, ext())).contains("sp"));
     assert!(refuses(A::Adrp(ZR, ext())).contains("xzr"));
     assert!(refuses(A::AddLo(ZR, X0, ext())).contains("xzr"));

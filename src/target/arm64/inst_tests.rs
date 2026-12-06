@@ -179,6 +179,23 @@ fn data_addresses_and_branches_are_symbolic() {
 }
 
 #[test]
+fn forms_objdump_prints_as_an_alias_are_printed_as_the_alias() {
+    let zr = R::Xzr;
+    assert_eq!(text(&A::MovSp(X1, X0)), "add x1, x0, #0x0");
+    assert_eq!(text(&A::MovSp(X1, R::Sp)), "mov x1, sp");
+    assert_eq!(text(&A::Adds(zr, X0, X1)), "cmn x0, x1");
+    assert_eq!(text(&A::Subs(zr, X0, X1)), "cmp x0, x1");
+    assert_eq!(text(&A::AddsI(zr, X0, 5)), "cmn x0, #0x5");
+    assert_eq!(text(&A::SubsI(zr, X0, 5)), "cmp x0, #0x5");
+    assert_eq!(text(&A::Sub(X0, zr, X1)), "neg x0, x1");
+    assert_eq!(text(&A::Subs(X0, zr, X1)), "negs x0, x1");
+    assert_eq!(text(&A::Negs(zr, X1)), "cmp xzr, x1");
+    assert_eq!(text(&A::Orr(X0, zr, X1)), "mov x0, x1");
+    assert_eq!(text(&A::Msub(X0, X1, X2, zr)), "mneg x0, x1, x2");
+    assert_eq!(text(&A::Msub(X0, X1, X2, X3)), "msub x0, x1, x2, x3");
+}
+
+#[test]
 fn control_and_markers() {
     assert_eq!(text(&A::Ret), "ret");
     assert_eq!(text(&A::Svc), "svc #0x0");
