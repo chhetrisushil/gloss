@@ -1,11 +1,11 @@
-//! Whole IR modules become executables that run on Linux.
+//! Whole IR modules become executables that run on Linux, on every target with a runner.
 
 mod run_support;
 
 use gloss::ir::Reg::A;
 use gloss::ir::{Function, Inst, Module, Prim};
 use gloss::target::x86_64_linux;
-use run_support::{TempDir, run};
+use run_support::{TempDir, count_cases, current_target, each_target, run};
 use std::os::unix::fs::PermissionsExt;
 
 fn start(body: Vec<Inst>) -> Function {
@@ -17,14 +17,15 @@ fn start(body: Vec<Inst>) -> Function {
     }
 }
 
-/// Builds `m`, runs it with no input, and returns what it did; `None` without a runner.
-fn build_and_run(m: &Module, name: &str) -> Option<run_support::Ran> {
-    let bytes = x86_64_linux().executable(m).expect("the module builds");
-    let dir = TempDir::new(name);
+/// Builds `m` for the current target, runs it with no input, and returns what it did.
+fn build_and_run(m: &Module, name: &str) -> run_support::Ran {
+    let target = gloss::target::for_name(current_target()).expect("the target builds");
+    let bytes = target.executable(m).expect("the module builds");
+    let dir = TempDir::new(&format!("{name}-{}", current_target().flag()));
     let path = dir.0.join("prog");
     std::fs::write(&path, bytes).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    run(&path, b"")
+    run(&path, b"").expect("the target has a runner")
 }
 
 #[test]
@@ -45,9 +46,11 @@ fn a_module_writing_hi_prints_it_and_exits_zero() {
         Inst::Push(A),
         Inst::System(Prim::Exit),
     ]));
-    if let Some(ran) = build_and_run(&m, "hi") {
+    each_target(|target| {
+        let ran = build_and_run(&m, "hi");
         assert_eq!(ran.unwrap(), (0, b"hi\n".to_vec(), Vec::new()));
-    }
+        count_cases("executable_runs hi", target, 1, 1);
+    });
 }
 
 #[test]
@@ -91,9 +94,10 @@ fn a_function_named_like_a_helper_does_not_clash() {
     ];
     body.extend(exit(99));
     m.functions.push(function("_start", body));
-    if let Some(ran) = build_and_run(&m, "clash") {
-        assert_eq!(ran.unwrap().0, 7);
-    }
+    each_target(|target| {
+        assert_eq!(build_and_run(&m, "clash").unwrap().0, 7);
+        count_cases("executable_runs clash", target, 1, 1);
+    });
 }
 
 #[test]

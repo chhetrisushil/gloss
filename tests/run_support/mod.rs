@@ -50,6 +50,60 @@ pub fn runners() -> Vec<(TargetName, Vec<String>)> {
     host_runners().to_vec()
 }
 
+thread_local! {
+    static CURRENT: std::cell::Cell<TargetName> = const { std::cell::Cell::new(TargetName::X86_64Linux) };
+}
+
+/// The target the `run*` functions of this thread run for: x86-64 Linux outside `each_target`.
+pub fn current_target() -> TargetName {
+    CURRENT.with(|c| c.get())
+}
+
+/// Runs `body` once for every target with a runner (ruling P15), the `run*` functions of this
+/// thread using that target's runner. A panic is re-raised with the target named first, as
+/// `arm64 Linux: ...`. The skip message is printed when there is no x86-64 runner.
+pub fn each_target(mut body: impl FnMut(TargetName)) {
+    let found = runners();
+    if !found.iter().any(|(t, _)| *t == TargetName::X86_64Linux) {
+        skip();
+    }
+    for (target, _) in found {
+        CURRENT.with(|c| c.set(target));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(target)));
+        CURRENT.with(|c| c.set(TargetName::X86_64Linux));
+        if let Err(payload) = result {
+            let message = match payload.downcast_ref::<String>() {
+                Some(s) => s.clone(),
+                None => payload
+                    .downcast_ref::<&str>()
+                    .map_or_else(|| "panicked".to_string(), |s| s.to_string()),
+            };
+            panic!("{}: {message}", target.display());
+        }
+    }
+}
+
+/// Prints how many cases `suite` really ran for `target` (to standard error, past the harness's
+/// capture) and fails when that is fewer than `min`: a runner that runs nothing must not pass.
+pub fn count_cases(suite: &str, target: TargetName, ran: usize, min: usize) {
+    let _ = writeln!(
+        std::io::stderr(),
+        "{suite}: {} ran {ran} cases",
+        target.display()
+    );
+    assert!(ran >= min, "{suite}: ran {ran} cases, fewer than {min}");
+}
+
+/// `gloss build --target <current target> <source>`, ready to run.
+pub fn build_command(source: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gloss"));
+    cmd.arg("build")
+        .arg(source)
+        .arg("--target")
+        .arg(current_target().flag());
+    cmd
+}
+
 /// Prints the skip message straight to standard error, past the test harness's capture.
 pub fn skip() {
     let _ = writeln!(std::io::stderr(), "{SKIP}");
@@ -62,19 +116,24 @@ pub const LIMITS_SKIP: &str =
 /// which a 64 MB limit must refuse. QEMU user emulation ignores the limit, so a program
 /// meant to run out of memory would instead be killed by the machine's OOM killer.
 pub fn limits_hold(prefix: &[String]) -> bool {
-    static HOLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *HOLD.get_or_init(|| {
-        let probe = "ulimit -v 65536; dd if=/dev/zero of=/dev/null bs=200M count=1";
-        let mut words = prefix.iter().map(String::as_str).chain(["sh", "-c", probe]);
-        let program = words.next().expect("the probe has a program");
-        let status = Command::new(program)
-            .args(words)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .expect("the runner starts");
-        !status.success()
-    })
+    // Probed once per runner: each target's machine answers for itself.
+    static HOLD: std::sync::Mutex<Vec<(Vec<String>, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut known = HOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, hold)) = known.iter().find(|(p, _)| p == prefix) {
+        return *hold;
+    }
+    let probe = "ulimit -v 65536; dd if=/dev/zero of=/dev/null bs=200M count=1";
+    let mut words = prefix.iter().map(String::as_str).chain(["sh", "-c", probe]);
+    let program = words.next().expect("the probe has a program");
+    let status = Command::new(program)
+        .args(words)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("the runner starts");
+    let hold = !status.success();
+    known.push((prefix.to_vec(), hold));
+    hold
 }
 
 /// Whether `id -u` says the runner's user is root, which ignores permission bits: a case that
@@ -157,7 +216,7 @@ fn run_core(
     args: &[&str],
     folder: Option<&Path>,
 ) -> Option<Ran> {
-    let Some(prefix) = runner() else {
+    let Some(prefix) = runner_for(current_target()) else {
         skip();
         return None;
     };
