@@ -4,6 +4,9 @@
 mod check;
 mod graph;
 mod layout;
+// Drawn by task 8.
+#[allow(dead_code)]
+mod overview;
 mod route;
 mod svg;
 #[cfg(test)]
