@@ -72,7 +72,6 @@ pub fn required() -> Vec<A> {
         A::MovK(R::X(10), 8, 16),
         A::Str(R::Xzr, sp, 8),
         A::Str(R::X(10), sp, 16),
-        A::MovN(R::X(4), 0, 0),
         A::MovSp(R::X(1), sp),
         A::AddsI(R::Xzr, x0, 0xfff),
         A::Ldr(x0, sp, 0),
@@ -110,6 +109,8 @@ pub fn sweep() -> (Vec<A>, Vec<(A, String)>) {
 pub fn kind(a: &A, err: &str) -> &'static str {
     if matches!(a, A::AddLo(R::Sp, ..) | A::AddLo(_, R::Sp, _)) {
         "addlo names sp"
+    } else if err.contains("one register twice") {
+        "load pair repeats a register"
     } else if err.contains("transfer register") {
         "writeback base is a transfer register"
     } else if err.contains("offset") {

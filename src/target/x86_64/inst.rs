@@ -130,14 +130,7 @@ fn mem(m: &Mem) -> String {
     }
 }
 
-pub(crate) fn sym(s: &Sym) -> String {
-    match s {
-        Sym::Text(n) => format!("text_{n}"),
-        Sym::Desc(n) => format!("desc_{n}"),
-        Sym::Global(g) => g.name().to_string(),
-        Sym::Label(l) => l.clone(),
-    }
-}
+pub(crate) use crate::target::sym;
 
 fn alu(op: AluOp) -> &'static str {
     match op {

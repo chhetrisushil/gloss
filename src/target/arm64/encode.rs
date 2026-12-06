@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::inst::{A, Cc, R, text};
+use super::inst::{A, Cc, R, reg, scaled_byte_offset, scaled_word_offset, text};
 use crate::target::Sym;
 
 /// The part of an address a data reference fills in.
@@ -52,7 +52,7 @@ pub fn encode(xs: &[A]) -> Result<Encoded, String> {
             }
             A::Comment(_) => {}
             _ => {
-                let word = one(a).map_err(|m| format!("{m} in {}", text(a)))?;
+                let word = one(a).map_err(|m| format!("{m} in {}", shown(a)))?;
                 let at = e.words.len() * 4;
                 match a {
                     A::Adrp(_, sym) => e.refs.push(DataRef {
@@ -75,13 +75,15 @@ pub fn encode(xs: &[A]) -> Result<Encoded, String> {
         let Some(&target) = e.labels.get(label) else {
             return Err(format!("label {label} is not defined"));
         };
-        let delta = (target / 4) as i64 - i as i64;
-        let Some(f) = field(delta, bits) else {
-            return Err(format!("label {label} is out of range"));
-        };
-        e.words[i] |= f << at;
+        e.words[i] |= displacement(i, target, label, bits)? << at;
     }
     Ok(e)
+}
+
+/// The `bits`-wide field for a branch at word `i` to a label at byte offset `target`.
+pub(super) fn displacement(i: usize, target: usize, label: &str, bits: u32) -> Result<u32, String> {
+    let delta = (target / 4) as i64 - i as i64;
+    field(delta, bits).ok_or_else(|| format!("label {label} is out of range"))
 }
 
 /// A branch with its label field left zero: the word, the field's width and its position.
@@ -190,17 +192,35 @@ fn wide(base: u32, d: R, v: u16, s: u8) -> Result<u32, String> {
 }
 
 /// A load or store of a register at `base + offset`. `scaled` is the opcode of the unsigned
-/// scaled-offset form (offset divided by `unit`, 12 bits); `unscaled` that of the 9-bit signed
-/// form. Both are checked against the ranges and named in the error.
-fn mem(scaled: u32, unscaled: u32, unit: i32, t: R, b: R, o: i32) -> Result<u32, String> {
+/// scaled-offset form (offset divided by `unit`, 12 bits), used when `is_scaled` holds (the
+/// `inst` predicate that also decides the text); `unscaled` that of the 9-bit signed form.
+/// Both are checked against the ranges and named in the error.
+fn mem(
+    (scaled, unscaled, unit): (u32, u32, i32),
+    is_scaled: fn(i32) -> bool,
+    t: R,
+    b: R,
+    o: i32,
+) -> Result<u32, String> {
     let (rt, rn) = (zr(t)?, spr(b)?);
-    if o >= 0 && o % unit == 0 && o / unit <= 4095 {
+    if is_scaled(o) {
         return Ok(scaled | ((o / unit) as u32) << 10 | rn << 5 | rt);
     }
     if (-256..=255).contains(&o) {
         return Ok(unscaled | ((o & 0x1ff) as u32) << 12 | rn << 5 | rt);
     }
     Err(format!("offset {o} is not encodable"))
+}
+
+/// An instruction as an error names it: a load or store by its registers (its text would
+/// name `ldur` for an offset `ldur` cannot hold), any other by its text.
+fn shown(a: &A) -> String {
+    match a {
+        A::Ldr(t, b, _) | A::Str(t, b, _) | A::Ldrb(t, b, _) | A::Strb(t, b, _) => {
+            format!("a load or store of {} from {}", reg(*t), reg(*b))
+        }
+        _ => text(a),
+    }
 }
 
 /// A load or store that writes its base back may not also transfer the base register
@@ -269,13 +289,39 @@ fn one(a: &A) -> Result<u32, String> {
         A::Lsl(d, s, n) => bitfield(0xd340_0000, *d, *s, *n, true)?,
         A::Lsr(d, s, n) => bitfield(0xd340_0000, *d, *s, *n, false)?,
         A::Asr(d, s, n) => bitfield(0x9340_0000, *d, *s, *n, false)?,
-        A::Ldr(t, b, o) => mem(0xf940_0000, 0xf840_0000, 8, *t, *b, *o)?,
-        A::Str(t, b, o) => mem(0xf900_0000, 0xf800_0000, 8, *t, *b, *o)?,
-        A::Ldrb(t, b, o) => mem(0x3940_0000, 0x3840_0000, 1, *t, *b, *o)?,
-        A::Strb(t, b, o) => mem(0x3900_0000, 0x3800_0000, 1, *t, *b, *o)?,
+        A::Ldr(t, b, o) => mem(
+            (0xf940_0000, 0xf840_0000, 8),
+            scaled_word_offset,
+            *t,
+            *b,
+            *o,
+        )?,
+        A::Str(t, b, o) => mem(
+            (0xf900_0000, 0xf800_0000, 8),
+            scaled_word_offset,
+            *t,
+            *b,
+            *o,
+        )?,
+        A::Ldrb(t, b, o) => mem(
+            (0x3940_0000, 0x3840_0000, 1),
+            scaled_byte_offset,
+            *t,
+            *b,
+            *o,
+        )?,
+        A::Strb(t, b, o) => mem(
+            (0x3900_0000, 0x3800_0000, 1),
+            scaled_byte_offset,
+            *t,
+            *b,
+            *o,
+        )?,
         A::StrPre(t, b, o) => indexed(0xf800_0c00, *t, *b, *o)?,
         A::LdrPost(t, b, o) => indexed(0xf840_0400, *t, *b, *o)?,
         A::StpPre(t, u, b, o) => pair(0xa980_0000, *t, *u, *b, *o)?,
+        // a load into one register twice is unpredictable (`xzr` included)
+        A::LdpPost(t, u, ..) if t == u => return Err("a load pair names one register twice".into()),
         A::LdpPost(t, u, b, o) => pair(0xa8c0_0000, *t, *u, *b, *o)?,
         A::Blr(R::Xzr) => return Err("xzr is not allowed here".to_string()),
         A::Blr(r) => 0xd63f_0000 | zr(*r)? << 5,

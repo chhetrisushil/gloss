@@ -125,6 +125,8 @@ fn add_and_subtract_registers() {
     check(A::Sub(X0, SP, X2), "sub x0, sp, x2", 0xcb2263e0);
     check(A::Sub(SP, X1, X2), "sub sp, x1, x2", 0xcb22603f);
     check(A::Adds(X0, X1, X2), "adds x0, x1, x2", 0xab020020);
+    check(A::Adds(X17, X16, X15), "adds x17, x16, x15", 0xab0f0211);
+    check(A::Adds(X9, X10, R::X(11)), "adds x9, x10, x11", 0xab0b0149);
     check(A::Adds(X0, SP, X1), "adds x0, sp, x1", 0xab2163e0);
     check(A::Subs(X0, X1, X2), "subs x0, x1, x2", 0xeb020020);
     check(A::Subs(X9, SP, X10), "subs x9, sp, x10", 0xeb2a63e9);
@@ -136,6 +138,8 @@ fn negate_compare_and_set() {
     check(A::Neg(X9, X9), "neg x9, x9", 0xcb0903e9);
     check(A::Neg(X0, ZR), "neg x0, xzr", 0xcb1f03e0);
     check(A::Negs(X0, X1), "negs x0, x1", 0xeb0103e0);
+    check(A::Negs(X17, X29), "negs x17, x29", 0xeb1d03f1);
+    check(A::Negs(X9, X10), "negs x9, x10", 0xeb0a03e9);
     check(A::Negs(X0, X0), "negs x0, x0", 0xeb0003e0);
     check(A::Negs(X0, ZR), "negs x0, xzr", 0xeb1f03e0);
     check(A::Cmp(X0, X1), "cmp x0, x1", 0xeb01001f);
@@ -214,6 +218,8 @@ fn logic_multiply_and_divide() {
 fn shifts_by_an_immediate() {
     check(A::Lsl(X0, X1, 3), "lsl x0, x1, #3", 0xd37df020);
     check(A::Lsl(X0, X1, 63), "lsl x0, x1, #63", 0xd3410020);
+    check(A::Lsl(X9, X10, 5), "lsl x9, x10, #5", 0xd37be949);
+    check(A::Lsl(X30, X29, 1), "lsl x30, x29, #1", 0xd37ffbbe);
     check(A::Lsl(X0, X1, 0), "lsr x0, x1, #0", 0xd340fc20);
     check(A::Lsr(X0, X1, 3), "lsr x0, x1, #3", 0xd343fc20);
     check(A::Lsr(X9, X10, 63), "lsr x9, x10, #63", 0xd37ffd49);
@@ -308,6 +314,18 @@ fn a_writeback_that_also_transfers_its_base_is_refused() {
     assert!(refuses(A::LdpPost(X1, X0, X1, 16)).contains("base"));
     assert!(encode(&[A::StpPre(X29, X30, SP, -16)]).is_ok());
     assert!(encode(&[A::StrPre(X0, X1, -16)]).is_ok());
+}
+
+#[test]
+fn a_load_pair_into_one_register_twice_is_refused() {
+    // the architecture leaves `ldp t, t` unpredictable, `xzr` included; a store pair may repeat
+    for t in [X0, X9, ZR] {
+        let m = refuses(A::LdpPost(t, t, SP, 16));
+        assert!(m.contains("one register twice"), "{m}");
+    }
+    assert!(encode(&[A::StpPre(X0, X0, SP, -16)]).is_ok());
+    assert!(encode(&[A::StpPre(ZR, ZR, SP, -16)]).is_ok());
+    assert!(encode(&[A::LdpPost(X0, ZR, SP, 16)]).is_ok());
 }
 
 #[test]
