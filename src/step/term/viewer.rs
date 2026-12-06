@@ -135,13 +135,14 @@ impl Viewer {
         let timeline = self.player.timeline();
         let unit_of = |name: &str| {
             let feature = timeline.features.iter().find(|f| f.name == name);
+            debug_assert!(feature.is_some(), "no feature {name:?} in the timeline");
             feature.map_or(0, |f| f.unit)
         };
         // The cursor's line is in the file the step's own line is in (R6), except at an enter,
         // where the cursor is on the callee's first line, in the callee's file. A leave has
         // its callee as the cursor's feature but the caller's line.
         let unit = match (self.player.pos(), cursor.end) {
-            (n, true) => timeline.steps[n - 1].unit,
+            (n, true) => timeline.steps[n.saturating_sub(1)].unit,
             _ => unit_of(&cursor.feature),
         };
         // A frame's call line is in its caller's file, the frame below it.
@@ -175,7 +176,9 @@ impl Viewer {
             panels::draw_output(g, r, model);
         }
         if let Some(r) = p.chart {
-            let title = panels::chart_title(&cursor.feature, self.app.follow());
+            // The frame leaves its width minus four characters for the title.
+            let room = r.w.saturating_sub(4);
+            let title = panels::chart_title(&cursor.feature, self.app.follow(), room);
             screen::frame(g, r, &title);
             let chart = self.charts.iter().find(|c| c.feature == cursor.feature);
             let lit = chart

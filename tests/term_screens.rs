@@ -459,7 +459,8 @@ fn the_screens_of_a_program_in_several_files_follow_the_file_the_step_is_in() {
         (14, "│> hello of greet.gloss  (line 5)"),
     ];
     starts(&g, &rows, "inside greet.gloss");
-    assert!(row(&g, 1).contains("┌ flowchart hello of greet.gloss"));
+    // The panel is too narrow for the whole title: the name is cut, `(follow)` is kept.
+    assert!(row(&g, 1).contains("┌ flowchart hello of greet.g… (follow) ┐"));
     assert!(
         !row(&g, 5).contains("run hello"),
         "no main-file line is shown"
