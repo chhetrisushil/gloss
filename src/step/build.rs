@@ -347,6 +347,22 @@ impl Builder<'_> {
             let place = path.unwrap_or("the program");
             return Err(self.error(ErrorKind::NoFit, format!("line {line} is not in {place}")));
         }
+        // The event belongs to the running feature's file: an enter and a leave to the caller's.
+        let below = match event {
+            Event::Enter { .. } => Some(self.open()),
+            Event::Leave { .. } => self.open().checked_sub(1),
+            _ => Some(self.open()),
+        };
+        if let Some(frame) = below {
+            let running = &self.model.frames[frame].feature;
+            let of = self.features.iter().find(|f| f.name == *running);
+            if let Some(of) = of.filter(|f| f.unit != unit) {
+                let home = self.files[of.unit].0.unwrap_or("the program");
+                let here = path.unwrap_or("the program");
+                let why = format!("{} is in {home} but the event is in {here}", of.name);
+                return Err(self.error(ErrorKind::NoFit, why));
+            }
+        }
         let (mut out, mut err) = (vec![], vec![]);
         let seen = self.narrator.line(raw, &mut out, &mut err);
         seen.expect("a Vec takes every write")
