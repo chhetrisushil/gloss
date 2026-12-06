@@ -13,7 +13,7 @@ use gloss::source::Source;
 use gloss::{check_files, check_source, format_source, parse_source};
 use run_support::{
     DEADLINE, TempDir, build_command, count_cases, current_target, each_target, run_limited,
-    run_within,
+    run_within, runner_for,
 };
 
 static SPEC: LazyLock<String> = LazyLock::new(|| include_str!("../spec/v0.md").to_string());
@@ -512,7 +512,7 @@ fn build_and_run_the_programs() -> usize {
         "the spec has {sentences} `prints \"` sentences but the table holds {}",
         PRINTS.len()
     );
-    let mut built = 0;
+    let (mut built, mut ran_programs) = (0, 0);
     for (index, block) in blocks.iter().enumerate() {
         if classify(block) != Class::Program {
             continue;
@@ -547,7 +547,10 @@ fn build_and_run_the_programs() -> usize {
             panic!("{name} ({first:?}) is a complete program with no expected output");
         };
         // No spec program asks a question, so there is no input.
-        let ran = run_limited(&exe, b"", DEADLINE, &[], None).expect("a runner");
+        let Some(ran) = run_limited(&exe, b"", DEADLINE, &[], None) else {
+            continue; // no runner: the build checks above were the case
+        };
+        ran_programs += 1;
         let (status, stdout, stderr) = ran.unwrap();
         assert_eq!(
             status,
@@ -563,7 +566,7 @@ fn build_and_run_the_programs() -> usize {
         drop(dir);
     }
     assert_eq!(built, PRINTS.len(), "programs built and checked");
-    built
+    ran_programs
 }
 
 /// One minimal program per run-time failure: the number, the message after `line N: failure K: `
@@ -785,8 +788,9 @@ fn test_count(block: &str) -> usize {
     block.lines().filter(|l| l.starts_with("test \"")).count()
 }
 
-/// Builds `source` as a test executable for the current target and runs it with no input.
-fn run_tests(name: &str, source: &str) -> (i32, String) {
+/// Builds `source` as a test executable for the current target and runs it with no input;
+/// `None` (after the build, which is checked) without a runner.
+fn run_tests(name: &str, source: &str) -> Option<(i32, String)> {
     let bytes = match gloss::check_program(source) {
         (_, Some(checked)) => checked.test_executable_for(current_target()),
         (diagnostics, None) => panic!("{name}: does not check: {diagnostics:?}"),
@@ -796,8 +800,8 @@ fn run_tests(name: &str, source: &str) -> (i32, String) {
     let exe = dir.0.join("tests");
     std::fs::write(&exe, bytes).unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (status, out, _) = run_within(&exe, b"", DEADLINE).expect("a runner").unwrap();
-    (status, String::from_utf8(out).unwrap())
+    let (status, out, _) = run_within(&exe, b"", DEADLINE)?.unwrap();
+    Some((status, String::from_utf8(out).unwrap()))
 }
 
 #[test]
@@ -836,18 +840,25 @@ fn run_the_programs_with_tests() -> usize {
         let needs_start = block.contains("run start");
         if class == Class::Top && needs_start {
             // These tests run `start`, which the stand-in context does not have: build only.
-            gloss::build_test_executable(&source)
-                .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
+            match gloss::check_program(&source) {
+                (_, Some(checked)) => checked.test_executable_for(current_target()),
+                (diagnostics, None) => panic!("{name}: does not check: {diagnostics:?}"),
+            }
+            .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
             continue;
         }
-        let (status, out) = run_tests(&name, &source);
+        let Some((status, out)) = run_tests(&name, &source) else {
+            continue; // no runner: the build was the check
+        };
         let want = format!("\n{tests} passed, 0 failed\n");
         assert!(out.ends_with(&want), "{name}: {out}");
         assert_eq!(status, 0, "{name}: {out}");
         run_programs += 1;
     }
     // The section 13 program and the section 9 `category_total` test.
-    assert_eq!(run_programs, 2, "spec programs with tests that were run");
+    if runner_for(current_target()).is_some() {
+        assert_eq!(run_programs, 2, "spec programs with tests that were run");
+    }
     run_programs
 }
 
@@ -893,7 +904,9 @@ fn the_section_9_report_sample_is_the_real_report() {
         23
     );
     each_target(|_| {
-        let (status, out) = run_tests("report-sample", &source);
+        let Some((status, out)) = run_tests("report-sample", &source) else {
+            return;
+        };
         assert_eq!(out, sample, "the spec's report sample");
         assert_eq!(status, 1);
     });

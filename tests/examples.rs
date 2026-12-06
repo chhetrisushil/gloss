@@ -100,8 +100,10 @@ fn every_example_builds_runs_and_shows_its_output() {
                     "case {name}: {name}.allow is not what the build writes"
                 );
             }
-            let ran = run_case(&folder.0.join(name), b"", DEADLINE, &folder.0, &[], None)
-                .expect("a runner");
+            let Some(ran) = run_case(&folder.0.join(name), b"", DEADLINE, &folder.0, &[], None)
+            else {
+                continue; // no runner: the build checks above were the case
+            };
             let want =
                 std::fs::read(example.with_extension("out")).expect("every example has an .out");
             assert_eq!(ran.unwrap(), (0, want, Vec::new()), "case {name}");
@@ -135,18 +137,22 @@ fn the_folder_example_builds_runs_tests_and_is_formatted() {
         .1
         .expect("the folder example checks clean");
     each_target(|target| {
-        let main = copy.join("main.gloss");
+        // Its own tree per target, so no build starts from what another left.
+        let program = dir.0.join(format!("program-{}", target.flag()));
+        copy_tree(&source, &program);
+        let main = program.join("main.gloss");
         let built = build_command(&main).output().unwrap();
         assert_eq!(built.status.code(), Some(0), "{built:?}");
         let allowed = std::fs::read(source.join("main.allow")).expect("a committed main.allow");
-        assert_eq!(std::fs::read(copy.join("main.allow")).unwrap(), allowed);
+        assert_eq!(std::fs::read(program.join("main.allow")).unwrap(), allowed);
         // The program runs in a folder seeded with `main.files`, beside the executable.
         let work = dir.0.join(format!("work-{}", target.flag()));
         copy_tree(&source.join("main.files"), &work);
         let want = std::fs::read(source.join("main.out")).expect("a committed main.out");
         assert!(!want.is_empty());
-        let ran = run_case(&copy.join("main"), b"", DEADLINE, &work, &[], None).expect("a runner");
-        assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+        if let Some(ran) = run_case(&program.join("main"), b"", DEADLINE, &work, &[], None) {
+            assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+        }
         // The tests of every file, through the test build as in
         // `every_example_with_tests_passes_them`.
         let bytes = checked
@@ -159,8 +165,9 @@ fn the_folder_example_builds_runs_tests_and_is_formatted() {
         std::fs::create_dir(&empty).unwrap();
         let want =
             std::fs::read(source.join("main.tests.out")).expect("a committed main.tests.out");
-        let ran = run_case(&exe, b"", DEADLINE, &empty, &[], None).expect("a runner");
-        assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+        if let Some(ran) = run_case(&exe, b"", DEADLINE, &empty, &[], None) {
+            assert_eq!(ran.unwrap(), (0, want, Vec::new()));
+        }
     });
     // Every file is already in the layout `gloss format` writes.
     for file in files {
@@ -271,7 +278,9 @@ fn every_example_with_tests_passes_them() {
             let exe = folder.0.join(format!("{name}.tests"));
             std::fs::write(&exe, bytes).unwrap();
             std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-            let ran = run_case(&exe, b"", DEADLINE, &folder.0, &[], None).expect("a runner");
+            let Some(ran) = run_case(&exe, b"", DEADLINE, &folder.0, &[], None) else {
+                continue; // no runner: the build was the check
+            };
             let want = std::fs::read(out).unwrap();
             assert_eq!(ran.unwrap(), (0, want, Vec::new()), "case {name}");
             ran_examples += 1;
