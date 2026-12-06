@@ -32,6 +32,8 @@ pub struct BuildOptions {
     pub command: Command,
     /// The machine the program is built for.
     pub target: TargetName,
+    /// The machine `gloss` runs on, which decides whether it can run the program.
+    pub host: Host,
 }
 
 /// The commands that list and approve file permissions.
@@ -116,11 +118,14 @@ fn parse_args(args: &[String]) -> Option<Args<'_>> {
     })
 }
 
+/// The machine's operating system and architecture, as `std::env::consts` names them.
+pub type Host = (&'static str, &'static str);
+
 /// The target `--target` names, or the message that refuses it (P2). Without the flag it is
-/// x86-64 Linux on every host (R1).
-fn target_of(flag: Option<&str>) -> Result<TargetName, String> {
+/// the host's own (P1): arm64 on arm64 Linux, x86-64 Linux everywhere else.
+fn target_of(flag: Option<&str>, (os, arch): Host) -> Result<TargetName, String> {
     let Some(text) = flag else {
-        return Ok(TargetName::X86_64Linux);
+        return Ok(TargetName::host_for(os, arch));
     };
     match TargetName::parse(text) {
         None => Err(format!(
@@ -176,6 +181,20 @@ pub fn run_in(
     term: &mut dyn Terminal,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> i32 {
+    let host = (std::env::consts::OS, std::env::consts::ARCH);
+    run_on(host, args, out, err, prompt, term, env)
+}
+
+/// `run_in` on a machine given, so tests can pretend to be another one.
+pub fn run_on(
+    host: Host,
+    args: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    prompt: &mut dyn Prompt,
+    term: &mut dyn Terminal,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> i32 {
     let Some(Args {
         command,
         file,
@@ -191,7 +210,7 @@ pub fn run_in(
         let _ = err.write_all(USAGE.as_bytes());
         return 3;
     }
-    let target = match target_of(target.as_deref()) {
+    let target = match target_of(target.as_deref(), host) {
         Ok(target) => target,
         Err(message) => {
             let _ = writeln!(err, "{message}");
@@ -225,10 +244,11 @@ pub fn run_in(
                 allow,
                 command: Command::Build,
                 target,
+                host,
             };
             build(Path::new(file), &name, &text, &options, prompt, out, err)
         }
-        "test" => test(file, &name, &text, target, out, err),
+        "test" => test(file, &name, &text, target, host, out, err),
         "explain" => explain(file, &name, &text, target, out, err),
         "flowchart" => flowchart(file, &name, &text, out, err),
         "trace" => {
@@ -236,6 +256,7 @@ pub fn run_in(
                 allow,
                 command: Command::Trace,
                 target,
+                host,
             };
             trace(Path::new(file), &name, &text, &options, prompt, out, err)
         }
@@ -456,6 +477,7 @@ fn test(
     name: &str,
     text: &str,
     target: TargetName,
+    (os, arch): Host,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
@@ -468,7 +490,6 @@ fn test(
         return 0;
     }
     // After the errors above, so a Mac user still sees them.
-    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     if let Some(refusal) = refusal_to_run(os, arch, target, "test") {
         let _ = writeln!(err, "{refusal}");
         return 3;
@@ -570,7 +591,7 @@ fn prepare(
     // After the errors above, so a Mac user still sees them, and before the approval can
     // write an `.allow` file.
     if options.command == Command::Trace {
-        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        let (os, arch) = options.host;
         if let Some(refusal) = refusal_to_run(os, arch, options.target, "trace") {
             let _ = writeln!(err, "{refusal}");
             return Err(3);
@@ -1125,6 +1146,24 @@ mod tests {
         assert!(!runs("linux", "aarch64", X86_64Linux));
         assert!(runs("linux", "aarch64", Arm64Linux));
         assert!(!runs("linux", "x86_64", Arm64Linux));
+    }
+
+    #[test]
+    fn the_default_target_runs_on_every_linux_host_and_nowhere_else() {
+        for (os, arch) in [("linux", "x86_64"), ("linux", "aarch64")] {
+            let target = target_of(None, (os, arch)).unwrap();
+            assert_eq!(target, TargetName::host_for(os, arch));
+            for command in ["test", "trace"] {
+                assert_eq!(refusal_to_run(os, arch, target, command), None);
+            }
+        }
+        let arm = target_of(None, ("linux", "aarch64")).unwrap();
+        assert_eq!(arm, TargetName::Arm64Linux);
+        for (os, arch) in [("macos", "aarch64"), ("macos", "x86_64")] {
+            let target = target_of(None, (os, arch)).unwrap();
+            assert_eq!(target, TargetName::X86_64Linux);
+            assert!(refusal_to_run(os, arch, target, "test").is_some());
+        }
     }
 
     #[test]
