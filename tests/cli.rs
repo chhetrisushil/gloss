@@ -1399,7 +1399,6 @@ fn trace_flowchart_and_step_refuse_programs_in_several_files() {
     let path = p.to_str().unwrap();
     let before = leftovers(&p);
     for (args, word) in [
-        (vec!["flowchart", path], "flowchart"),
         (vec!["step", path, "--view", "terminal"], "step"),
         (vec!["step", path, "--view", "web"], "step"),
     ] {
@@ -1432,7 +1431,7 @@ fn trace_writes_a_trace_for_several_files() {
 }
 
 #[test]
-fn a_used_file_with_an_error_shows_the_error_not_the_refusal() {
+fn a_used_file_with_an_error_stops_trace_and_flowchart() {
     let p = two_files("multirefuse2", USING, "feature f\n  show nope\n");
     let path = p.to_str().unwrap();
     for args in [vec!["trace", path], vec!["flowchart", path]] {
@@ -1562,8 +1561,39 @@ fn a_bare_file_name_means_the_current_folder() {
         .output()
         .unwrap();
     let err = String::from_utf8(o.stderr).unwrap();
-    assert_eq!(
-        err,
-        "gloss flowchart does not handle programs in several files yet\n"
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert_eq!((o.status.code(), err.as_str()), (Some(0), ""));
+    assert!(out.starts_with("Wrote main."), "{out}");
+    assert!(out.contains("Wrote r.f.svg\n"), "{out}");
+    assert!(p.with_file_name("r.f.svg").exists());
+}
+
+/// Q7: a used file's charts are written beside it, in its folder under the main file's.
+#[test]
+fn flowchart_writes_each_files_charts_beside_it() {
+    let p = temp_named(
+        "multichart",
+        "main.gloss",
+        "use \"billing/reports.gloss\"\nfeature start\n  run print_invoice of billing/reports.gloss\n",
     );
+    let dir = p.parent().unwrap().join("billing");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("reports.gloss"),
+        "feature print_invoice\n  show 1\n",
+    )
+    .unwrap();
+    let (code, out, err) = gloss(&["flowchart", p.to_str().unwrap()]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "Wrote main.start.svg",
+            "Wrote billing/reports.print_invoice.svg"
+        ],
+        "{out}"
+    );
+    assert!(dir.join("reports.print_invoice.svg").exists());
+    assert!(p.with_file_name("main.start.svg").exists());
 }
