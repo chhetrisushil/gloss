@@ -10,6 +10,9 @@ use std::collections::HashMap;
 use super::inst::{A, R};
 use crate::ir::{Function, Inst, Reg};
 
+/// The scratch register for a far offset or a large immediate.
+const FAR: R = R::X(16);
+
 /// Lowers one function; `params` maps every callable function to its parameter count.
 pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec<A>, String> {
     let mut out = vec![A::Label(f.name.clone())];
@@ -26,13 +29,70 @@ fn reg(r: Reg) -> R {
     }
 }
 
+/// `d = v` as the shortest of `movz`, `movn`, or either followed by `movk`s (ruling P8).
+fn constant(d: R, v: i64, out: &mut Vec<A>) {
+    let chunks: Vec<u16> = (0..4).map(|i| (v as u64 >> (16 * i)) as u16).collect();
+    let nonzero = chunks.iter().filter(|c| **c != 0).count();
+    let not_ones = chunks.iter().filter(|c| **c != 0xffff).count();
+    if not_ones == 0 {
+        out.push(A::MovN(d, 0, 0));
+        return;
+    }
+    if nonzero == 0 {
+        out.push(A::MovZ(d, 0, 0));
+        return;
+    }
+    // `movn` starts from all ones, `movz` from all zeros; either needs a `movk` for each
+    // chunk that differs from that start.
+    let skip: u16 = if not_ones < nonzero { 0xffff } else { 0 };
+    let mut first = true;
+    for (i, c) in chunks.iter().enumerate().filter(|(_, c)| **c != skip) {
+        let shift = (16 * i) as u8;
+        out.push(match (first, skip) {
+            (true, 0) => A::MovZ(d, *c, shift),
+            (true, _) => A::MovN(d, !*c, shift),
+            (false, _) => A::MovK(d, *c, shift),
+        });
+        first = false;
+    }
+}
+
+/// `sp = sp + n` (`sp - n` when not `up`), through `x16` when `n` does not fit 12 bits.
+fn adjust_sp(n: u64, up: bool, out: &mut Vec<A>) {
+    if n <= 4095 {
+        let v = n as u16;
+        out.push(if up {
+            A::AddI(R::Sp, R::Sp, v)
+        } else {
+            A::SubI(R::Sp, R::Sp, v)
+        });
+        return;
+    }
+    constant(FAR, n as i64, out);
+    out.push(if up {
+        A::Add(R::Sp, R::Sp, FAR)
+    } else {
+        A::Sub(R::Sp, R::Sp, FAR)
+    });
+}
+
 fn inst_a(
     _f: &Function,
-    _params: &HashMap<String, u32>,
+    params: &HashMap<String, u32>,
     inst: &Inst,
     out: &mut Vec<A>,
 ) -> Result<(), String> {
     match inst {
+        Inst::Const(r, v) => constant(reg(*r), *v, out),
+        Inst::Call(name) => {
+            let Some(p) = params.get(name) else {
+                return Err(format!("call to unknown function {name}"));
+            };
+            out.push(A::Bl(name.clone()));
+            if *p > 0 {
+                adjust_sp(16 * u64::from(*p), true, out);
+            }
+        }
         Inst::Line(n) => out.push(A::Comment(format!("line {n}"))),
         Inst::Move { to, from } => out.push(A::MovR(reg(*to), reg(*from))),
         Inst::Push(r) => out.push(A::StrPre(reg(*r), R::Sp, -16)),
