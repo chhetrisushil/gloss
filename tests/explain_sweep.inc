@@ -4,8 +4,15 @@
 /// Raised by every change that adds cases.
 const MIN_EXPLAIN_CASES: usize = 17;
 
+/// The program `<stem>.gloss` that the golden `<stem>.arm64-linux.explain` belongs to.
+fn arm64_program(path: &Path) -> Option<PathBuf> {
+    let stem = path.file_name()?.to_str()?.strip_suffix(".arm64-linux.explain")?;
+    Some(path.with_file_name(format!("{stem}.gloss")))
+}
+
 /// The `.gloss` programs in `dir`, sorted; an error naming every file that is not part of a
-/// case: an extension other than gloss and out, no `<stem>.gloss`, or a folder. A `.gloss`
+/// case: an extension other than gloss, out and `.arm64-linux.explain`, no `<stem>.gloss`, or a
+/// folder. A `.gloss`
 /// with no `.out` is also an error, naming the program, unless `bless` is set (the run then
 /// creates it). Dotfiles such as `.DS_Store` are ignored.
 fn explain_sweep(dir: &Path, bless: bool) -> Result<Vec<PathBuf>, String> {
@@ -25,6 +32,7 @@ fn explain_sweep(dir: &Path, bless: bool) -> Result<Vec<PathBuf>, String> {
                 programs.push(path);
             }
             Some("out") if owned && path.is_file() => {}
+            Some("explain") if path.is_file() && arm64_program(&path).is_some_and(|p| p.is_file()) => {}
             _ => orphans.push(path.display().to_string()),
         }
     }
