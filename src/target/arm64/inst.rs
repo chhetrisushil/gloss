@@ -2,6 +2,7 @@
 //! data addresses are written symbolically, as the x86-64 listing writes them).
 
 use crate::target::Sym;
+use crate::target::x86_64::inst::sym;
 
 /// A 64-bit register: `x0`..`x30`, the stack pointer, or the zero register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,4 +97,119 @@ pub fn scaled_word_offset(offset: i32) -> bool {
 /// Whether a byte load or store at `offset` uses the scaled form (`ldrb`, `strb`): 0 to 4095.
 pub fn scaled_byte_offset(offset: i32) -> bool {
     (0..=4095).contains(&offset)
+}
+
+/// Prints one instruction.
+pub fn text(a: &A) -> String {
+    match a {
+        A::MovZ(d, v, s) => mov_wide(*d, *v, *s, false),
+        A::MovN(d, v, s) => mov_wide(*d, *v, *s, true),
+        A::MovK(d, v, 0) => format!("movk {}, #{v:#x}", reg(*d)),
+        A::MovK(d, v, s) => format!("movk {}, #{v:#x}, lsl #{s}", reg(*d)),
+        A::MovR(d, s) | A::MovSp(d, s) => format!("mov {}, {}", reg(*d), reg(*s)),
+        A::AddI(d, n, v) => format!("add {}, {}, #{v:#x}", reg(*d), reg(*n)),
+        A::SubI(d, n, v) => format!("sub {}, {}, #{v:#x}", reg(*d), reg(*n)),
+        A::AddsI(d, n, v) => format!("adds {}, {}, #{v:#x}", reg(*d), reg(*n)),
+        A::SubsI(d, n, v) => format!("subs {}, {}, #{v:#x}", reg(*d), reg(*n)),
+        A::Add(d, n, m) => three("add", *d, *n, *m),
+        A::Sub(d, n, m) => three("sub", *d, *n, *m),
+        A::Adds(d, n, m) => three("adds", *d, *n, *m),
+        A::Subs(d, n, m) => three("subs", *d, *n, *m),
+        A::Neg(d, s) => format!("neg {}, {}", reg(*d), reg(*s)),
+        A::Negs(d, s) => format!("negs {}, {}", reg(*d), reg(*s)),
+        A::And(d, n, m) => three("and", *d, *n, *m),
+        A::Orr(d, n, m) => three("orr", *d, *n, *m),
+        A::Eor(d, n, m) => three("eor", *d, *n, *m),
+        A::Mul(d, n, m) => three("mul", *d, *n, *m),
+        A::Smulh(d, n, m) => three("smulh", *d, *n, *m),
+        A::Umulh(d, n, m) => three("umulh", *d, *n, *m),
+        A::Sdiv(d, n, m) => three("sdiv", *d, *n, *m),
+        A::Udiv(d, n, m) => three("udiv", *d, *n, *m),
+        A::Msub(d, n, m, a) => format!("msub {}, {}, {}, {}", reg(*d), reg(*n), reg(*m), reg(*a)),
+        A::Lsl(d, s, n) => format!("lsl {}, {}, #{n}", reg(*d), reg(*s)),
+        A::Lsr(d, s, n) => format!("lsr {}, {}, #{n}", reg(*d), reg(*s)),
+        A::Asr(d, s, n) => format!("asr {}, {}, #{n}", reg(*d), reg(*s)),
+        A::Cmp(n, m) => format!("cmp {}, {}", reg(*n), reg(*m)),
+        A::CmpI(n, v) => format!("cmp {}, #{v:#x}", reg(*n)),
+        A::Cset(d, c) => format!("cset {}, {}", reg(*d), cc(*c)),
+        A::Ldr(t, b, o) => mem_op("ldr", "ldur", scaled_word_offset(*o), reg(*t), *b, *o),
+        A::Str(t, b, o) => mem_op("str", "stur", scaled_word_offset(*o), reg(*t), *b, *o),
+        A::Ldrb(t, b, o) => mem_op("ldrb", "ldurb", scaled_byte_offset(*o), wreg(*t), *b, *o),
+        A::Strb(t, b, o) => mem_op("strb", "sturb", scaled_byte_offset(*o), wreg(*t), *b, *o),
+        A::StrPre(t, b, o) => format!("str {}, [{}, #{o}]!", reg(*t), reg(*b)),
+        A::LdrPost(t, b, o) => format!("ldr {}, [{}], #{o}", reg(*t), reg(*b)),
+        A::StpPre(t, u, b, o) => format!("stp {}, {}, [{}, #{o}]!", reg(*t), reg(*u), reg(*b)),
+        A::LdpPost(t, u, b, o) => format!("ldp {}, {}, [{}], #{o}", reg(*t), reg(*u), reg(*b)),
+        A::Adrp(d, s) => format!("adrp {}, {}", reg(*d), sym(s)),
+        A::AddLo(d, n, s) => format!("add {}, {}, :lo12:{}", reg(*d), reg(*n), sym(s)),
+        A::B(l) => format!("b {l}"),
+        A::Bl(l) => format!("bl {l}"),
+        A::Bcc(c, l) => format!("b.{} {l}", cc(*c)),
+        A::Cbz(r, l) => format!("cbz {}, {l}", reg(*r)),
+        A::Cbnz(r, l) => format!("cbnz {}, {l}", reg(*r)),
+        A::Blr(r) => format!("blr {}", reg(*r)),
+        A::Ret => "ret".to_string(),
+        A::Svc => "svc #0x0".to_string(),
+        A::Label(l) => format!("{l}:"),
+        A::Comment(c) => format!("; {c}"),
+    }
+}
+
+fn three(op: &str, d: R, n: R, m: R) -> String {
+    format!("{op} {}, {}, {}", reg(d), reg(n), reg(m))
+}
+
+/// objdump prints `movz` and `movn` as `mov` of the whole value, except a zero chunk that is
+/// shifted, which it prints as written.
+fn mov_wide(d: R, v: u16, s: u8, not: bool) -> String {
+    if v == 0 && s != 0 {
+        let op = if not { "movn" } else { "movz" };
+        return format!("{op} {}, #0x0, lsl #{s}", reg(d));
+    }
+    let value = u64::from(v) << s;
+    let value = if not { !value } else { value };
+    format!("mov {}, #{value:#x}", reg(d))
+}
+
+fn mem_op(scaled: &str, unscaled: &str, is_scaled: bool, t: String, b: R, o: i32) -> String {
+    let op = if is_scaled { scaled } else { unscaled };
+    match o {
+        0 => format!("{op} {t}, [{}]", reg(b)),
+        _ => format!("{op} {t}, [{}, #{o}]", reg(b)),
+    }
+}
+
+fn cc(c: Cc) -> &'static str {
+    match c {
+        Cc::Eq => "eq",
+        Cc::Ne => "ne",
+        Cc::Hs => "cs",
+        Cc::Lo => "cc",
+        Cc::Mi => "mi",
+        Cc::Pl => "pl",
+        Cc::Vs => "vs",
+        Cc::Vc => "vc",
+        Cc::Hi => "hi",
+        Cc::Ls => "ls",
+        Cc::Ge => "ge",
+        Cc::Lt => "lt",
+        Cc::Gt => "gt",
+        Cc::Le => "le",
+    }
+}
+
+fn reg(r: R) -> String {
+    match r {
+        R::X(n) => format!("x{n}"),
+        R::Sp => "sp".to_string(),
+        R::Xzr => "xzr".to_string(),
+    }
+}
+
+fn wreg(r: R) -> String {
+    match r {
+        R::X(n) => format!("w{n}"),
+        R::Sp => "wsp".to_string(),
+        R::Xzr => "wzr".to_string(),
+    }
 }
