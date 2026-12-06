@@ -5,6 +5,7 @@ pub mod assemble;
 pub mod elf;
 pub(crate) mod layout;
 pub mod listing;
+pub mod runners;
 pub mod x86_64;
 
 use crate::ir::Global;
