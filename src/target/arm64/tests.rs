@@ -1,7 +1,7 @@
 use super::encode::{DataRef, RefKind, encode};
 use super::inst::{A, R};
 use super::program::{assemble, executable, image, patch};
-use crate::ir::{Data, Function, Inst, Module, Reg};
+use crate::ir::{Data, Function, Global, Inst, Module, Reg};
 use crate::target::Sym;
 use crate::target::elf::{CODE_BASE, DATA_BASE, EM_AARCH64, RODATA_BASE, code_address};
 use crate::target::layout::{data_layout, rodata};
@@ -113,25 +113,36 @@ fn every_data_reference_decodes_back_to_its_symbol() {
 }
 
 #[test]
-fn patching_reaches_symbols_before_and_after_the_code_page() {
+fn patching_reaches_symbols_below_in_and_above_the_page_of_the_pair() {
     let xs = [
         A::Adrp(R::X(0), Sym::Text(0)),
         A::AddLo(R::X(0), R::X(0), Sym::Text(0)),
     ];
     let encoded = encode(&xs).unwrap();
-    // below the code (a negative page offset), in the same page and far above it
-    for target in [0x1000_0abc_u64, code_address() + 0x44, 0x2000_0fff] {
-        let mut words = encoded.words.clone();
-        patch(&mut words, &encoded.refs, |_| Ok(target)).unwrap();
-        assert_eq!(decode_pair(words[0], words[1], code_address()), target);
-        // the registers survive
-        assert_eq!(words[0] & 0x1f, 0);
-        assert_eq!(words[1] & 0x3ff, 0);
+    // The pair at the start of the code and the same pair on a later code page.
+    for at in [0, 0x2000_usize] {
+        let mut words = vec![0; at / 4];
+        words.extend(&encoded.words);
+        let refs: Vec<DataRef> = encoded
+            .refs
+            .iter()
+            .map(|r| DataRef {
+                at: r.at + at,
+                ..r.clone()
+            })
+            .collect();
+        let pc = code_address() + at as u64;
+        // below the code (a negative page offset), in the same page, above it and far above
+        for target in [0x1000_u64, pc + 0x44, 0x1000_0abc, 0x2000_0fff] {
+            let mut patched = words.clone();
+            patch(&mut patched, &refs, |_| Ok(target)).unwrap();
+            let (adrp, add) = (patched[at / 4], patched[at / 4 + 1]);
+            assert_eq!(decode_pair(adrp, add, pc), target, "at {at:#x}");
+            // the registers survive
+            assert_eq!(adrp & 0x1f, 0);
+            assert_eq!(add & 0x3ff, 0);
+        }
     }
-    let below = 0x1000;
-    let mut words = encoded.words.clone();
-    patch(&mut words, &encoded.refs, |_| Ok(below)).unwrap();
-    assert_eq!(decode_pair(words[0], words[1], code_address()), below);
 }
 
 #[test]
@@ -147,8 +158,21 @@ fn a_page_out_of_adrp_reach_is_refused() {
 }
 
 #[test]
-fn an_address_of_that_names_a_missing_global_is_refused() {
-    // the module takes the address of a global that the layout leaves out
+fn a_reference_to_a_global_the_layout_left_out_is_refused() {
+    // `show 1 + 2` never takes the address of `TestState`, so the layout leaves it out
+    let m = small_module();
+    let xs = [
+        A::Label("_start".into()),
+        A::Adrp(R::X(0), Sym::Global(Global::TestState)),
+        A::AddLo(R::X(0), R::X(0), Sym::Global(Global::TestState)),
+        A::Ret,
+    ];
+    let err = image(&m, &xs).err().unwrap();
+    assert_eq!(err, "no address for Global(TestState)");
+}
+
+#[test]
+fn an_address_of_a_text_the_module_does_not_have_is_refused() {
     let mut m = small_module();
     m.functions.push(Function {
         name: "extra".into(),
