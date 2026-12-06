@@ -13,6 +13,9 @@ pub const EXIT_GROUP: i64 = 94;
 pub const CLONE: i64 = 220;
 pub const RT_SIGACTION: i64 = 134;
 pub const SIGCHLD: i64 = 17;
+/// The size of the kernel's signal mask, in bytes.
+const SIGSET_SIZE: i64 = 8;
+const WAIT4: i64 = 260;
 const CLOSE: i64 = 57;
 const FSYNC: i64 = 82;
 const MMAP: i64 = 222;
@@ -54,6 +57,7 @@ pub fn syscall_name(n: i64) -> Option<&'static str> {
         FSYNC => "fsync",
         MMAP => "mmap",
         GETRLIMIT => "getrlimit",
+        WAIT4 => "wait4",
         OPENAT2 => "openat2",
         FSTAT => "fstat",
         FCHMOD => "fchmod",
@@ -90,7 +94,8 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
         Prim::Mode => mode(unique, out),
         Prim::Rename => rename(out),
         Prim::Fork => fork(out),
-        _ => return Err("arm64 Linux primitives arrive in task 9".to_string()),
+        Prim::Wait => wait(unique, out),
+        Prim::DefaultChildSignal => default_child_signal(out),
     }
     Ok(())
 }
@@ -227,6 +232,47 @@ fn stack_size(out: &mut Vec<A>) {
         A::AddI(R::Sp, R::Sp, 16),
         A::MovR(x(1), x(17)),
     ]);
+}
+
+/// `wait4(pid, &status, 0, 0)` with the status word in 16 bytes of stack. An error stays as it
+/// is (`-10`, no such child); an exit gives `(w >> 8) & 0xff`, a signal `256 + (w & 0x7f)`.
+fn wait(unique: &str, out: &mut Vec<A>) {
+    let (signal, done) = (format!("{unique}_signal"), format!("{unique}_done"));
+    out.push(A::MovR(x(17), x(1)));
+    pop(0, out);
+    out.extend([A::SubI(R::Sp, R::Sp, 16), A::MovSp(x(1), R::Sp)]);
+    imm(2, 0, out);
+    imm(3, 0, out);
+    call(WAIT4, out);
+    is_error(out);
+    out.extend([A::Bcc(Cc::Hs, done.clone()), A::Ldr(x(9), R::Sp, 0)]);
+    imm(10, 0x7f, out);
+    out.extend([A::And(x(0), x(9), x(10)), A::Cbnz(x(0), signal.clone())]);
+    out.push(A::Lsr(x(0), x(9), 8));
+    imm(10, 0xff, out);
+    out.extend([
+        A::And(x(0), x(0), x(10)),
+        A::B(done.clone()),
+        A::Label(signal),
+        A::AddI(x(0), x(0), 256),
+        A::Label(done),
+        A::AddI(R::Sp, R::Sp, 16),
+        A::MovR(x(1), x(17)),
+    ]);
+}
+
+/// `rt_sigaction(SIGCHLD, &action, NULL, 8)` with an all-zero 32-byte action (handler `SIG_DFL`,
+/// no flags, no restorer, an empty mask: handler, flags, restorer and mask are 8 bytes each).
+fn default_child_signal(out: &mut Vec<A>) {
+    out.push(A::MovR(x(17), x(1)));
+    out.push(A::SubI(R::Sp, R::Sp, 32));
+    out.extend((0..4).map(|i| A::Str(R::Xzr, R::Sp, 8 * i)));
+    imm(0, SIGCHLD, out);
+    out.push(A::MovSp(x(1), R::Sp));
+    imm(2, 0, out);
+    imm(3, SIGSET_SIZE, out);
+    call(RT_SIGACTION, out);
+    out.extend([A::AddI(R::Sp, R::Sp, 32), A::MovR(x(1), x(17))]);
 }
 
 /// `renameat(folder, from, folder, to)`.
