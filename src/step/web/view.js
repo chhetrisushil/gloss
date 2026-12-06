@@ -97,23 +97,46 @@ var GlossView = (function () {
       return section;
     }
     // The source: one row per line, a number cell and a text cell, built once.
-    var source = make(panel(left, "Source"), "ol", "source");
+    // A program in several files has one set of rows per file, all built now; the panel shows the
+    // file of the cursor's line (R7) and its heading says which, `Source` for the main file.
+    var sourcePanel = panel(left, "Source");
+    var source = make(sourcePanel, "ol", "source");
     source.setAttribute("id", "source");
-    var rows = data.source.map(function (line, i) {
-      var row = make(source, "li", "row");
-      make(row, "span", "no", String(i + 1));
-      make(row, "span", "code", line);
-      return row;
+    var files = [{ path: null, lines: data.source }].concat((data.files || []).map(function (f) {
+      return { path: f.path, lines: f.source };
+    }));
+    var fileRows = files.map(function (file) {
+      return file.lines.map(function (line, i) {
+        var row = doc.createElement("li");
+        row.setAttribute("class", "row");
+        make(row, "span", "no", String(i + 1));
+        make(row, "span", "code", line);
+        return row;
+      });
     });
+    var rows = fileRows[0], shownUnit = 0;
+    rows.forEach(function (row) { source.appendChild(row); });
+    // The unit of each feature, by its shown name; 0 (the main file) when the data has none.
+    var unitOf = Object.create(null);
+    data.features.forEach(function (f) { unitOf[f.name] = f.unit || 0; });
+    function showFile(unit) {
+      if (unit === shownUnit) return;
+      rows.forEach(function (row) { source.removeChild(row); });
+      rows = fileRows[unit];
+      rows.forEach(function (row) { source.appendChild(row); });
+      shownUnit = unit;
+      sourcePanel.children[0].textContent = unit === 0 ? "Source" : "Source " + files[unit].path;
+    }
     // The calls: one row per frame, start first. A click selects the frame; a move clears it (X12).
     // A move of one step adds or drops rows at the end only, so the rest are kept (M8).
     var calls = make(panel(right, "Calls"), "ol", "calls");
     calls.setAttribute("id", "calls");
-    var selected = null, callRows = [], callLines = [], waits = Object.create(null), current = null;
-    // Rows of the source that frames wait on, counted: two frames may wait on one line.
-    function wait(line, by) {
-      var n = (waits[line] || 0) + by, row = rows[line - 1];
-      waits[line] = n;
+    var selected = null, callRows = [], callLines = [], callUnits = [], waits = Object.create(null), current = null;
+    // Rows of the source that frames wait on, counted: two frames may wait on one line of a file.
+    function wait(unit, line, by) {
+      var key = unit + ":" + line;
+      var n = (waits[key] || 0) + by, row = fileRows[unit][line - 1];
+      waits[key] = n;
       if (row === undefined) return;
       if (n > 0) row.classList.add("waiting"); else row.classList.remove("waiting");
     }
@@ -121,9 +144,11 @@ var GlossView = (function () {
       var f = m.state.frames[i];
       var row = make(calls, "li", "frame");
       make(row, "span", "name", f.f);
+      // A frame's call line is in the file of the frame below it.
+      var unit = i > 0 ? unitOf[m.state.frames[i - 1].f] || 0 : 0;
       if (i > 0) {
         make(row, "span", "at", "line " + f.c);
-        wait(f.c, 1);
+        wait(unit, f.c, 1);
       }
       row.addEventListener("click", function () {
         guarded(function () {
@@ -136,11 +161,12 @@ var GlossView = (function () {
       });
       callRows.push(row);
       callLines.push(f.c);
+      callUnits.push(unit);
     }
     function dropFrame() {
-      var row = callRows.pop(), line = callLines.pop();
+      var row = callRows.pop(), line = callLines.pop(), unit = callUnits.pop();
       calls.removeChild(row);
-      if (callRows.length > 0) wait(line, -1);
+      if (callRows.length > 0) wait(unit, line, -1);
     }
     // The values: the selected frame (the top one when none is), then the tables.
     var values = make(panel(right, "Values"), "div", "values");
@@ -335,6 +361,9 @@ var GlossView = (function () {
     // The cursor's line is current; every open frame but start waits on its call line (P4).
     function render() {
       if (current !== null) current.classList.remove("current");
+      // The file of the cursor's line (R7): at a leave the step's own, else the cursor feature's.
+      var cur = m.state.cursor;
+      showFile(cur[2] && m.pos > 0 ? data.steps[m.pos - 1].u || 0 : unitOf[cur[1]] || 0);
       current = rows[m.state.cursor[0] - 1] || null;
       if (current !== null) {
         current.classList.add("current");
