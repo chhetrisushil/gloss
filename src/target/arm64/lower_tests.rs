@@ -4,7 +4,7 @@ use super::encode::encode;
 use super::inst::{A, R, text};
 use super::lower::lower_function;
 use crate::ir::Reg::{A as RA, B as RB};
-use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Reg, Shift};
+use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Prim, Reg, Shift};
 
 fn func(params: u32, slots: u32, body: Vec<Inst>) -> Function {
     Function {
@@ -423,6 +423,104 @@ fn a_stack_check_compares_against_the_limit() {
     let mut far = vec!["mov x16, #0x1388", "sub x9, sp, x16"];
     far.extend(tail);
     assert_eq!(one(check(5000)), far);
+}
+
+#[test]
+fn checked_numbers_branch_to_range_on_overflow() {
+    let range = Label(4);
+    assert_eq!(
+        one(Inst::NumAdd { range }),
+        ["adds x0, x0, x1", "b.vs Lf_4"]
+    );
+    assert_eq!(
+        one(Inst::NumSub { range }),
+        ["subs x0, x0, x1", "b.vs Lf_4"]
+    );
+    assert_eq!(one(Inst::NumNeg { range }), ["negs x0, x0", "b.vs Lf_4"]);
+    assert_eq!(
+        one(Inst::NumWhole),
+        ["mov x9, #0x2710", "sdiv x10, x0, x9", "mul x0, x10, x9"]
+    );
+}
+
+#[test]
+fn helpers_and_primitives_are_stubs_until_tasks_8_and_9() {
+    let (range, zero) = (Label(1), Label(2));
+    let err = |inst| lower_function(&func(0, 0, vec![inst]), &known()).unwrap_err();
+    let helpers = "arm64 number helpers arrive in task 8";
+    assert_eq!(err(Inst::NumMul { range }), helpers);
+    assert_eq!(err(Inst::NumDiv { zero, range }), helpers);
+    assert_eq!(err(Inst::NumRem { zero }), helpers);
+    assert_eq!(
+        err(Inst::System(Prim::Write)),
+        "arm64 Linux primitives arrive in task 9"
+    );
+}
+
+#[test]
+fn every_lowered_instruction_encodes() {
+    let range = Label(1);
+    let mut body = vec![Inst::Enter(40)];
+    for r in [RA, RB] {
+        body.extend([
+            Inst::LoadSlot(r, 40),
+            Inst::StoreSlot(33, r),
+            Inst::LoadArg(r, 1),
+            Inst::Const(r, i64::MIN),
+            Inst::Const(r, 0x1234_5678_9abc_def0),
+            Inst::Push(r),
+            Inst::Pop(r),
+            Inst::StackPointer(r),
+            Inst::AddressOf(r, Data::Global(Global::InBuf)),
+            Inst::AddImm(r, i32::MIN),
+            Inst::AddImm(r, 7),
+        ]);
+        for base in [RA, RB] {
+            for offset in [0, 4, 300, -300, 5000, i32::MAX, i32::MIN] {
+                body.extend([
+                    Inst::Load {
+                        to: r,
+                        base,
+                        offset,
+                    },
+                    Inst::Store {
+                        base,
+                        offset,
+                        from: r,
+                    },
+                    Inst::LoadByte {
+                        to: r,
+                        base,
+                        offset,
+                    },
+                    Inst::StoreByte {
+                        base,
+                        offset,
+                        from: r,
+                    },
+                ]);
+            }
+        }
+    }
+    body.extend([
+        Inst::Mark(range),
+        Inst::NumAdd { range },
+        Inst::NumSub { range },
+        Inst::NumNeg { range },
+        Inst::NumWhole,
+        Inst::Compare,
+        Inst::JumpIf(Cond::Le, range),
+        Inst::SetIf(Cond::Gt),
+        Inst::StackCheck {
+            bytes: 100_000,
+            fail: range,
+        },
+        Inst::Call("two".to_string()),
+        Inst::Return,
+    ]);
+    let f = func(2, 40, body);
+    let xs = lower_function(&f, &known()).unwrap();
+    encode_all(&xs);
 }
 
 #[test]

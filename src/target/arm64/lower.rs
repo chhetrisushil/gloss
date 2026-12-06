@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 
 use super::inst::{A, Cc, R, scaled_byte_offset, scaled_word_offset};
+use super::{arith, linux};
 use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Reg, Shift};
+use crate::number::SCALE;
 use crate::target::Sym;
 
 const FP: R = R::X(29);
@@ -272,6 +274,43 @@ fn inst_a(
             out.push(A::Cmp(x9, x10));
             out.push(A::Bcc(Cc::Lo, label(f, *fail)));
         }
+        Inst::NumAdd { range } => {
+            out.push(A::Adds(R::X(0), R::X(0), R::X(1)));
+            out.push(A::Bcc(Cc::Vs, label(f, *range)));
+        }
+        Inst::NumSub { range } => {
+            out.push(A::Subs(R::X(0), R::X(0), R::X(1)));
+            out.push(A::Bcc(Cc::Vs, label(f, *range)));
+        }
+        Inst::NumNeg { range } => {
+            out.push(A::Negs(R::X(0), R::X(0)));
+            out.push(A::Bcc(Cc::Vs, label(f, *range)));
+        }
+        Inst::NumWhole => {
+            let (x9, x10) = (R::X(9), R::X(10));
+            constant(x9, SCALE, out);
+            out.push(A::Sdiv(x10, R::X(0), x9));
+            out.push(A::Mul(R::X(0), x10, x9));
+        }
+        Inst::System(p) => {
+            let unique = format!("{}{}_s{}", arith::PREFIX, f.name, out.len());
+            linux::system(*p, &unique, out)?;
+        }
+        // The helpers return a status in `x9`: 0 ok, 1 out of range, 2 divide by zero.
+        Inst::NumMul { range } => {
+            arith::call(arith::MULTIPLY, out)?;
+            out.push(A::Cbnz(R::X(9), label(f, *range)));
+        }
+        Inst::NumDiv { zero, range } => {
+            arith::call(arith::DIVIDE, out)?;
+            out.push(A::CmpI(R::X(9), 2));
+            out.push(A::Bcc(Cc::Eq, label(f, *zero)));
+            out.push(A::Cbnz(R::X(9), label(f, *range)));
+        }
+        Inst::NumRem { zero } => {
+            arith::call(arith::REMAINDER, out)?;
+            out.push(A::Cbnz(R::X(9), label(f, *zero)));
+        }
         Inst::Const(r, v) => constant(reg(*r), *v, out),
         Inst::Call(name) => {
             let Some(p) = params.get(name) else {
@@ -286,7 +325,6 @@ fn inst_a(
         Inst::Move { to, from } => out.push(A::MovR(reg(*to), reg(*from))),
         Inst::Push(r) => out.push(A::StrPre(reg(*r), R::Sp, -16)),
         Inst::Pop(r) => out.push(A::LdrPost(reg(*r), R::Sp, 16)),
-        other => return Err(format!("{other:?} is not lowered yet")),
     }
     Ok(())
 }
