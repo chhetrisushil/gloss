@@ -1415,6 +1415,13 @@ fn step_takes_programs_in_several_files() {
         (0, "Wrote main.step.html\n3 steps\n"),
         "{err}"
     );
+    // The terminal view runs on the same files: step 2 is inside r.gloss.
+    let mut term = keys(&["n", "n", "q"]);
+    let (code, out, err) = step_terminal_in(&p, &mut term, &[]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+    let shown = String::from_utf8_lossy(&term.written);
+    assert!(shown.contains("source r.gloss"), "{shown}");
+    assert!(shown.contains("> f of r.gloss  (line 3)"), "{shown}");
 }
 
 /// Q16: a trace older than a used file is stale, and the page is not written.
