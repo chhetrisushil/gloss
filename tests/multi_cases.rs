@@ -282,6 +282,22 @@ fn multi_cases_narrate_as_written() {
 }
 
 #[test]
+fn every_multi_trace_case_has_its_steps() {
+    for case in multi_trace_cases(&cases()).unwrap() {
+        assert!(
+            case.with_extension("steps").is_file(),
+            "{case:?} has a main.trace but no main.steps"
+        );
+    }
+    for case in cases() {
+        if !case.with_extension("trace").is_file() {
+            let steps = case.with_extension("steps");
+            assert!(!steps.exists(), "{steps:?} has no main.trace");
+        }
+    }
+}
+
+#[test]
 fn multi_cases_step_as_written() {
     let mut problems = Vec::new();
     for (name, case, checked) in trace_cases() {
