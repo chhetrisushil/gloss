@@ -167,20 +167,25 @@ fn the_heap_check_is_on_in_every_sweep() {
     );
 }
 
-/// The trace standard output of a program of `main` and the `used` files, under irsim.
-fn trace_of(main: &str, used: &[(&str, &str)]) -> String {
+/// Runs the trace build of a program of `main` and the `used` files under irsim, with `stdin`.
+fn trace_run(main: &str, used: &[(&str, &str)], stdin: &[u8]) -> crate::irsim::Outcome {
     use crate::program::folder::MemFolder;
     let (ds, checked) = crate::check_files("main.gloss", main, &MemFolder::new(used));
     let checked = checked.unwrap_or_else(|| panic!("checks clean: {ds:?}"));
     let module = crate::lower::lower_trace_units(&checked.loaded, &checked.types).expect("lowers");
-    let o = run_with(
+    run_with(
         &module,
         "_start",
-        b"",
+        stdin,
         &[],
         Faults::default(),
         &mut Files::default(),
-    );
+    )
+}
+
+/// The trace standard output of a program that succeeds, under irsim.
+fn trace_of(main: &str, used: &[(&str, &str)]) -> String {
+    let o = trace_run(main, used, b"");
     assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout).unwrap()
 }
@@ -252,4 +257,48 @@ fn single_file_trace_module_is_unchanged() {
         let new = crate::lower::lower_trace_units(&checked.loaded, &checked.types).unwrap();
         assert!(old == new, "{case:?}");
     }
+}
+
+const CALC_MAIN: &str = "use \"calc.gloss\"\n\nfeature start\n  run go of calc.gloss\n";
+
+#[test]
+fn trace_fail_in_a_used_file_names_its_source() {
+    let calc = "feature go\n  set n to 0\n  show 1 / n\n";
+    let o = trace_run(CALC_MAIN, &[("calc.gloss", calc)], b"");
+    assert_eq!(o.status, 2);
+    let out = String::from_utf8(o.stdout).unwrap();
+    let last = out.lines().last().unwrap();
+    assert_eq!(
+        last,
+        "{\"line\":3,\"source\":\"calc.gloss\",\"event\":\"fail\",\"failure\":1,\
+         \"message\":\"dividing by zero (n is 0)\"}"
+    );
+}
+
+#[test]
+fn trace_fail_in_the_main_file_has_no_source() {
+    let main = "use \"calc.gloss\"\n\nfeature start\n  set n to 0\n  show 1 / n\n";
+    let o = trace_run(main, &[("calc.gloss", "feature go\n  show 1\n")], b"");
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.lines()
+            .last()
+            .unwrap()
+            .starts_with("{\"line\":5,\"event\":\"fail\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn trace_ask_in_a_used_file_names_its_source() {
+    let calc = "feature go\n  ask \"Name?\" into who\n  show who\n";
+    let o = trace_run(CALC_MAIN, &[("calc.gloss", calc)], b"Ann\n");
+    assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.contains(
+            "{\"line\":2,\"source\":\"calc.gloss\",\"event\":\"show\",\"text\":\"Name?\"}\n"
+        ),
+        "{out}"
+    );
 }

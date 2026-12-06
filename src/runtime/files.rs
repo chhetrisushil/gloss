@@ -9,6 +9,7 @@ use crate::ir::Reg::{A, B};
 use crate::ir::{Data, Function, Inst::*, IntOp, Module, Shift};
 
 pub const ERR_FILE: &str = "err_file";
+pub const TRACE_SOURCE: &str = "trace_source";
 
 /// Adds `err_file(index)` to `m`: writes the path of unit `index` (1 is the first after the
 /// main file; `paths[0]`) and a space, to standard error.
@@ -34,6 +35,28 @@ pub fn add_err_file(m: &mut Module, paths: &[&str]) {
     }
     s.i(Mark(done));
     m.functions.push(s.finish(ERR_FILE, 1, 0));
+}
+
+/// Adds `trace_source(index)` to `m`: writes `,"source":"PATH"` for unit `index` (1 is
+/// `paths[0]`) to standard output, as a trace event's key. Like `err_file`, it compares
+/// `index` with each unit's number in turn; an index outside `1..=paths.len()` writes nothing.
+pub fn add_trace_source(m: &mut Module, paths: &[&str]) {
+    let mut s = Asm::default();
+    let done = s.label();
+    for (k, path) in paths.iter().enumerate() {
+        let next = s.label();
+        s.i(LoadArg(A, 1));
+        s.i(Const(B, k as i64 + 1));
+        s.jump_if(Ne, next);
+        let text = m.text(format!(",\"source\":\"{path}\"").as_bytes());
+        s.i(AddressOf(A, Data::Text(text)));
+        s.i(Push(A));
+        s.call("out_text");
+        s.i(Jump(done));
+        s.i(Mark(next));
+    }
+    s.i(Mark(done));
+    m.functions.push(s.finish(TRACE_SOURCE, 1, 0));
 }
 
 /// Writes `line N` for the packed line in argument `arg`; with `multi`, `PATH line N` when
@@ -69,7 +92,10 @@ pub(super) fn multi_routines(backend: Backend) -> Vec<Function> {
             super::test_backend::test_expect(true),
             super::test_backend::test_ask_fail(true),
         ],
-        Backend::Trace => Vec::new(),
+        Backend::Trace => vec![
+            super::trace_backend::fail_begin(true),
+            super::trace_backend::ask(true),
+        ],
     }
 }
 

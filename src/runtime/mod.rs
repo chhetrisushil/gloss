@@ -63,7 +63,7 @@ mod utf8;
 mod values;
 mod work;
 
-pub use files::add_err_file;
+pub use files::{add_err_file, add_trace_source};
 pub use json::json_escape_host;
 pub use pretend::ENTRY_BYTES;
 pub use test_state::CURRENT_LINE;
@@ -362,6 +362,10 @@ pub fn add_reachable_for(m: &mut Module, called: &[String], backend: Backend) {
             all[at.expect("a multi-file routine replaces one")] = f;
         }
         pending.push("err_text".to_string());
+        // A trace of several files also has `trace_source`, which writes through `out_text`.
+        if backend == Backend::Trace {
+            pending.push("out_text".to_string());
+        }
     }
     while let Some(name) = pending.pop() {
         if m.functions.iter().any(|f| f.name == name) {

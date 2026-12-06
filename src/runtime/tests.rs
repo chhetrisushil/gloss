@@ -1469,6 +1469,51 @@ fn the_trace_backend_swaps_only_its_replaced_routines() {
 }
 
 #[test]
+fn single_file_trace_routines_are_unchanged() {
+    use super::trace_backend;
+    let names: Vec<String> = trace_backend::routines()
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "out_bytes",
+            "write_all",
+            "carry_emit",
+            "fail_piece",
+            "fail_begin",
+            "fail_end",
+            "ask"
+        ]
+    );
+    let fail_begin = trace_backend::routines().remove(4);
+    assert_eq!(fail_begin.params, 2);
+    // `fail_begin` of one file writes the line argument as it is: no mask, no source.
+    let text = format!("{:?}", fail_begin.body);
+    assert!(
+        !text.contains("trace_source") && !text.contains("1048575"),
+        "{text}"
+    );
+    let ask = trace_backend::routines().remove(6);
+    assert!(!format!("{:?}", ask.body).contains("trace_source"));
+    let (_, checked) = crate::check_files(
+        "main.gloss",
+        "feature start\n  show 1\n",
+        &crate::program::folder::MemFolder::new(&[]),
+    );
+    let checked = checked.expect("checks clean");
+    let m = crate::lower::lower_trace_units(&checked.loaded, &checked.types).unwrap();
+    for f in &m.functions {
+        assert!(
+            f.name != "trace_source" && f.name != "err_file",
+            "{}",
+            f.name
+        );
+    }
+}
+
+#[test]
 #[should_panic(expected = "trace routine `flush`")]
 fn a_trace_extra_that_collides_with_a_real_routine_it_does_not_replace_is_refused() {
     let extra = vec![stub_named("flush")];
