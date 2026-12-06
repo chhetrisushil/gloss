@@ -196,6 +196,80 @@ fn mode_masks_st_mode_at_offset_16_and_passes_an_error_on() {
 }
 
 #[test]
+fn wait_decodes_the_status_as_exit_status_or_256_plus_signal_and_keeps_an_error() {
+    assert_eq!(
+        lines(Prim::Wait),
+        [
+            "mov x17, x1",
+            "ldr x0, [sp], #16",
+            "sub sp, sp, #0x10",
+            "mov x1, sp",
+            "mov x2, #0x0",
+            "mov x3, #0x0",
+            "mov x8, #0x104",
+            "svc #0x0",
+            "cmn x0, #0xfff",
+            "b.cs arm64.f_s0_done",
+            "ldr x9, [sp]",
+            "mov x10, #0x7f",
+            "and x0, x9, x10",
+            "cbnz x0, arm64.f_s0_signal",
+            "lsr x0, x9, #8",
+            "mov x10, #0xff",
+            "and x0, x0, x10",
+            "b arm64.f_s0_done",
+            "arm64.f_s0_signal:",
+            "add x0, x0, #0x100",
+            "arm64.f_s0_done:",
+            "add sp, sp, #0x10",
+            "mov x1, x17",
+        ]
+    );
+}
+
+#[test]
+fn default_child_signal_is_rt_sigaction_of_a_zeroed_32_byte_action_and_mask_size_8() {
+    let mut want = vec!["mov x17, x1".to_string(), "sub sp, sp, #0x20".to_string()];
+    want.extend(["str xzr, [sp]", "str xzr, [sp, #8]", "str xzr, [sp, #16]"].map(String::from));
+    want.extend(["str xzr, [sp, #24]", "mov x0, #0x11", "mov x1, sp"].map(String::from));
+    want.extend(["mov x2, #0x0", "mov x3, #0x8", "mov x8, #0x86"].map(String::from));
+    want.extend(["svc #0x0", "add sp, sp, #0x20", "mov x1, x17"].map(String::from));
+    assert_eq!(lines(Prim::DefaultChildSignal), want);
+}
+
+#[test]
+fn every_primitive_encodes_and_defines_every_label_it_uses() {
+    let modes = [
+        OpenMode::Read,
+        OpenMode::Folder,
+        OpenMode::Create,
+        OpenMode::Probe,
+    ];
+    let mut all = vec![
+        Prim::Write,
+        Prim::Read,
+        Prim::Map,
+        Prim::Exit,
+        Prim::StackSize,
+        Prim::Close,
+        Prim::Sync,
+        Prim::Mode,
+        Prim::SetMode,
+        Prim::Rename,
+        Prim::Fork,
+        Prim::Wait,
+        Prim::DefaultChildSignal,
+    ];
+    all.extend(modes.map(Prim::Open));
+    for p in all {
+        let mut out = Vec::new();
+        system(p, "u", &mut out).unwrap();
+        assert!(!out.is_empty() && !matches!(out[0], A::Label(_)), "{p:?}");
+        encode(&out).unwrap_or_else(|e| panic!("{p:?}: {e}"));
+    }
+}
+
+#[test]
 fn fork_is_clone_with_sigchld_and_zeros() {
     assert_eq!(
         lines(Prim::Fork),
@@ -216,6 +290,7 @@ fn fork_is_clone_with_sigchld_and_zeros() {
 #[test]
 fn syscall_names_cover_the_numbers_emitted() {
     for (n, name) in [
+        (260, "wait4"),
         (437, "openat2"),
         (80, "fstat"),
         (222, "mmap"),
