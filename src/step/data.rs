@@ -129,7 +129,11 @@ impl Timeline {
         seq(&mut o, &self.steps, |o, s| {
             o.push_str("{\"c\":");
             string(o, &s.caption);
-            let _ = write!(o, ",\"d\":{},\"ch\":[", s.depth);
+            let _ = write!(o, ",\"d\":{}", s.depth);
+            if s.unit > 0 {
+                let _ = write!(o, ",\"u\":{}", s.unit);
+            }
+            o.push_str(",\"ch\":[");
             seq(o, &s.changes, change);
             o.push_str("]}");
         });

@@ -67,6 +67,15 @@ fn step_data_lists_used_files_only_when_there_are_some() {
 }
 
 #[test]
+fn a_step_in_a_used_file_carries_its_unit_in_the_data_and_the_others_do_not() {
+    let t = timeline(&[ENTER, &show(2, "greet.gloss"), LEAVE]).unwrap();
+    let data = t.data_json();
+    // The leave step shows the call line, which is the main file's: no "u".
+    assert_eq!(data.matches(r#""u":"#).count(), 1, "{data}");
+    assert!(data.contains(r#""d":1,"u":1,"ch":["#), "{data}");
+}
+
+#[test]
 fn steps_dump_names_a_used_files_lines() {
     let t = timeline(&[ENTER, &show(2, "greet.gloss"), LEAVE]).unwrap();
     let dump = t.steps_dump();
