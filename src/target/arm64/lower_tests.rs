@@ -242,6 +242,23 @@ fn calls_drop_their_arguments_sixteen_bytes_each() {
 }
 
 #[test]
+fn an_offset_added_to_the_stack_pointer_counts_words_at_the_push_stride() {
+    // The runtime's `emit_byte` pushes a byte and a descriptor, then names the byte as the
+    // stack pointer plus 8: one word up. A push takes 16 bytes here, so that is 16.
+    let sp_plus = |n| func(0, 0, vec![Inst::StackPointer(RA), Inst::AddImm(RA, n)]);
+    assert_eq!(lines(&sp_plus(8)), ["mov x0, sp", "add x0, x0, #0x10"]);
+    assert_eq!(lines(&sp_plus(24)), ["mov x0, sp", "add x0, x0, #0x30"]);
+    // an add that does not follow the stack pointer is as written
+    let plain = func(0, 0, vec![Inst::AddImm(RA, 8)]);
+    assert_eq!(lines(&plain), ["add x0, x0, #0x8"]);
+    let other = vec![Inst::StackPointer(RB), Inst::AddImm(RA, 8)];
+    assert_eq!(
+        lines(&func(0, 0, other)),
+        ["mov x1, sp", "add x0, x0, #0x8"]
+    );
+}
+
+#[test]
 fn the_stack_pointer_and_data_addresses() {
     assert_eq!(one(Inst::StackPointer(RA)), ["mov x0, sp"]);
     assert_eq!(

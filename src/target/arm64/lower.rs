@@ -27,8 +27,17 @@ pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec
         address(R::X(10), Sym::Global(Global::EntrySp), &mut out);
         out.push(A::Str(R::X(9), R::X(10), 0));
     }
+    let mut previous: Option<&Inst> = None;
     for inst in &f.body {
-        inst_a(f, params, inst, &mut out)?;
+        match (previous, inst) {
+            // The IR names the word `n / 8` above the stack pointer as `sp + n`; a push takes
+            // 16 bytes here, so the offset doubles. The runtime's `emit_byte` is the user.
+            (Some(Inst::StackPointer(s)), Inst::AddImm(r, n)) if s == r && *n > 0 => {
+                add_imm(reg(*r), n.saturating_mul(2), &mut out);
+            }
+            _ => inst_a(f, params, inst, &mut out)?,
+        }
+        previous = Some(inst);
     }
     Ok(out)
 }
