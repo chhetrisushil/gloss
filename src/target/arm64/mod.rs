@@ -1,6 +1,10 @@
 //! The arm64 target: typed instructions, their text and their encoding.
 
 pub mod arith;
+#[cfg(test)]
+mod arith_model;
+#[cfg(test)]
+mod arith_model_tests;
 pub mod encode;
 #[cfg(test)]
 mod encode_flow_tests;
