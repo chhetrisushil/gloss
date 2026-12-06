@@ -7,7 +7,7 @@ use std::fmt::Write;
 /// Replaces the four characters XML text and attributes cannot hold as they are. The step page
 /// has its own `html_escape` with a fifth (the single quote): this one must stay as it is, because
 /// the `.svg` files of `gloss flowchart` keep their bytes (D82).
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -25,6 +25,17 @@ fn bars(o: &mut String, xs: [i32; 2], y: i32, h: i32) {
     }
 }
 
+/// The opening of every chart: the `<svg>` element, title, arrow marker `arrow` and white ground.
+pub(super) fn header(title: &str, (w, h): (i32, i32), arrow: &str) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"monospace\" font-size=\"15\">\n\
+<title>{}</title>\n\
+<defs><marker id=\"{arrow}\" viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\"/></marker></defs>\n\
+<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n",
+        escape(title)
+    )
+}
+
 pub(crate) fn svg(title: &str, g: &Graph, l: &Layout) -> String {
     render(title, g, l, None)
 }
@@ -32,20 +43,11 @@ pub(crate) fn svg(title: &str, g: &Graph, l: &Layout) -> String {
 /// The chart as SVG. With `Some(n)` (the step page, P10) every box's shape carries its source
 /// line as `data-line`, the end box also `data-end="1"`, and the arrow marker is `arrow-n`.
 pub(crate) fn render(title: &str, g: &Graph, l: &Layout, step: Option<usize>) -> String {
-    let (w, h) = (l.width, l.height);
     let arrow = match step {
         Some(n) => format!("arrow-{n}"),
         None => "arrow".to_string(),
     };
-    let mut o = String::new();
-    let _ = write!(
-        o,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"monospace\" font-size=\"15\">\n\
-<title>{}</title>\n\
-<defs><marker id=\"{arrow}\" viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\"/></marker></defs>\n\
-<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n",
-        escape(title)
-    );
+    let mut o = header(title, (l.width, l.height), &arrow);
     for (node, r) in g.nodes.iter().zip(&l.boxes) {
         let (x, y, w, h) = (r.x, r.y, r.w, r.h);
         let mut text_x = x + 12;

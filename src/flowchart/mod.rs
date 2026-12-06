@@ -4,9 +4,11 @@
 mod check;
 mod graph;
 mod layout;
-// Drawn by task 8.
+// Written to disk by task 9; until then only the tests use these two modules.
 #[allow(dead_code)]
 mod overview;
+#[allow(dead_code)]
+mod overview_draw;
 mod route;
 mod svg;
 #[cfg(test)]
