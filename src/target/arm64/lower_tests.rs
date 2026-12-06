@@ -473,7 +473,7 @@ fn write_lowers_to_its_system_call_and_the_rest_wait_for_task_9() {
     );
     let err = |inst| lower_function(&func(0, 0, vec![inst]), &known()).unwrap_err();
     assert_eq!(
-        err(Inst::System(Prim::Map)),
+        err(Inst::System(Prim::Mode)),
         "arm64 Linux primitives arrive in task 9"
     );
 }

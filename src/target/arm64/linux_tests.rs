@@ -63,8 +63,99 @@ fn close_and_sync_take_one_descriptor_and_never_touch_x1() {
 }
 
 #[test]
+fn map_is_anonymous_private_mmap_and_an_error_gives_zero() {
+    assert_eq!(
+        lines(Prim::Map),
+        [
+            "mov x17, x1",
+            "ldr x1, [sp], #16",
+            "mov x0, #0x0",
+            "mov x2, #0x3",
+            "mov x3, #0x22",
+            "mov x4, #0xffffffffffffffff",
+            "mov x5, #0x0",
+            "mov x8, #0xde",
+            "svc #0x0",
+            "cmn x0, #0xfff",
+            "b.cc arm64.f_s0_mapped",
+            "mov x0, #0x0",
+            "arm64.f_s0_mapped:",
+            "mov x1, x17",
+        ]
+    );
+}
+
+#[test]
+fn stack_size_reads_rlim_cur_and_unlimited_is_already_minus_one() {
+    assert_eq!(
+        lines(Prim::StackSize),
+        [
+            "mov x17, x1",
+            "sub sp, sp, #0x10",
+            "mov x0, #0x3",
+            "mov x1, sp",
+            "mov x8, #0xa3",
+            "svc #0x0",
+            "ldr x0, [sp]",
+            "add sp, sp, #0x10",
+            "mov x1, x17",
+        ]
+    );
+}
+
+#[test]
+fn set_mode_and_rename_pop_in_reverse() {
+    assert_eq!(
+        lines(Prim::SetMode),
+        [
+            "mov x17, x1",
+            "ldr x1, [sp], #16",
+            "ldr x0, [sp], #16",
+            "mov x8, #0x34",
+            "svc #0x0",
+            "mov x1, x17"
+        ]
+    );
+    assert_eq!(
+        lines(Prim::Rename),
+        [
+            "mov x17, x1",
+            "ldr x3, [sp], #16",
+            "ldr x1, [sp], #16",
+            "ldr x0, [sp], #16",
+            "mov x2, x0",
+            "mov x8, #0x26",
+            "svc #0x0",
+            "mov x1, x17"
+        ]
+    );
+}
+
+#[test]
+fn fork_is_clone_with_sigchld_and_zeros() {
+    assert_eq!(
+        lines(Prim::Fork),
+        [
+            "mov x17, x1",
+            "mov x0, #0x11",
+            "mov x1, #0x0",
+            "mov x2, #0x0",
+            "mov x3, #0x0",
+            "mov x4, #0x0",
+            "mov x8, #0xdc",
+            "svc #0x0",
+            "mov x1, x17"
+        ]
+    );
+}
+
+#[test]
 fn syscall_names_cover_the_numbers_emitted() {
     for (n, name) in [
+        (222, "mmap"),
+        (163, "getrlimit"),
+        (52, "fchmod"),
+        (38, "renameat"),
         (63, "read"),
         (64, "write"),
         (57, "close"),
