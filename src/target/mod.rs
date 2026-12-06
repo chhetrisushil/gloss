@@ -119,8 +119,8 @@ impl Target for Arm64Linux {
         arm64::program::executable(m)
     }
 
-    fn listing(&self, _m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
-        Err("gloss cannot explain for arm64 Linux yet".into())
+    fn listing(&self, m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
+        arm64::listing::listing(&arm64::program::assemble(m)?, m)
     }
 }
 

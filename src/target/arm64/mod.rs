@@ -18,6 +18,9 @@ mod inst_tests;
 pub mod linux;
 #[cfg(test)]
 mod linux_tests;
+pub mod listing;
+#[cfg(test)]
+mod listing_tests;
 pub mod lower;
 #[cfg(test)]
 mod lower_tests;

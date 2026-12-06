@@ -306,13 +306,21 @@ fn arm64_linux_builds() {
 }
 
 #[test]
-fn explain_for_arm64_linux_is_refused_until_it_has_a_listing() {
+fn explain_for_arm64_linux_lists_the_arm64_code() {
     let p = temp_file("armexplain", "feature start\n  show 1\n");
     let before = leftover_files(&p);
     let (code, out, err) = gloss(&["explain", p.to_str().unwrap(), "--target", "arm64-linux"]);
-    assert_eq!((code, out.as_str()), (3, ""));
-    // a problem renders with a closing period
-    assert_eq!(err, "gloss cannot explain for arm64 Linux yet.\n");
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.starts_with("Explain "), "{out}");
+    assert!(
+        out.contains(" for arm64 Linux\n\nfeature start (line 1)\n"),
+        "{out}"
+    );
+    assert!(out.contains("    stp x29, x30, [sp, #-16]!"), "{out}");
+    assert!(out.contains("    svc #0x0"), "{out}");
+    assert!(out.contains("\nruntime\n\nroutine "), "{out}");
+    assert!(out.contains("\nroutine arm64."), "{out}");
+    assert!(!out.contains("rbp"), "{out}");
     assert_eq!(leftover_files(&p), before);
 }
 
