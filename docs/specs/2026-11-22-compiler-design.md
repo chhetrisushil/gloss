@@ -1,7 +1,7 @@
 # Gloss v0 compiler - design spec
 
 - **Date:** 2026-11-22
-- **Status:** built (milestones 1 to 9b, section 6); milestone 10, programs in several files, designed (section 4.14)
+- **Status:** built (milestones 1 to 10a, section 6); milestone 10b, trace, flowchart and step across files, designed (section 4.14)
 - **Context:** Implements the language defined in `spec/v0.md` (the *language spec*). This document decides *how* the compiler is built. Where the two disagree about the language, the language spec wins. Where they disagree about the implementation, this document wins.
 - **Plans:** `docs/plans/2026-11-22-compiler-m1-front-end.md` (milestone 1). Milestone 2: `docs/plans/2026-11-23-compiler-m2-codegen.md`. Milestone 3: `docs/plans/2026-11-24-compiler-m3-tables-files.md`. Milestone 4: `docs/plans/2026-11-24-compiler-m4-tests.md`. Later milestones get their own plans.
 
@@ -545,6 +545,8 @@ table        = "table" NAME "of" RECORD_NAME [ "of" FILE ] "in" TEXT NL ;
 **Order.** M10a: the `FILE` token and the grammar; the loader and its path checks; per-file scopes; references across files; tables and permissions; messages; lowering; test; explain; the example; spec and README. M10b: trace; narration; flowchart file charts; the overview; the step engine; both views; spec and README.
 
 **Testing and reviews (D96).** Every earlier case passes unchanged at the end of each task.
+
+As built (M10a, see section 6 "Milestone 10a"): keys are strings (`NAME` in the main file, `PATH/NAME` elsewhere) shown to readers only through `shown`; a `FILE` token also ends at `)`; a used file may name the main file; each file is loaded once by path as written; run-time failure lines carry the file in the upper bits of the line constant, with a multi-file-only runtime routine, so single-file programs compile to the same instructions.
 
 ## 5. Open questions for the owner
 
@@ -1219,3 +1221,38 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-11-30-compiler-m9a-step-w
 **Real terminal.** Tests never run `stty` against a terminal. The owner's check in a real terminal is recorded in the ledger.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-12-04-compiler-m9b-step-terminal/progress.md`.
+
+### Milestone 10a (programs in several files: the language, build, test, format, explain), finished 2026-12-06
+
+**What shipped:**
+- **`use "PATH"` and `NAME of PATH` (D87, D88).** A program may span files under the main file's folder. References name another file's features, records and tables with `of PATH`; a name with no file is in the current file; names need be unique only within a file. Use cycles are allowed (D89).
+- **The loader (`src/program/`, D87, D93).** It reads the main file, then each `use` in order, each file once, through a `Folder` trait: `StdFolder` checks every part against the folder listing (exact spelling, so case-only differences are caught on macOS), refuses a link that leaves the folder, reads only regular files through the path it checked, and stops at 1000 files; `MemFolder` serves tests. Each file is lexed and parsed alone with one expression-id counter across files.
+- **Per-file scopes (D86).** Every top-level item is keyed by file and name; the checker resolves references in the current file's context; every rule (walking, mutation, saving, narrowing, self-holding, flat tables, `feature start`, CSV clashes) applies across files.
+- **Messages (D91).** A message about another file starts with its path (`reports.gloss line 4: …`); main-file messages, and every single-file golden, are byte-for-byte unchanged.
+- **Build, test, explain, format (D92).** `gloss build` makes one executable; run-time failures in another file print `PATH line N: failure K: …`; `gloss test` runs every file's tests with a `PATH:` heading per used file; `gloss explain` writes one listing with paths on headers and lines outside the main file; `gloss format FILE` formats one file. `gloss trace`, `gloss flowchart` and `gloss step` refuse a program in several files until M10b.
+- **Tests.** `tests/multi_cases/` holds 16 programs as folders, run under `irsim` and as real executables; `examples/expenses_split/` is spec §16's sketch made real.
+
+**Pull requests.** 90 commits, each made on its own branch of at most 200 changed lines and 10 files, except accepted overages recorded as rulings (R3, R8, R9, R13, R14, R17: mechanical field and variant additions forced across every match, one new file with its own tests, formatter expansion), landed as one PR rebase-merged so each commit reaches `main` on its own.
+
+**Deviations from D85 to D96 and section 4.14** (plan rulings P1–P20, ledger rulings R1–R18):
+1. **Keys (D86).** A key is a string, `NAME` in the main file and `PATH/NAME` in any other; names never contain `/`, so the path is everything before the last `/`. Readers see keys only through `shown` (`NAME` or `NAME of PATH`), and program output names a record by its bare name (R15).
+2. **The `FILE` token (D88).** It also ends at `)`, so `(total of reports.gloss)` reads as written (R2). A malformed path is an error that names it.
+3. **The main file by name (D87, D89).** A used file may `use` the main file and write `x of main.gloss` (R5); the main file using itself is an error, also when reached under another spelling through a link.
+4. **Each file once (D89).** By path as written; a link inside the folder that reaches a file under a second path loads it as a second unit, which never reads outside the folder (R11).
+5. **A missing bare `NAME of PATH`** says `There is no feature or table named N in P` (R12).
+6. **Run-time failure lines (D91).** The line constant is `(unit << 20) | line`; the main file is unit 0, so single-file constants and instructions are unchanged. The file text is printed by a routine emitted only for programs in several files (P16, X1). Failures 8 and 10 name a table or feature as the statement wrote it (R18). Files of a program in several files are limited to 1 048 575 lines (P10).
+7. **Interim refusals (D85).** Until M10b, trace, flowchart and step refuse a program with more than one file after it checks and before anything is read or written (P18).
+8. **Test cases (D96).** The 1000-file limit, the line limit and an unreadable file are proved by loader unit tests, not folder cases; folder cases gained `main.warn` for warnings of a program that builds.
+
+**Known limits:**
+- A part of a `use` path swapped for a link between the check and the read is a residual race; it needs write access to the program's folder during the build.
+- Off unix, the main file reached through a link under another name is caught by path only.
+- Two records named alike in two files print the same name in program output (R15).
+
+**Carried to M10b:** the trace backend and `lower/trace.rs` still index features by bare name; the step engine, the narrator and the flowchart read one file.
+
+**Tests:** new targets `multi_cases` (16 folder programs, `irsim` and real executables, with `gloss test` output) and a folder example in `examples`; the unit tests in `src/` grew from 1735 to 1920 `#[test]` functions. Every existing golden is unchanged.
+
+**Reviews.** The `use` path rules, the loader, per-file scopes and the run-time failure path had an Opus first review; every task had a review, every Important finding was fixed before the next task, and 18 deferred minors were fixed in one wave. The final review (Opus, over the whole milestone) found no Critical or Important issue ("ready"); its ten Minor findings were fixed and re-reviewed, two cosmetic residuals are recorded in the ledger.
+
+The milestone ledger is kept in `~/.gloss/ledgers/2026-12-05-compiler-m10a-multi-file/progress.md`.
