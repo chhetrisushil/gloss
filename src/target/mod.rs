@@ -1,6 +1,7 @@
 //! Code generation targets.
 
 pub mod arm64;
+pub mod assemble;
 pub mod elf;
 pub(crate) mod layout;
 pub mod listing;
