@@ -71,15 +71,48 @@ fn write_case(program: &Path, dir: &Path) {
     let name = program.display();
     let stem = program.file_stem().unwrap().to_string_lossy().into_owned();
     let (checked, t) = timeline_of(program).unwrap_or_else(|e| panic!("{name}: {e}"));
+    write_timeline(&checked, &t, &stem, dir);
+}
+
+/// Writes `data.json`, `states.json` and `page.html` for the timeline `t` of `checked`.
+fn write_timeline(checked: &gloss::Checked, t: &gloss::step::Timeline, stem: &str, dir: &Path) {
+    let name = stem;
     std::fs::write(dir.join("data.json"), t.data_json()).unwrap();
-    std::fs::write(dir.join("page.html"), checked.step_page(&stem, &t)).unwrap();
-    let (_, dumps) = replay(&t).unwrap_or_else(|e| panic!("{name}: {e}"));
+    std::fs::write(dir.join("page.html"), checked.step_page(stem, t)).unwrap();
+    let (_, dumps) = replay(t).unwrap_or_else(|e| panic!("{name}: {e}"));
     let list = |f: &dyn Fn(usize) -> usize| {
         let v: Vec<String> = (0..=t.steps.len()).map(|p| f(p).to_string()).collect();
         v.join(",")
     };
+    // A program in several files also says which heading the source panel has at each position
+    // (R7): the step's own file at a leave, else the cursor's feature's file.
+    let heads = if t.used.is_empty() {
+        String::new()
+    } else {
+        let head = |m: &gloss::step::Model, p: usize| {
+            let unit = match (p, m.cursor.end) {
+                (p, true) if p > 0 => t.steps[p - 1].unit,
+                _ => t
+                    .features
+                    .iter()
+                    .find(|f| f.name == m.cursor.feature)
+                    .map_or(0, |f| f.unit),
+            };
+            match unit {
+                0 => "\"Source\"".to_string(),
+                n => format!("\"Source {}\"", t.used[n - 1].0),
+            }
+        };
+        let mut m = t.initial();
+        let mut heads = vec![head(&m, 0)];
+        for (i, step) in t.steps.iter().enumerate() {
+            step.changes.iter().for_each(|c| m.apply(c).unwrap());
+            heads.push(head(&m, i + 1));
+        }
+        format!(",\"heads\":[{}]", heads.join(","))
+    };
     let json = format!(
-        "{{\"states\":[{}],\"depth\":[{}],\"over\":[{}],\"out\":[{}]}}",
+        "{{\"states\":[{}],\"depth\":[{}],\"over\":[{}],\"out\":[{}]{heads}}}",
         dumps.join(","),
         list(&|p| t.depth_at(p)),
         list(&|p| t.over(p)),
@@ -759,6 +792,41 @@ fn marker_ids_are_unique_across_files() {
     assert_eq!(ids.len(), 4, "{ids:?}");
 }
 
+/// Writes the files of the view check for the several-file case `name` of `tests/multi_cases`.
+fn write_multi_case(name: &str, dir: &Path) {
+    let case = root().join("tests/multi_cases").join(name);
+    let text = std::fs::read_to_string(case.join("main.gloss")).unwrap();
+    let trace = std::fs::read_to_string(case.join("main.trace")).unwrap();
+    let folder = gloss::program::folder::StdFolder::new(&case);
+    let checked = gloss::check_files("main.gloss", &text, &folder).1.unwrap();
+    let t = checked.timeline(&trace).unwrap();
+    write_timeline(&checked, &t, "main", dir);
+}
+
+#[test]
+fn the_view_follows_the_files_of_the_real_data_of_a_program_in_several_files() {
+    if !node_runs() {
+        return;
+    }
+    let dir = TempDir::new("step-web-multi-real");
+    write_multi_case("features_across_files", &dir.0);
+    let out = view_check(&dir.0, &[]);
+    assert!(out.status.success(), "view check failed: {}", text(&out));
+    assert!(text(&out).contains("real files ok"), "{}", text(&out));
+    // A key the writer renames, or the view stops reading, is no longer a program of several
+    // files: the check fails instead of showing the main file throughout.
+    let data = dir.0.join("data.json");
+    let json = std::fs::read_to_string(&data).unwrap();
+    assert_eq!(json.matches("\"files\":").count(), 1);
+    std::fs::write(&data, json.replace("\"files\":", "\"filez\":")).unwrap();
+    let out = view_check(&dir.0, &[]);
+    assert!(
+        !out.status.success(),
+        "a renamed key passed: {}",
+        text(&out)
+    );
+}
+
 #[test]
 fn view_switches_source_to_the_running_file() {
     if !node_runs() {
@@ -768,15 +836,15 @@ fn view_switches_source_to_the_running_file() {
     // the main file fails it at the step inside the used file.
     view_fails(
         "show_markup",
-        "if (unit === shownUnit) return;",
-        "return;",
+        "function showFile(unit) {",
+        "function showFile(unit) { return;",
         "inside the used file",
     );
     // So does one that takes the cursor feature's file at a leave, where the line is the caller's.
     view_fails(
         "show_markup",
-        "cur[2] && m.pos > 0 ?",
-        "false ?",
+        "data.steps[m.pos - 1].u",
+        "unitOf[cur[1]]",
         "the leave step shows the call line in the main file",
     );
 }

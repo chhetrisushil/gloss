@@ -727,6 +727,24 @@ function filesCheck(GlossModel, GlossView) {
   assert.deepStrictEqual(shown()[2], "  run hello of greet.gloss|row current");
 }
 
+// The real data of a program in several files (written by Rust): `states.heads[p]` is the heading
+// the source panel must have after p steps. A renamed key on either side leaves the main file's.
+function realFilesCheck(GlossModel, GlossView, data, states, page) {
+  const { app, doc } = fakeDocument("", loadCharts(fs.readFileSync(page, "utf8")));
+  GlossView.mount(doc, GlossModel, data);
+  const p = parts(app, data.steps.length);
+  const heading = () => p.source.parent.children[0].textContent;
+  const seen = [];
+  for (let at = 0; at < states.heads.length; at++) {
+    p.slider.value = String(at);
+    p.slider.dispatch("input");
+    assert.strictEqual(heading(), states.heads[at], "the source heading after " + at + " steps");
+    seen.push(heading());
+  }
+  assert.ok(seen.some((h) => h !== "Source"), "a used file's heading shows: " + JSON.stringify(seen));
+  console.log("real files ok");
+}
+
 function listCheck2(GlossModel, GlossView) {
   const nums = (n) => ({ list: Array.from({ length: n }, (_, i) => ({ number: String(i + 1) })) });
   const full = (n, at) => "[" + nums(n).list.map((c, i) => (i + 1 === at ? "*" : "") + c.number).join(", ") + "]";
@@ -1239,6 +1257,13 @@ function main() {
   moduleCheck(GlossModel, GlossView);
   valueCheck(GlossModel, GlossView);
   tableCheck(GlossModel, GlossView);
+  if (states.heads) {
+    // The generic walk reads the main file's rows at every position; a program in several files
+    // is checked on its own terms instead.
+    realFilesCheck(GlossModel, GlossView, data, states, page);
+    console.log("view ok");
+    return;
+  }
   const { app, doc } = fakeDocument("", loadCharts(fs.readFileSync(page, "utf8")));
   GlossView.mount(doc, GlossModel, data);
   const most = walk(app, data, states);

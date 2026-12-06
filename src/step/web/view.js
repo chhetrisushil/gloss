@@ -91,15 +91,17 @@ var GlossView = (function () {
     // source and chart on the left, calls, values, condition and output on the right.
     var cols = make(app, "div", "columns");
     var left = make(cols, "div", "column left"), right = make(cols, "div", "column right");
-    function panel(parent, title) {
+    function panel(parent, title, keep) {
       var section = make(parent, "section", "panel");
-      make(section, "h2", "heading", title);
+      var heading = make(section, "h2", "heading", title);
+      if (keep) keep(heading);
       return section;
     }
     // The source: one row per line, a number cell and a text cell, built once.
     // A program in several files has one set of rows per file, all built now; the panel shows the
     // file of the cursor's line (R7) and its heading says which, `Source` for the main file.
-    var sourcePanel = panel(left, "Source");
+    var sourceHeading = null;
+    var sourcePanel = panel(left, "Source", function (h) { sourceHeading = h; });
     var source = make(sourcePanel, "ol", "source");
     source.setAttribute("id", "source");
     var files = [{ path: null, lines: data.source }].concat((data.files || []).map(function (f) {
@@ -125,7 +127,7 @@ var GlossView = (function () {
       rows = fileRows[unit];
       rows.forEach(function (row) { source.appendChild(row); });
       shownUnit = unit;
-      sourcePanel.children[0].textContent = unit === 0 ? "Source" : "Source " + files[unit].path;
+      sourceHeading.textContent = unit === 0 ? "Source" : "Source " + files[unit].path;
     }
     // The calls: one row per frame, start first. A click selects the frame; a move clears it (X12).
     // A move of one step adds or drops rows at the end only, so the rest are kept (M8).
