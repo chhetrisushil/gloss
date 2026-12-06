@@ -306,6 +306,17 @@ fn arm64_linux_builds() {
 }
 
 #[test]
+fn explain_for_arm64_linux_is_refused_until_it_has_a_listing() {
+    let p = temp_file("armexplain", "feature start\n  show 1\n");
+    let before = leftover_files(&p);
+    let (code, out, err) = gloss(&["explain", p.to_str().unwrap(), "--target", "arm64-linux"]);
+    assert_eq!((code, out.as_str()), (3, ""));
+    // a problem renders with a closing period
+    assert_eq!(err, "gloss cannot explain for arm64 Linux yet.\n");
+    assert_eq!(leftover_files(&p), before);
+}
+
+#[test]
 fn trace_refuses_a_target_this_machine_does_not_run_before_writing_anything() {
     let text = "record Row\n  name as text\n\ntable rows of Row in \"rows.csv\"\n\nfeature start\n  show 1\n";
     let p = temp_file("tracerefuse", text);

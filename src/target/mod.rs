@@ -119,7 +119,7 @@ impl Target for Arm64Linux {
     }
 
     fn listing(&self, _m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
-        Err("arm64 listing arrives in task 13".into())
+        Err("gloss cannot explain for arm64 Linux yet".into())
     }
 }
 
