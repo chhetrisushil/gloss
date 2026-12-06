@@ -296,14 +296,14 @@ impl Lowerer<'_> {
         }
         let fail = self.too_deep(feature, file);
         self.emit(Inst::StackCheck { bytes: 0, fail });
-        if self.mode == Mode::Trace {
-            self.enter_event(feature, &held);
-        }
         let key = self.cx.feature_key(feature, file);
+        if self.mode == Mode::Trace {
+            self.enter_event(&key, &held);
+        }
         self.emit(Inst::Call(super::function_name(&key)));
         self.restore_line();
         if self.mode == Mode::Trace {
-            self.leave_event(feature);
+            self.leave_event(&key);
         }
         Ok(())
     }

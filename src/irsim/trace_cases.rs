@@ -166,3 +166,90 @@ fn the_heap_check_is_on_in_every_sweep() {
         "{err}"
     );
 }
+
+/// The trace standard output of a program of `main` and the `used` files, under irsim.
+fn trace_of(main: &str, used: &[(&str, &str)]) -> String {
+    use crate::program::folder::MemFolder;
+    let (ds, checked) = crate::check_files("main.gloss", main, &MemFolder::new(used));
+    let checked = checked.unwrap_or_else(|| panic!("checks clean: {ds:?}"));
+    let module = crate::lower::lower_trace_units(&checked.loaded, &checked.types).expect("lowers");
+    let o = run_with(
+        &module,
+        "_start",
+        b"",
+        &[],
+        Faults::default(),
+        &mut Files::default(),
+    );
+    assert_eq!(o.status, 0, "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap()
+}
+
+#[test]
+fn trace_names_the_source_of_a_used_files_events() {
+    let main = "use \"greet.gloss\"\n\nfeature start\n  run hello of greet.gloss\n";
+    let greet = "feature hello\n  show \"hi\"\n";
+    assert_eq!(
+        trace_of(main, &[("greet.gloss", greet)]),
+        "{\"line\":4,\"event\":\"enter\",\"feature\":\"hello of greet.gloss\",\"inputs\":{}}\n\
+         {\"line\":2,\"source\":\"greet.gloss\",\"event\":\"show\",\"text\":\"hi\"}\n\
+         {\"line\":4,\"event\":\"leave\",\"feature\":\"hello of greet.gloss\"}\n"
+    );
+}
+
+#[test]
+fn trace_tells_same_named_features_apart() {
+    let main = "use \"b.gloss\"\n\nfeature twice\n  needs n as number\n  give n * 2\n\n\
+                feature start\n  set x to twice with 1\n  set y to twice of b.gloss with 5\n";
+    let b = "feature twice\n  needs n as number\n  give n * 3\n";
+    let trace = trace_of(main, &[("b.gloss", b)]);
+    assert!(
+        trace.contains(
+            "\"event\":\"enter\",\"feature\":\"twice\",\"inputs\":{\"n\":{\"number\":\"1\"}}"
+        ),
+        "{trace}"
+    );
+    assert!(trace.contains("\"event\":\"enter\",\"feature\":\"twice of b.gloss\",\"inputs\":{\"n\":{\"number\":\"5\"}}"), "{trace}");
+    assert!(
+        trace.contains("\"event\":\"leave\",\"feature\":\"twice of b.gloss\""),
+        "{trace}"
+    );
+}
+
+#[test]
+fn trace_names_a_used_files_table() {
+    let main = "use \"data.gloss\"\n\nfeature start\n  clear rows of data.gloss\n  run wipe of data.gloss\n";
+    let data = "record Row\n  n as number\n\ntable rows of Row in \"rows.csv\"\n\nfeature wipe\n  clear rows\n";
+    let trace = trace_of(main, &[("data.gloss", data)]);
+    let files: Vec<&str> = trace
+        .lines()
+        .filter(|l| l.contains("\"event\":\"file\""))
+        .collect();
+    assert_eq!(files.len(), 2, "{trace}");
+    assert!(
+        files[0].starts_with(
+            "{\"line\":4,\"event\":\"file\",\"table\":\"rows of data.gloss\",\"file\":\"rows.csv\""
+        ),
+        "{trace}"
+    );
+    assert!(files[1].starts_with("{\"line\":7,\"source\":\"data.gloss\",\"event\":\"file\",\"table\":\"rows of data.gloss\",\"file\":\"rows.csv\""), "{trace}");
+}
+
+#[test]
+fn single_file_trace_module_is_unchanged() {
+    for case in cases() {
+        let text = std::fs::read_to_string(&case).unwrap();
+        let src = Source::new(&text);
+        let program = crate::parse_source(&src).expect("parses");
+        let types = check(&program, &src).types.expect("checks clean");
+        let old = lower_trace(&program, &types, &src).expect("lowers");
+        let (_, checked) = crate::check_files(
+            "main.gloss",
+            &text,
+            &crate::program::folder::MemFolder::new(&[]),
+        );
+        let checked = checked.expect("checks clean");
+        let new = crate::lower::lower_trace_units(&checked.loaded, &checked.types).unwrap();
+        assert!(old == new, "{case:?}");
+    }
+}
