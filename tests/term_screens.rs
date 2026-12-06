@@ -30,6 +30,8 @@ const SCREENS: &[Screen] = &[
     ("call_recursion", 0, "help", 80, 24),
     ("check_repeat_while", 4, "values", 80, 24),
     ("show_markup", 1, "values", 80, 24),
+    ("multi_features_across_files", 0, "chart", 80, 24),
+    ("multi_features_across_files", 2, "chart", 80, 24),
 ];
 
 fn tests_dir() -> PathBuf {
@@ -40,9 +42,24 @@ fn name_of(&(case, pos, view, w, h): &Screen) -> String {
     format!("{case}.p{pos}.{view}.{w}x{h}")
 }
 
+/// A case named `multi_NAME` is the program in several files `tests/multi_cases/NAME/main.gloss`
+/// with its `main.trace`; any other is a single-file `step_cases` case.
+fn built(case: &str) -> (gloss::Checked, gloss::step::Timeline) {
+    let Some(name) = case.strip_prefix("multi_") else {
+        let program = tests_dir().join(format!("step_cases/{case}.gloss"));
+        return step_support::timeline_of(&program).unwrap();
+    };
+    let dir = tests_dir().join("multi_cases").join(name);
+    let text = std::fs::read_to_string(dir.join("main.gloss")).unwrap();
+    let trace = std::fs::read_to_string(dir.join("main.trace")).unwrap();
+    let folder = gloss::program::folder::StdFolder::new(&dir);
+    let checked = gloss::check_files("main.gloss", &text, &folder).1.unwrap();
+    let timeline = checked.timeline(&trace).unwrap();
+    (checked, timeline)
+}
+
 fn screen_of(&(case, pos, view, w, h): &Screen) -> Grid {
-    let program = tests_dir().join(format!("step_cases/{case}.gloss"));
-    let (checked, timeline) = step_support::timeline_of(&program).unwrap();
+    let (checked, timeline) = built(case);
     let mut viewer = Viewer::new(timeline, checked.text_charts());
     viewer.goto(pos).unwrap();
     match view {
@@ -417,4 +434,36 @@ fn the_help_screen_lists_the_keys_over_the_panels() {
     }
     assert!(row(&g, 23).starts_with("n/b step  o over"), "hint stays");
     assert!(!g.text().contains("┌ calls"), "the panels are covered");
+}
+
+#[test]
+fn the_screens_of_a_program_in_several_files_follow_the_file_the_step_is_in() {
+    // Facts from main.gloss, greet.gloss and main.trace: step 0 is on `feature start` (line 4
+    // of main.gloss, which has 10 lines); step 2 is the show at line 2 of greet.gloss, inside
+    // `hello of greet.gloss`, called from line 5 of the main file.
+    let g = screen_named("multi_features_across_files.p0.chart.80x24");
+    let rows = [
+        (1, "┌ source ─"),
+        (5, "│>  4 feature start"),
+        (13, "│> start"),
+    ];
+    starts(&g, &rows, "before the call");
+    assert!(row(&g, 1).contains("┌ flowchart start (follow)"));
+    let g = screen_named("multi_features_across_files.p2.chart.80x24");
+    assert_eq!(row(&g, 0), "step 2 of 16 | hello from greet | paused");
+    let rows = [
+        (1, "┌ source greet.gloss ─"),
+        (2, "│   1 feature hello"),
+        (3, "│>  2   show \"hello from greet\""),
+        (13, "│  start"),
+        (14, "│> hello of greet.gloss  (line 5)"),
+    ];
+    starts(&g, &rows, "inside greet.gloss");
+    assert!(row(&g, 1).contains("┌ flowchart hello of greet.gloss"));
+    assert!(
+        !row(&g, 5).contains("run hello"),
+        "no main-file line is shown"
+    );
+    let (c, r) = find_from(&g, "show \"hello from greet\"", 41);
+    assert_eq!(g.cell(c, r).style, Style::Reverse, "the show box is lit");
 }

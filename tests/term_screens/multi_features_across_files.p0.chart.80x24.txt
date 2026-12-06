@@ -1,0 +1,24 @@
+step 0 of 16 |  | paused
+┌ source ──────────────────────────────┐┌ flowchart start (follow) ────────────┐
+│   1 use "util/math.gloss"            ││              ┌───────────────┐       │
+│   2 use "greet.gloss"                ││              │ feature start │       │
+│   3                                  ││              └───────────────┘       │
+│>  4 feature start                    ││                      ▼               │
+│   5   run hello of greet.gloss       ││        ┌──────────────────────────┐  │
+│   6   set a to twice of util/math.gl…││        ║ run hello of greet.gloss ║  │
+│   7   set b to answer of util/math.g…││        └──────────────────────────┘  │
+│   8   show a                         ││                      ▼               │
+│   9   show b                         ││┌─────────────────────────────────────│
+└──────────────────────────────────────┘│║ set a to twice of util/math.gloss wi│
+┌ calls ───────────────────────────────┐│└─────────────────────────────────────│
+│> start                               ││                      ▼               │
+│                                      ││   ┌──────────────────────────────────│
+│                                      ││   ║ set b to answer of util/math.glos│
+│                                      ││   └──────────────────────────────────│
+│                                      ││                      ▼               │
+└──────────────────────────────────────┘│                 ┌────────┐           │
+┌ condition ───────────────────────────┐│                 │ show a │           │
+│no condition yet                      ││                 └────────┘           │
+│                                      ││                      ▼               │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+n/b step  o over  u out  g/G ends  : jump  space play  +/- speed  ? help  q quit
