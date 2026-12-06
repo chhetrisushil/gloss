@@ -137,6 +137,7 @@ mod tests {
             features,
             tables,
             source,
+            used: vec![],
         }
         .steps_dump()
     }
@@ -149,6 +150,7 @@ mod tests {
             features: none.0,
             tables: none.1,
             source: none.2,
+            used: vec![],
         };
         assert_eq!(t.steps_dump(), "steps 0\n");
         assert_eq!(
