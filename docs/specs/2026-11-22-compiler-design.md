@@ -219,6 +219,7 @@ pub enum Ty { Number, Text, Truth, Record(String), List(Box<Ty>), Table(String),
 - **On the Mac:** `brew install --cask orbstack`, `orb start`, then `orb create --arch amd64 alpine gloss-amd64` (D17). OrbStack shares `/Users` with the machine, so `orb -m gloss-amd64 /Users/.../program` runs a binary built on the Mac.
 - **The harness** reads `GLOSS_RUNNER` and splits it on spaces to form the command prefix. Output capture (the program writes stdout and stderr to files in its shared folder, read back after it exits, because `orb` can drop the tail of piped output) applies when the runner's first word is `orb`; a wrapped runner such as `env orb ...` set via `GLOSS_RUNNER` is not covered.
 - **CI** runs on `ubuntu-latest` (x86-64) with `GLOSS_RUNNER` empty.
+- **arm64 Linux (M11a, D107):** `orb create --arch arm64 alpine gloss-arm64`, then `orb -m gloss-arm64 sudo apk add binutils linux-headers` (binutils and the kernel headers serve the opt-in assembler and system-call-number checks). The machine runs arm64 natively, so no QEMU memory-limit caveat applies to it. The harness reads `GLOSS_RUNNER_ARM64` (split on spaces) first, else uses `orb -m gloss-arm64` on macOS when `orb list` shows that machine, else runs directly on an arm64 Linux host. With no runner it prints `run tests skipped for arm64 Linux: no runner (set GLOSS_RUNNER_ARM64)` once and tests x86-64 only. CI has a second job, `test-arm64`, on an arm64 Linux runner (`ubuntu-24.04-arm`) that runs the same suites natively.
 
 ### 4.5 Security
 

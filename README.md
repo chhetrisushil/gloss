@@ -58,6 +58,7 @@ Milestones 1 to 10b are built: all of v0, and v0.1's nested values (spec §17). 
 | 9b | `gloss step --view terminal`: the same steps in the terminal | Done |
 | 10a | Programs in several files (spec §16): `use`, `of FILE`, checking across files, `build`, `test`, `format`, `explain` | Done |
 | 10b | Programs in several files: `trace`, `flowchart` with the overview chart, `step` | Done |
+| 11a | arm64 Linux target: `--target arm64-linux` for `build`, `test`, `trace` and `explain` (arm64 macOS follows in 11b) | In progress |
 
 ## Getting started
 
@@ -70,7 +71,7 @@ tar -xzf gloss-v0.1.0-x86_64-unknown-linux-musl.tar.gz
 ./gloss-v0.1.0-x86_64-unknown-linux-musl/gloss build hello.gloss
 ```
 
-- The programs `gloss` writes are always **x86-64 Linux** executables, whatever machine the compiler runs on. On a Mac, `build`, `format`, `explain`, `flowchart` and `step` work, but running a built program, `gloss test` and `gloss trace` need x86-64 Linux (see [OrbStack setup](#orbstack-setup-macos)).
+- The programs `gloss` writes are **Linux** executables, whatever machine the compiler runs on: x86-64 Linux by default, or arm64 Linux with `--target arm64-linux` (on `build`, `test`, `trace` and `explain`; once, anywhere after the file). Without `--target` the target is the host's own: arm64 on arm64 Linux, x86-64 everywhere else. `--target arm64-macos` is named but refused with `gloss cannot build for arm64 macOS yet`, and any other name with `unknown target "NAME"; use x86-64-linux, arm64-linux or arm64-macos`. On a Mac, `build`, `format`, `explain`, `flowchart` and `step` work, but running a built program, `gloss test` and `gloss trace` need Linux of the program's architecture (see [OrbStack setup](#orbstack-setup-macos)). `gloss test` and `gloss trace` run only the host's own target, and on a Linux host asked for the other they print `gloss test runs programs for this machine only (arm64 Linux)` (or `gloss trace ...`, with the host's name) and exit 3.
 - The macOS downloads are not signed, so macOS refuses to open them the first time. Clear the download mark with `xattr -d com.apple.quarantine gloss`, or build from source as below.
 
 ### Prerequisites
@@ -414,7 +415,11 @@ orb start
 orb config set rosetta false               # run x86-64 under QEMU
 orb create --arch amd64 alpine gloss-amd64
 orb -m gloss-amd64 sudo apk add binutils   # only for the objdump check
+orb create --arch arm64 alpine gloss-arm64 # for --target arm64-linux
+orb -m gloss-arm64 sudo apk add binutils linux-headers   # only for the opt-in checks
 ```
+
+The `gloss-arm64` machine runs arm64 Linux natively, so `orb -m gloss-arm64 ./hello` runs a program built with `--target arm64-linux`. The run tests use `GLOSS_RUNNER_ARM64` (split on spaces) for arm64 Linux, `orb -m gloss-arm64` when that machine exists, or run directly on an arm64 Linux host. With no runner for arm64 Linux they print `run tests skipped for arm64 Linux: no runner (set GLOSS_RUNNER_ARM64)` and test x86-64 only.
 
 Rosetta is turned off because it does not implement `openat2`, which the file code uses. OrbStack shares `/Users` with the machine, so `orb -m gloss-amd64 ./hello` runs a binary built on the Mac. The executables are static, so Alpine's small size is enough.
 
