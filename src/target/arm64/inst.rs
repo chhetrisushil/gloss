@@ -176,7 +176,8 @@ fn mov_wide(d: R, v: u16, s: u8, not: bool) -> String {
         let op = if not { "movn" } else { "movz" };
         return format!("{op} {}, #0x0, lsl #{s}", reg(d));
     }
-    let value = u64::from(v) << s;
+    // A shift of 64 or more is not encodable, but the text of it must not panic.
+    let value = u64::from(v).checked_shl(u32::from(s)).unwrap_or(0);
     let value = if not { !value } else { value };
     format!("mov {}, #{value:#x}", reg(d))
 }
