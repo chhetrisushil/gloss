@@ -307,3 +307,17 @@ fn routines_do_not_contain_each_others_labels() {
         assert!(h.code.len() > 1, "{} is only its label", h.name);
     }
 }
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// The length and hash were taken from the build before the shared layout moved out of this
+/// backend (M11a task 2); a change to any x86-64 byte, header included, fails this.
+#[test]
+fn fizzbuzz_bytes_are_pinned() {
+    let exe = crate::build_executable(include_str!("../../../examples/fizzbuzz.gloss")).unwrap();
+    assert_eq!((exe.len(), fnv1a(&exe)), (16384, 5_247_642_754_570_018_837));
+}
