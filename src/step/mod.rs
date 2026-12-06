@@ -3,6 +3,8 @@
 mod build;
 mod data;
 mod dump;
+#[cfg(test)]
+mod files_tests;
 mod json;
 pub mod model;
 mod nav;
@@ -76,10 +78,10 @@ impl Timeline {
         build::build(&[part], "", Narrator::new(program), trace)
     }
 
-    /// Replays `trace` over the files of `loaded`: the main file only, until the files follow.
+    /// Replays `trace` over every file of `loaded`.
     pub(crate) fn build_units(loaded: &Loaded, trace: &str) -> Result<Timeline, StepError> {
-        let units = &loaded.units[..1];
-        let parts: Vec<build::Part> = units
+        let parts: Vec<build::Part> = loaded
+            .units
             .iter()
             .map(|u| build::Part {
                 path: u.path.as_deref(),
@@ -87,7 +89,7 @@ impl Timeline {
                 written: &u.written,
             })
             .collect();
-        let narrator = Narrator::for_units(units, &loaded.main_name);
+        let narrator = Narrator::for_units(&loaded.units, &loaded.main_name);
         build::build(&parts, &loaded.main_name, narrator, trace)
     }
 

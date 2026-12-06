@@ -324,21 +324,28 @@ impl Builder<'_> {
 
     fn step(&mut self, raw: &str) -> Result<Step, StepError> {
         let event = decode(raw).map_err(|why| self.error(ErrorKind::Unreadable, why))?;
-        let (Event::Set { line, .. }
-        | Event::Check { line, .. }
-        | Event::Loop { line, .. }
-        | Event::Enter { line, .. }
-        | Event::Leave { line, .. }
-        | Event::Show { line, .. }
-        | Event::Ask { line, .. }
-        | Event::File { line, .. }
-        | Event::Fail { line, .. }) = &event;
+        let (Event::Set { line, source, .. }
+        | Event::Check { line, source, .. }
+        | Event::Loop { line, source, .. }
+        | Event::Enter { line, source, .. }
+        | Event::Leave { line, source, .. }
+        | Event::Show { line, source, .. }
+        | Event::Ask { line, source, .. }
+        | Event::File { line, source, .. }
+        | Event::Fail { line, source, .. }) = &event;
         let line = *line;
-        if line == 0 || line > self.files[0].1 {
-            return Err(self.error(
-                ErrorKind::NoFit,
-                format!("line {line} is not in the program"),
-            ));
+        let Some(unit) = self.files.iter().position(|f| f.0 == source.as_deref()) else {
+            let why = format!(
+                "the program has no file {}",
+                source.as_deref().unwrap_or("")
+            );
+            return Err(self.error(ErrorKind::NoFit, why));
+        };
+        self.unit = unit;
+        let (path, last_line) = self.files[unit];
+        if line == 0 || line > last_line {
+            let place = path.unwrap_or("the program");
+            return Err(self.error(ErrorKind::NoFit, format!("line {line} is not in {place}")));
         }
         let (mut out, mut err) = (vec![], vec![]);
         let seen = self.narrator.line(raw, &mut out, &mut err);
