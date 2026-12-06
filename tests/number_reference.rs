@@ -2,10 +2,8 @@
 
 mod run_support;
 
-use std::process::Command;
-
 use gloss::number::Number;
-use run_support::{TempDir, run};
+use run_support::{TempDir, build_command, count_cases, each_target, run};
 
 const RESULTS: usize = 2000;
 
@@ -74,24 +72,21 @@ fn a_real_executable_computes_numbers_like_the_reference() {
     for (text, _) in &cases {
         source.push_str(&format!("  show {text}\n"));
     }
-    let dir = TempDir::new("number-reference");
-    let path = dir.0.join("numbers.gloss");
-    std::fs::write(&path, source).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_gloss"))
-        .arg("build")
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert_eq!(built.status.code(), Some(0), "{built:?}");
-    let Some(ran) = run(&dir.0.join("numbers"), b"") else {
-        return;
-    };
-    let (status, out, err) = ran.unwrap();
-    assert_eq!((status, err), (0, Vec::new()));
-    let out = String::from_utf8(out).unwrap();
-    let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), cases.len(), "line count");
-    for (i, ((text, want), got)) in cases.iter().zip(&lines).enumerate() {
-        assert_eq!(got, want, "line {}: show {text}", i + 1);
-    }
+    each_target(|target| {
+        let dir = TempDir::new(&format!("number-reference-{}", target.flag()));
+        let path = dir.0.join("numbers.gloss");
+        std::fs::write(&path, &source).unwrap();
+        let built = build_command(&path).output().unwrap();
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let ran = run(&dir.0.join("numbers"), b"").expect("a runner");
+        let (status, out, err) = ran.unwrap();
+        assert_eq!((status, err), (0, Vec::new()));
+        let out = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), cases.len(), "line count");
+        for (i, ((text, want), got)) in cases.iter().zip(&lines).enumerate() {
+            assert_eq!(got, want, "line {}: show {text}", i + 1);
+        }
+        count_cases("number_reference", target, lines.len(), RESULTS);
+    });
 }

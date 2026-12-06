@@ -9,7 +9,7 @@ use gloss::target::x86_64::linux::{
     EXECVE, EXIT_GROUP, RT_SIGACTION, SIG_IGN, SIGACTION_SIZE, SIGCHLD, SIGSET_SIZE,
 };
 use gloss::target::x86_64_linux;
-use run_support::{TempDir, executable, run, run_full};
+use run_support::{TempDir, count_cases, each_target, executable, run, run_full};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -28,11 +28,23 @@ const REPORT: &[u8] = b"pass  t\n\n1 passed, 0 failed\n";
 
 #[test]
 fn a_test_executable_reports_a_pass() {
-    let dir = TempDir::new("test-runs-pass");
-    if let Some(ran) = run(&built(&dir, PASSING), b"") {
+    each_target(|target| {
+        let dir = TempDir::new(&format!("test-runs-pass-{}", target.flag()));
+        let bytes = match gloss::check_program(PASSING) {
+            (_, Some(checked)) => checked.test_executable_for(target).expect("builds"),
+            (diagnostics, None) => panic!("does not check: {diagnostics:?}"),
+        };
+        let path = dir.0.join("tests");
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ran = run(&path, b"").expect("a runner");
         assert_eq!(ran.unwrap(), (0, REPORT.to_vec(), Vec::new()));
-    }
+        count_cases("test_runs", target, 1, 1);
+    });
 }
+
+// The tests below stay x86-64 only: the launcher is raw x86-64 machine code, and the control
+// module is built with the x86-64 backend, so an arm64 executable cannot run through them.
 
 /// An image that ignores `SIGCHLD` (`rt_sigaction`) and then runs its first argument, as a
 /// parent that ignores it would start the program: the disposition survives `execve`. A shell
