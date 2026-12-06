@@ -130,7 +130,7 @@ fn mem(m: &Mem) -> String {
     }
 }
 
-fn sym(s: &Sym) -> String {
+pub(crate) fn sym(s: &Sym) -> String {
     match s {
         Sym::Text(n) => format!("text_{n}"),
         Sym::Desc(n) => format!("desc_{n}"),
