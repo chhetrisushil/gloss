@@ -161,6 +161,25 @@ impl Checked {
         out
     }
 
+    /// The overview chart `gloss flowchart` writes after the feature charts: a file name and
+    /// the SVG, or `None` for a program in one file. The name is the main file's stem with
+    /// `.overview.svg`, or `.overview-of-files.svg` when the main file has a feature `overview`.
+    pub fn overview(&self, name: &str) -> Option<(String, String)> {
+        if self.loaded.units.len() < 2 {
+            return None;
+        }
+        let stem = name.strip_suffix(".gloss").unwrap_or(name);
+        let taken = self.program().features().any(|f| &*f.name == "overview");
+        let suffix = if taken {
+            "overview-of-files"
+        } else {
+            "overview"
+        };
+        let svg =
+            flowchart::overview_chart(&self.loaded, &self.types, &format!("{name}: overview"));
+        Some((format!("{stem}.{suffix}.svg"), svg))
+    }
+
     /// The flowcharts of the step page, named `name`: one per feature, in source order, each box
     /// tagged with its source line.
     pub fn step_charts(&self, name: &str) -> Vec<flowchart::StepChart> {
