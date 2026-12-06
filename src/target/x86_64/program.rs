@@ -7,7 +7,7 @@ use super::encode::encode;
 use super::inst::{Sym, X};
 use super::lower::lower_function;
 use crate::ir::{self, Global, Module};
-use crate::target::elf::{Image, RODATA_BASE, write};
+use crate::target::elf::{EM_X86_64, Image, RODATA_BASE, write};
 pub(crate) use crate::target::layout::{GLOBALS, global_size};
 
 /// The read-only data, laid out by `ir::rodata` as `irsim` does.
@@ -135,6 +135,8 @@ pub(super) fn image(m: &Module, xs: &[X]) -> Result<Vec<u8>, String> {
         data_size += global_size(g);
     }
     write(&Image {
+        machine: EM_X86_64,
+        align: 0x1000,
         code: code.bytes,
         entry,
         fixups: code.fixups,

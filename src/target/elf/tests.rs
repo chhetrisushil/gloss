@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use super::{CODE_BASE, DATA_BASE, Image, RODATA_BASE, write};
+use super::{CODE_BASE, DATA_BASE, EM_AARCH64, EM_X86_64, Image, RODATA_BASE, code_address, write};
 use crate::ir::Global;
+use crate::target::Sym;
 use crate::target::x86_64::encode::Fixup;
-use crate::target::x86_64::inst::Sym;
 
 fn le(b: &[u8], at: usize, width: usize) -> u64 {
     b[at..at + width]
@@ -14,6 +14,8 @@ fn le(b: &[u8], at: usize, width: usize) -> u64 {
 
 fn image(code: Vec<u8>) -> Image {
     Image {
+        machine: EM_X86_64,
+        align: 0x1000,
         code,
         entry: 2,
         fixups: vec![],
@@ -164,4 +166,31 @@ fn a_data_size_sets_the_memory_size_of_the_data_segment() {
         };
         assert_eq!(phdr(&write(&img).unwrap(), 2)[5], memsz);
     }
+}
+
+#[test]
+fn an_arm64_image_names_its_machine_and_aligns_to_64k() {
+    let img = Image {
+        machine: EM_AARCH64,
+        align: 0x10000,
+        rodata: vec![7; 5000],
+        ..image(vec![0x90; 10])
+    };
+    let b = write(&img).unwrap();
+    assert_eq!(le(&b, 18, 2), 183);
+    for n in 0..3 {
+        let [kind, _, off, vaddr, _, _, align] = phdr(&b, n);
+        assert_eq!((kind, align), (1, 0x10000), "segment {n}");
+        assert_eq!(off % 0x10000, vaddr % 0x10000, "segment {n}");
+    }
+    assert_eq!(phdr(&b, 1)[2], 0x10000);
+    assert_eq!(phdr(&b, 2)[2], 0x20000);
+}
+
+#[test]
+fn the_code_address_is_where_the_first_code_byte_lands() {
+    let b = write(&image(vec![0x90; 10])).unwrap();
+    assert_eq!(code_address(), CODE_BASE + 288);
+    assert_eq!(le(&b, 24, 8), code_address() + 2);
+    assert_eq!(b[(code_address() - CODE_BASE) as usize], 0x90);
 }

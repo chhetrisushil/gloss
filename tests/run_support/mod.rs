@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gloss::ir::Global;
-use gloss::target::elf::{Image, write};
+use gloss::target::elf::{EM_X86_64, Image, write};
 use gloss::target::x86_64::encode::encode;
 use gloss::target::x86_64::inst::{Sym, X};
 
@@ -346,6 +346,8 @@ pub fn copy_tree(from: &Path, to: &Path) {
 pub fn executable(dir: &TempDir, xs: &[X], rodata: Vec<u8>, data_size: usize) -> PathBuf {
     let enc = encode(xs).expect("the code encodes");
     let img = Image {
+        machine: EM_X86_64,
+        align: 0x1000,
         code: enc.bytes,
         entry: 0,
         fixups: enc.fixups,
