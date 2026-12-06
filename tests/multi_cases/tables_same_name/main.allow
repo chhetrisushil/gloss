@@ -1,0 +1,3 @@
+note Files this program may touch; approved for main.gloss.
+  read only          pets.csv
+  read only          people.csv

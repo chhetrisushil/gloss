@@ -1,0 +1,10 @@
+line 9: loaded people from pets.csv (1 row)
+line 10: Pet with name "Rex" is appended to people (now 2 items)
+line 11: calling enroll of data/people.gloss
+  data/people.gloss line 7: loaded people of data/people.gloss from people.csv (1 row)
+  data/people.gloss line 8: Person with name "Cy" is appended to people of data/people.gloss (now 2 items)
+line 11: enroll of data/people.gloss gives 2
+line 11: n is 2
+line 12: loaded people of data/people.gloss from people.csv (1 row)
+line 13: Person with name "Di" is appended to people of data/people.gloss (now 2 items)
+2 2 2

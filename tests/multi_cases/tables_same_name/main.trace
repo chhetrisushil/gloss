@@ -1,0 +1,10 @@
+{"line":9,"event":"file","table":"people","file":"pets.csv","action":"load","rows":1,"values":{"list":[{"record":"Pet","fields":{"name":{"text":"Fido"}}}]}}
+{"line":10,"event":"set","name":"people","item":2,"to":{"record":"Pet","fields":{"name":{"text":"Rex"}}}}
+{"line":11,"event":"enter","feature":"enroll of data/people.gloss","inputs":{}}
+{"line":7,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":1,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"}}}]}}
+{"line":8,"source":"data/people.gloss","event":"set","name":"people of data/people.gloss","item":2,"to":{"record":"Person","fields":{"name":{"text":"Cy"}}}}
+{"line":11,"event":"leave","feature":"enroll of data/people.gloss","result":{"number":"2"}}
+{"line":11,"event":"set","name":"n","to":{"number":"2"}}
+{"line":12,"event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":1,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"}}}]}}
+{"line":13,"event":"set","name":"people of data/people.gloss","target":"people of data/people.gloss","item":2,"to":{"record":"Person","fields":{"name":{"text":"Di"}}}}
+{"line":14,"event":"show","text":"2 2 2"}
