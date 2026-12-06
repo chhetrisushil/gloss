@@ -26,19 +26,27 @@ fn check(a: i64, b: i64) {
     }
 }
 
+/// The 61 edge values of the x86-64 number-machine test (`tests/number_machine.rs`,
+/// `edge_values`), copied in the same order: the ends of the range, the scale and its halves,
+/// and the products and quotients that land on the ends after rounding.
 #[rustfmt::skip]
 fn edges() -> Vec<i64> {
     let (min, max) = (i64::MIN, i64::MAX);
-    vec![
-        0, 1, -1, 2, -2, 3, -3, 4999, 5000, 5001, -4999, -5000, -5001, 9999, 10_000, 10_001,
-        -10_000, 20_000, 123_456, 789_012, -123_456, 1 << 32, (1 << 32) - 1, -(1 << 32), 1 << 62,
-        max, max - 1, max - 5000, min, min + 1, min + 5000, 3_037_000_500,
-    ]
+    let mut edge = vec![min, min + 1, min + 2, max, max - 1, max - 2, 0];
+    let ns = [
+        1, 2, 3, 4999, 5000, 5001, 9999, 10000, 10001, 19999, 20000, 15000, 25000,
+        max / 10000, max / 10000 + 1, max / 10000 - 1, 1 << 31, 1 << 32, 1 << 62, (1 << 62) + 1,
+        3_037_000_499, 3_037_000_500, 303_700_049_997, 303_700_049_998, 303_700_050_000,
+        min / -10000, max / 10000 * 10000,
+    ];
+    edge.extend(ns.iter().flat_map(|&n: &i64| [n, -n]));
+    edge
 }
 
 #[test]
 fn the_model_matches_number_on_the_edge_set() {
     let values = edges();
+    assert_eq!(values.len(), 61);
     for &a in &values {
         for &b in &values {
             check(a, b);

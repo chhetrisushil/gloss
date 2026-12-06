@@ -41,10 +41,6 @@ fn mov(d: R, v: u16) -> A {
     A::MovZ(d, v, 0)
 }
 
-fn neg(r: R) -> A {
-    A::Sub(r, R::Xzr, r)
-}
-
 /// Appends the call of the helper `name` (one of `MULTIPLY`, `DIVIDE`, `REMAINDER`): `x0` and
 /// `x1` in, the result in `x0`, the status in `x9` (0 ok, 1 out of range, 2 divide by zero),
 /// `x1` kept and only `x9`-`x17` clobbered (ruling P10).
@@ -78,11 +74,11 @@ fn multiply(out: &mut Vec<A>) {
         A::Lsr(sign, hi, 63),
         // if sign != 0 { ... } negates the 128-bit product: -hi, less one more unless lo is 0.
         A::Cbz(sign, "arm64.multiply_magnitude".into()),
-        neg(hi),
+        A::Neg(hi, hi),
         A::Cbz(lo, "arm64.multiply_low".into()),
         A::SubI(hi, hi, 1),
         label("arm64.multiply_low"),
-        neg(lo),
+        A::Neg(lo, lo),
         label("arm64.multiply_magnitude"),
         // lo.overflowing_add(SCALE / 2): half the scale across the pair, so the floor rounds.
         mov(k, (SCALE / 2) as u16),
@@ -202,7 +198,7 @@ fn finish(out: &mut Vec<A>) {
         A::Bcc(Cc::Lo, RANGE.into()),
         // let value = if sign == 0 { lo } else { 0 - lo }; (value, OK)
         A::Cbz(sign, "arm64.number_signed".into()),
-        neg(lo),
+        A::Neg(lo, lo),
         label("arm64.number_signed"),
         A::MovR(x(0), lo),
         mov(x(9), 0),
