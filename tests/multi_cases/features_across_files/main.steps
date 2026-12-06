@@ -1,0 +1,49 @@
+steps 16
+step 1 depth 0 line 5: "line 5: calling hello of greet.gloss"
+  cursor 4 start -> 1 hello of greet.gloss
+  push hello of greet.gloss call 5
+step 2 depth 1 greet.gloss line 2: "hello from greet"
+  cursor 1 hello of greet.gloss -> 2 hello of greet.gloss
+  output "hello from greet"
+step 3 depth 0 line 5: "line 5: hello of greet.gloss ends"
+  cursor 2 hello of greet.gloss -> 5 hello of greet.gloss end
+  pop hello of greet.gloss call 5
+step 4 depth 0 line 6: "line 6: calling twice of util/math.gloss with n = 4"
+  cursor 5 hello of greet.gloss end -> 1 twice of util/math.gloss
+  push twice of util/math.gloss call 6 n={"number":"4"}
+step 5 depth 0 line 6: "line 6: twice of util/math.gloss gives 8"
+  cursor 1 twice of util/math.gloss -> 6 twice of util/math.gloss end
+  pop twice of util/math.gloss call 6 n={"number":"4"}
+step 6 depth 0 line 6: "line 6: a is 8"
+  cursor 6 twice of util/math.gloss end -> 6 start
+  set f0.a: none -> {"number":"8"}
+step 7 depth 0 line 7: "line 7: calling answer of util/math.gloss"
+  cursor 6 start -> 5 answer of util/math.gloss
+  push answer of util/math.gloss call 7
+step 8 depth 1 util/math.gloss line 6: "util/math.gloss line 6: calling twice of util/math.gloss with n = 21"
+  cursor 5 answer of util/math.gloss -> 1 twice of util/math.gloss
+  push twice of util/math.gloss call 6 n={"number":"21"}
+step 9 depth 1 util/math.gloss line 6: "util/math.gloss line 6: twice of util/math.gloss gives 42"
+  cursor 1 twice of util/math.gloss -> 6 twice of util/math.gloss end
+  pop twice of util/math.gloss call 6 n={"number":"21"}
+step 10 depth 0 line 7: "line 7: answer of util/math.gloss gives 42"
+  cursor 6 twice of util/math.gloss end -> 7 answer of util/math.gloss end
+  pop answer of util/math.gloss call 7
+step 11 depth 0 line 7: "line 7: b is 42"
+  cursor 7 answer of util/math.gloss end -> 7 start
+  set f0.b: none -> {"number":"42"}
+step 12 depth 0 line 8: "8"
+  cursor 7 start -> 8 start
+  output "8"
+step 13 depth 0 line 9: "42"
+  cursor 8 start -> 9 start
+  output "42"
+step 14 depth 0 line 10: "line 10: calling hello of greet.gloss"
+  cursor 9 start -> 1 hello of greet.gloss
+  push hello of greet.gloss call 10
+step 15 depth 1 greet.gloss line 2: "hello from greet"
+  cursor 1 hello of greet.gloss -> 2 hello of greet.gloss
+  output "hello from greet"
+step 16 depth 0 line 10: "line 10: hello of greet.gloss ends"
+  cursor 2 hello of greet.gloss -> 10 hello of greet.gloss end
+  pop hello of greet.gloss call 10
