@@ -4,10 +4,7 @@
 mod check;
 mod graph;
 mod layout;
-// Written to disk by task 9; until then only the tests use these two modules.
-#[allow(dead_code)]
 mod overview;
-#[allow(dead_code)]
 mod overview_draw;
 mod route;
 mod svg;
@@ -38,6 +35,15 @@ pub(crate) fn charts(
             (format!("{stem}.{}.svg", f.name), svg)
         })
         .collect()
+}
+
+/// The program overview's SVG, titled `title`.
+pub(crate) fn overview_chart(
+    loaded: &crate::program::load::Loaded,
+    types: &TypeInfo,
+    title: &str,
+) -> String {
+    overview_draw::overview_svg(title, &overview::overview(loaded, types))
 }
 
 /// One feature's chart for the step page: `data-line` on every box, its own marker id.

@@ -447,7 +447,11 @@ fn flowchart(path: &str, name: &str, text: &str, out: &mut dyn Write, err: &mut 
         Err(status) => return status,
     };
     let folder = parent_of(Path::new(path));
-    for (svg_name, svg) in checked.flowcharts(name) {
+    let charts = checked
+        .flowcharts(name)
+        .into_iter()
+        .chain(checked.overview(name));
+    for (svg_name, svg) in charts {
         let target = folder.join(&svg_name);
         if let Err(e) = write_atomically(&target, svg.as_bytes(), Some(0o644)) {
             let _ = writeln!(err, "{svg_name} cannot be written: {e}");

@@ -1568,6 +1568,64 @@ fn a_bare_file_name_means_the_current_folder() {
     assert!(p.with_file_name("r.f.svg").exists());
 }
 
+/// Q11: the overview is written after every feature chart.
+#[test]
+fn flowchart_writes_the_overview_last() {
+    let p = two_files("overviewlast", USING, USED);
+    let (code, out, err) = gloss(&["flowchart", p.to_str().unwrap()]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "Wrote main.start.svg",
+            "Wrote r.f.svg",
+            "Wrote main.overview.svg"
+        ],
+        "{out}"
+    );
+    let svg = std::fs::read_to_string(p.with_file_name("main.overview.svg")).unwrap();
+    assert!(svg.starts_with("<svg "), "{svg}");
+    assert!(
+        svg.contains("main: overview") || svg.contains("main.gloss: overview"),
+        "{svg}"
+    );
+}
+
+/// Q11: a feature named `overview` keeps its own chart's name.
+#[test]
+fn the_overview_steps_aside_for_a_feature_named_overview() {
+    let p = two_files(
+        "overviewaside",
+        "use \"r.gloss\"\nfeature start\n  run overview\nfeature overview\n  run f of r.gloss\n",
+        USED,
+    );
+    let (code, out, err) = gloss(&["flowchart", p.to_str().unwrap()]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "Wrote main.start.svg",
+            "Wrote main.overview.svg",
+            "Wrote r.f.svg",
+            "Wrote main.overview-of-files.svg"
+        ],
+        "{out}"
+    );
+    let own = std::fs::read_to_string(p.with_file_name("main.overview.svg")).unwrap();
+    assert!(own.contains("feature overview"), "{own}");
+}
+
+#[test]
+fn a_single_file_program_has_no_overview() {
+    let p = temp_named("overviewnone", "x.gloss", TWO_FEATURES);
+    let (code, out, err) = gloss(&["flowchart", p.to_str().unwrap()]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(out, "Wrote x.start.svg\nWrote x.helper.svg\n");
+    assert!(!p.with_file_name("x.overview.svg").exists());
+}
+
 /// Q7: a used file's charts are written beside it, in its folder under the main file's.
 #[test]
 fn flowchart_writes_each_files_charts_beside_it() {
@@ -1590,7 +1648,8 @@ fn flowchart_writes_each_files_charts_beside_it() {
         lines,
         [
             "Wrote main.start.svg",
-            "Wrote billing/reports.print_invoice.svg"
+            "Wrote billing/reports.print_invoice.svg",
+            "Wrote main.overview.svg"
         ],
         "{out}"
     );
