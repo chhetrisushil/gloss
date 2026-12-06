@@ -9,8 +9,9 @@ const MIN_MULTI_CASES: usize = 16;
 const MIN_MULTI_TRACE_CASES: usize = 5;
 
 /// The files a case folder may hold at its top level besides the program's own files.
-const CASE_FILES: [&str; 12] = [
+const CASE_FILES: [&str; 13] = [
     "main.trace",
+    "main.steps",
     "main.trace.out",
     "main.gloss",
     "main.out",

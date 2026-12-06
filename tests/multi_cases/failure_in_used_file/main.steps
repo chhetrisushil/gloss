@@ -1,0 +1,33 @@
+steps 10
+step 1 depth 0 line 4: "line 4: calling read_age of forms/age.gloss"
+  cursor 3 start -> 1 read_age of forms/age.gloss
+  push read_age of forms/age.gloss call 4
+step 2 depth 1 forms/age.gloss line 2: "Age?"
+  cursor 1 read_age of forms/age.gloss -> 2 read_age of forms/age.gloss
+  output "Age?"
+step 3 depth 1 forms/age.gloss line 2: "forms/age.gloss line 2: the answer \"41\" goes into answer"
+  cursor 2 read_age of forms/age.gloss -> 2 read_age of forms/age.gloss
+  set f1.answer: none -> {"text":"41"}
+  answer "41"
+step 4 depth 0 line 4: "line 4: read_age of forms/age.gloss gives 41"
+  cursor 2 read_age of forms/age.gloss -> 4 read_age of forms/age.gloss end
+  pop read_age of forms/age.gloss call 4 answer={"text":"41"}
+step 5 depth 0 line 4: "line 4: a is 41"
+  cursor 4 read_age of forms/age.gloss end -> 4 start
+  set f0.a: none -> {"number":"41"}
+step 6 depth 0 line 5: "first age 41"
+  cursor 4 start -> 5 start
+  output "first age 41"
+step 7 depth 0 line 6: "line 6: calling read_age of forms/age.gloss"
+  cursor 5 start -> 1 read_age of forms/age.gloss
+  push read_age of forms/age.gloss call 6
+step 8 depth 1 forms/age.gloss line 2: "Age?"
+  cursor 1 read_age of forms/age.gloss -> 2 read_age of forms/age.gloss
+  output "Age?"
+step 9 depth 1 forms/age.gloss line 2: "forms/age.gloss line 2: the answer \"12a\" goes into answer"
+  cursor 2 read_age of forms/age.gloss -> 2 read_age of forms/age.gloss
+  set f1.answer: none -> {"text":"12a"}
+  answer "12a"
+step 10 depth 1 forms/age.gloss line 3: "\"12a\" is not a number (answer as number)"
+  cursor 2 read_age of forms/age.gloss -> 3 read_age of forms/age.gloss
+  fail 5: "\"12a\" is not a number (answer as number)"
