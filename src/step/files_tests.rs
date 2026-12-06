@@ -214,3 +214,62 @@ fn two_files_with_a_table_each_named_people_keep_them_apart() {
     assert_eq!((both(4), both(5)), ((2, 1), (2, 2)));
     assert_eq!((both(8), both(9)), ((2, 1), (2, 2)));
 }
+
+#[test]
+fn a_used_file_appends_to_a_main_table_through_of_main() {
+    // Line 12 of the used file is `append (Pet of main.gloss ...) to people of main.gloss`: the
+    // event names `people` and its target keeps the spelling `people of main.gloss`.
+    let t = shop(&[&shop_set(
+        12,
+        r#""name":"people","target":"people of main.gloss","item":1"#,
+        PET,
+    )]);
+    assert_eq!(t.tables, ["people", "orders of shop.gloss"]);
+    assert_eq!((rows(&after(&t, 1), 0), rows(&after(&t, 2), 0)), (0, 1));
+}
+
+const SHOP_MAIN: &str = "use \"shop.gloss\"\n\nrecord Pet\n  name as text\n\ntable people of Pet in \"pets.csv\"\n\nfeature start\n  run fill of shop.gloss\n";
+const SHOP: &str = "use \"main.gloss\"\n\nrecord Order\n  qty as number\n\ntable orders of Order in \"orders.csv\"\n\nfeature fill\n  load orders\n  append Order with qty 3 to orders\n  add 1 to qty of item 1 of orders\n  append (Pet of main.gloss with name \"Rex\") to people of main.gloss\n";
+const PET: &str = r#"{"record":"Pet","fields":{"name":{"text":"Rex"}}}"#;
+const ORDER: &str = r#"{"record":"Order","fields":{"qty":{"number":"3"}}}"#;
+
+/// The timeline of `fill` in `shop.gloss`, called from the main file's line 9, with these events
+/// of the used file after the enter.
+fn shop(events: &[&str]) -> Timeline {
+    let folder = MemFolder::new(&[("shop.gloss", SHOP)]);
+    let (_, checked) = crate::check_files("main.gloss", SHOP_MAIN, &folder);
+    let enter = r#"{"line":9,"event":"enter","feature":"fill of shop.gloss","inputs":{}}"#;
+    let all: Vec<&str> = std::iter::once(enter)
+        .chain(events.iter().copied())
+        .collect();
+    checked
+        .expect("the program checks")
+        .timeline(&all.join("\n"))
+        .unwrap()
+}
+
+/// A set event in `shop.gloss` at `line`, with `head` after `"event":"set",`, `to` the new value.
+fn shop_set(line: u32, head: &str, to: &str) -> String {
+    format!(r#"{{"line":{line},"source":"shop.gloss","event":"set",{head},"to":{to}}}"#)
+}
+
+#[test]
+fn a_target_in_a_used_file_reads_its_own_table_by_its_bare_name() {
+    // The compiler gives a field of an item no target; this one does, as a longer path would.
+    let name = r#""name":"orders of shop.gloss""#;
+    let t = shop(&[
+        &shop_set(10, &format!(r#"{name},"item":1"#), ORDER),
+        &shop_set(
+            11,
+            &format!(r#"{name},"target":"qty of item 1 of orders","positions":[1]"#),
+            r#"{"number":"4"}"#,
+        ),
+    ]);
+    let Value::List(items) = &after(&t, 3).tables[1].1 else {
+        panic!("not a list")
+    };
+    let Value::Record { fields, .. } = &items[0] else {
+        panic!("not a record")
+    };
+    assert_eq!(fields[0].1, Value::Number("4".into()));
+}

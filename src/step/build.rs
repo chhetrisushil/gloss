@@ -111,8 +111,8 @@ pub(super) struct Part<'a> {
     pub written: &'a Source,
 }
 
-/// The name a trace event gives `name` of the file at `path` (`None` is the main file, named
-/// `main`): bare in the main file.
+/// The name a trace event gives `name` of the file at `path` (`None` is the main file, whose
+/// name is `main`): `NAME of PATH`, and bare in the main file.
 fn shown(path: Option<&str>, name: &str, main: &str) -> String {
     crate::program::shown(&crate::program::key(path, name), None, main)
 }
@@ -147,7 +147,11 @@ pub(super) fn build(
         .collect();
     let tables: Vec<String> = parts
         .iter()
-        .flat_map(|p| (p.program.tables()).map(|t| shown(p.path, &t.name, main_name)))
+        .flat_map(|p| {
+            p.program
+                .tables()
+                .map(|t| shown(p.path, &t.name, main_name))
+        })
         .collect();
     let Some(start) = features.iter().find(|f| f.name == "start") else {
         return Err(StepError {
@@ -548,6 +552,24 @@ impl Builder<'_> {
         Some((Root::Table(table), shown))
     }
 
+    /// The root a target is spelled from: its name, the file after it when it names one of the
+    /// program's files, and the text of both (`people of main.gloss`).
+    fn spell<'t>(&self, target: &'t str) -> (&'t str, Option<&'t str>, String) {
+        let words = split_top(target);
+        let n = words.len();
+        let last = words[n - 1];
+        let is_file = |f: &str| f == self.main || self.files.iter().any(|(p, _)| *p == Some(f));
+        if n >= 2 && is_file(last) {
+            (
+                words[n - 2],
+                Some(last),
+                format!("{} of {last}", words[n - 2]),
+            )
+        } else {
+            (last, None, last.to_string())
+        }
+    }
+
     /// A set event becomes one `Set` at its path (P6); `old` is the model's (P7).
     fn set(
         &mut self,
@@ -563,9 +585,20 @@ impl Builder<'_> {
             usize::try_from(n)
                 .map_err(|_| self.error(ErrorKind::NoFit, format!("item {n} is not a position")))
         };
+        // The target is read as the statement spelled it, in this event's file (R10): its root
+        // is a variable, a table of this file, or `NAME of FILE`.
+        let mut found = None;
         let mut path = match &target {
-            Some(t) => parse_target(t, &name, positions.as_deref())
-                .map_err(|(kind, why)| self.error(kind, why))?,
+            Some(t) => {
+                let (root, file, text) = self.spell(t);
+                found = self.list_root((root, file));
+                if found.as_ref().is_some_and(|(_, shown)| *shown != name) {
+                    let why = "the target does not end in its name".to_string();
+                    return Err(self.error(ErrorKind::NoFit, why));
+                }
+                parse_target(t, &text, positions.as_deref())
+                    .map_err(|(kind, why)| self.error(kind, why))?
+            }
             None => vec![],
         };
         match (&target, item, field) {
@@ -578,7 +611,7 @@ impl Builder<'_> {
                 path.extend(field.map(Seg::Field));
             }
         }
-        let root = match self.resolve(&name) {
+        let root = match found.map(|(root, _)| root).or_else(|| self.resolve(&name)) {
             Some(root) => root,
             None if path.is_empty() => Root::Frame(self.open()),
             None => return Err(self.error(ErrorKind::NoFit, format!("no {name}"))),
