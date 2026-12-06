@@ -286,7 +286,6 @@ fn load_timeline(
     err: &mut dyn Write,
 ) -> Result<(crate::Checked, crate::step::Timeline), i32> {
     let checked = checked_or_status(Path::new(path), name, text, err)?;
-    refuse_several(&checked, "step", err)?;
     let trace_name = format!("{}.trace", name.strip_suffix(".gloss").unwrap_or(name));
     let trace_path = Path::new(path).with_extension("trace");
     let trace_meta = match std::fs::metadata(&trace_path) {
@@ -304,14 +303,23 @@ fn load_timeline(
     // (on either file) skips the check, and the trace is accepted (R24). Every refusal
     // leaves an existing page untouched: the page is only replaced by a successful write.
     let modified = |m: &std::fs::Metadata| m.modified().ok();
-    let source_time = std::fs::metadata(path).ok().and_then(|m| modified(&m));
-    if let (Some(trace), Some(source)) = (modified(&trace_meta), source_time) {
-        if trace < source {
-            let _ = writeln!(
-                err,
-                "{trace_name} is older than {name}; run gloss trace {name} again"
-            );
-            return Err(3);
+    // The main file first, then each used file in load order (Q16), by its path from the
+    // main file's folder.
+    let folder = parent_of(Path::new(path));
+    let files = checked.units().iter().map(|u| match &u.path {
+        Some(p) => (p.as_str(), folder.join(p)),
+        None => (name, Path::new(path).to_path_buf()),
+    });
+    for (shown, file) in files {
+        let time = std::fs::metadata(file).ok().and_then(|m| modified(&m));
+        if let (Some(trace), Some(source)) = (modified(&trace_meta), time) {
+            if trace < source {
+                let _ = writeln!(
+                    err,
+                    "{trace_name} is older than {shown}; run gloss trace {name} again"
+                );
+                return Err(3);
+            }
         }
     }
     let trace = match std::fs::read_to_string(&trace_path) {
@@ -358,18 +366,6 @@ fn check_in_folder(
 /// The folder of a program: its main file's parent, empty when the name has none.
 fn parent_of(path: &Path) -> &Path {
     path.parent().unwrap_or(Path::new(""))
-}
-
-/// P18: `gloss COMMAND` does not handle a program in several files until M10b.
-fn refuse_several(checked: &crate::Checked, command: &str, err: &mut dyn Write) -> Result<(), i32> {
-    if checked.units().len() > 1 {
-        let _ = writeln!(
-            err,
-            "gloss {command} does not handle programs in several files yet"
-        );
-        return Err(3);
-    }
-    Ok(())
 }
 
 /// Checks the program and prints its diagnostics, sorted, on `err`. `Err(3)` if any is an

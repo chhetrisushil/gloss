@@ -1393,19 +1393,42 @@ fn format_formats_one_file_and_opens_no_other() {
     );
 }
 
+/// A trace of `USING`: the call into `r.gloss`, its show, and the return.
+const MULTI_TRACE: &str = concat!(
+    r#"{"line":3,"event":"enter","feature":"f of r.gloss","inputs":{}}"#,
+    "\n",
+    r#"{"line":2,"source":"r.gloss","event":"show","text":"1"}"#,
+    "\n",
+    r#"{"line":3,"event":"leave","feature":"f of r.gloss"}"#,
+    "\n",
+);
+
+/// Q5: `gloss step` takes a program in several files.
 #[test]
-fn trace_flowchart_and_step_refuse_programs_in_several_files() {
-    let p = two_files("multirefuse", USING, USED);
-    let path = p.to_str().unwrap();
+fn step_takes_programs_in_several_files() {
+    let p = two_files("multistep", USING, USED);
+    std::fs::write(p.with_extension("trace"), MULTI_TRACE).unwrap();
+    let (code, out, err) = gloss(&["step", p.to_str().unwrap(), "--view", "web"]);
+    assert!(!err.contains("several files"), "{err}");
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "Wrote main.step.html\n3 steps\n"),
+        "{err}"
+    );
+}
+
+/// Q16: a trace older than a used file is stale, and the page is not written.
+#[test]
+fn step_refuses_a_trace_older_than_a_used_file() {
+    let p = two_files("multistale", USING, USED);
+    std::fs::write(p.with_extension("trace"), MULTI_TRACE).unwrap();
+    stamp(&p, 5);
+    stamp(&p.with_extension("trace"), 9);
+    stamp(&p.with_file_name("r.gloss"), 10);
     let before = leftovers(&p);
-    for (args, word) in [
-        (vec!["step", path, "--view", "terminal"], "step"),
-        (vec!["step", path, "--view", "web"], "step"),
-    ] {
-        let (code, out, err) = gloss(&args);
-        let said = format!("gloss {word} does not handle programs in several files yet\n");
-        assert_eq!((code, out.as_str(), err.as_str()), (3, "", said.as_str()));
-    }
+    let (code, out, err) = gloss(&["step", p.to_str().unwrap(), "--view", "web"]);
+    let said = "main.trace is older than r.gloss; run gloss trace main.gloss again\n";
+    assert_eq!((code, out.as_str(), err.as_str()), (3, "", said));
     assert_eq!(leftovers(&p), before);
 }
 
