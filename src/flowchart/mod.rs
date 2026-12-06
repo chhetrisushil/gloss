@@ -54,12 +54,14 @@ pub struct StepChart {
     pub svg: String,
 }
 
-/// One `StepChart` per feature, in source order; feature `n` uses the marker id `arrow-n` (P10).
+/// One `StepChart` per feature, in source order; feature `n` uses the marker id `arrow-{first+n}`
+/// (P10), `first` being how many charts came before, so ids stay unique across files.
 pub(crate) fn step_charts(
     program: &Program,
     src: &Source,
     types: &TypeInfo,
     name: &str,
+    first: usize,
 ) -> Vec<StepChart> {
     program
         .features()
@@ -67,7 +69,7 @@ pub(crate) fn step_charts(
         .map(|(n, f)| {
             let g = graph::graph(f, src, types);
             let title = format!("{name}: feature {}", f.name);
-            let svg = svg::render(&title, &g, &layout::layout(&g), Some(n));
+            let svg = svg::render(&title, &g, &layout::layout(&g), Some(first + n));
             StepChart {
                 feature: f.name.to_string(),
                 svg,

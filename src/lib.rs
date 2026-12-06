@@ -69,6 +69,7 @@ pub struct Checked {
 impl Checked {
     /// The main file as written, for the flowcharts, which label a node with each line of a
     /// statement continued over several lines.
+    #[cfg(test)]
     fn written(&self) -> &Source {
         &self.loaded.units[0].written
     }
@@ -180,10 +181,24 @@ impl Checked {
         Some((format!("{stem}.{suffix}.svg"), svg))
     }
 
-    /// The flowcharts of the step page, named `name`: one per feature, in source order, each box
-    /// tagged with its source line.
+    /// The flowcharts of the step page, named `name`: one per feature, in source order, the main
+    /// file's then each used file's, each box tagged with its source line. A used file's feature
+    /// is named as a trace names it (`NAME of PATH`), and marker ids run on across files.
     pub fn step_charts(&self, name: &str) -> Vec<flowchart::StepChart> {
-        flowchart::step_charts(self.program(), self.written(), &self.types, name)
+        let mut out: Vec<flowchart::StepChart> = Vec::new();
+        for unit in self.units() {
+            let unit_name = unit.path.as_deref().unwrap_or(name);
+            let first = out.len();
+            let charts =
+                flowchart::step_charts(&unit.program, &unit.written, &self.types, unit_name, first);
+            for mut chart in charts {
+                if let Some(path) = &unit.path {
+                    chart.feature = format!("{} of {path}", chart.feature);
+                }
+                out.push(chart);
+            }
+        }
+        out
     }
 
     /// The text-art flowcharts of the terminal step view: one per feature, in source order,
