@@ -6,8 +6,7 @@ mod run_support;
 use gloss::ir::Reg::{A, B};
 use gloss::ir::{Data, Function, Global, Inst, Label, Module, Prim, Reg};
 use gloss::number::{NumFail, Number};
-use gloss::target::x86_64_linux;
-use run_support::{TempDir, run};
+use run_support::{TempDir, count_cases, each_target, run};
 use std::os::unix::fs::PermissionsExt;
 
 /// Zero, the scale and its halves, both signs, and the ends of the range.
@@ -133,12 +132,14 @@ fn check(name: &str, pairs: &[(i64, i64)]) {
         slots: 0,
         body,
     });
-    let bytes = x86_64_linux().executable(&m).expect("the module builds");
-    let dir = TempDir::new(name);
-    let path = dir.0.join("prog");
-    std::fs::write(&path, bytes).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    if let Some(ran) = run(&path, b"") {
+    each_target(|target| {
+        let machine = gloss::target::for_name(target).expect("the target builds");
+        let bytes = machine.executable(&m).expect("the module builds");
+        let dir = TempDir::new(&format!("{name}-{}", target.flag()));
+        let path = dir.0.join("prog");
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ran = run(&path, b"").expect("a runner");
         let (status, out, err) = ran.unwrap();
         assert_eq!((status, err), (0, Vec::new()));
         assert_eq!(out.len(), want.len());
@@ -146,7 +147,9 @@ fn check(name: &str, pairs: &[(i64, i64)]) {
             let (pair, op) = (pairs[i / 3], ["mul", "div", "rem"][i % 3]);
             assert_eq!(got, want, "{op} of {pair:?}");
         }
-    }
+        // Every result (a status byte and 8 bytes, twice) really came from the run.
+        count_cases(name, target, out.len() / 17, want.len() / 17);
+    });
 }
 
 #[test]

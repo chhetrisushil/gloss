@@ -1,6 +1,7 @@
 //! A hand-assembled image runs on Linux: the exit status comes from read-only data, after
 //! a round trip through the data segment.
 
+// x86-64 only by nature: the suite writes raw x86-64 machine code into an ELF image.
 mod run_support;
 
 use gloss::ir::Global;

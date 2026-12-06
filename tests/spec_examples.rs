@@ -11,7 +11,10 @@ use gloss::parser::parse_stmts_str;
 use gloss::program::folder::MemFolder;
 use gloss::source::Source;
 use gloss::{check_files, check_source, format_source, parse_source};
-use run_support::{DEADLINE, TempDir, run_limited, run_within, skip};
+use run_support::{
+    DEADLINE, TempDir, build_command, count_cases, current_target, each_target, run_limited,
+    run_within,
+};
 
 static SPEC: LazyLock<String> = LazyLock::new(|| include_str!("../spec/v0.md").to_string());
 
@@ -483,11 +486,7 @@ fn build(name: &str, source: &str) -> (std::process::Output, TempDir, PathBuf) {
     let dir = TempDir::new(&format!("spec-{name}"));
     let file = dir.0.join(format!("{name}.gloss"));
     std::fs::write(&file, source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_gloss"))
-        .arg("build")
-        .arg(&file)
-        .output()
-        .unwrap();
+    let out = build_command(&file).output().unwrap();
     let exe = dir.0.join(name);
     (out, dir, exe)
 }
@@ -498,6 +497,14 @@ fn has_table(block: &str) -> bool {
 
 #[test]
 fn every_complete_spec_program_builds_and_runs() {
+    each_target(|target| {
+        let ran = build_and_run_the_programs();
+        count_cases("spec_examples programs", target, ran, PRINTS.len());
+    });
+}
+
+/// Builds and runs every complete spec program for the current target; how many ran.
+fn build_and_run_the_programs() -> usize {
     let blocks = gloss_blocks();
     let sentences = SPEC.matches("prints \"").count();
     assert!(
@@ -540,9 +547,7 @@ fn every_complete_spec_program_builds_and_runs() {
             panic!("{name} ({first:?}) is a complete program with no expected output");
         };
         // No spec program asks a question, so there is no input.
-        let Some(ran) = run_limited(&exe, b"", DEADLINE, &[], None) else {
-            continue;
-        };
+        let ran = run_limited(&exe, b"", DEADLINE, &[], None).expect("a runner");
         let (status, stdout, stderr) = ran.unwrap();
         assert_eq!(
             status,
@@ -558,6 +563,7 @@ fn every_complete_spec_program_builds_and_runs() {
         drop(dir);
     }
     assert_eq!(built, PRINTS.len(), "programs built and checked");
+    built
 }
 
 /// One minimal program per run-time failure: the number, the message after `line N: failure K: `
@@ -665,6 +671,18 @@ fn every_run_time_failure_says_what_the_spec_says() {
     for n in [1, 2, 3, 4, 5, 9, 10] {
         assert!(numbers.contains(&n), "no program for failure {n}");
     }
+    each_target(|target| {
+        let (ran, limit_skipped) = run_the_failures();
+        // Only a program whose memory limit the runner ignores (QEMU) may be left out.
+        let least = FAILURES.len() - limit_skipped;
+        count_cases("spec_examples failures", target, ran, least);
+    });
+}
+
+/// Builds and runs every failure program for the current target; how many ran, and how many
+/// were left out because the runner does not enforce their memory limit.
+fn run_the_failures() -> (usize, usize) {
+    let (mut ran_programs, mut limit_skipped) = (0, 0);
     for (i, fail) in FAILURES.iter().enumerate() {
         let tail = format!("failure {}: {}", fail.number, fail.message);
         // The table writes the first form in full and later forms as `…: <message>`.
@@ -687,6 +705,7 @@ fn every_run_time_failure_says_what_the_spec_says() {
         let (out, _dir, exe) = build(&name, fail.program);
         assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
         let Some(ran) = run_limited(&exe, fail.input, DEADLINE, &[], fail.kib) else {
+            limit_skipped += 1;
             continue;
         };
         let (status, stdout, stderr) = ran.unwrap();
@@ -697,9 +716,11 @@ fn every_run_time_failure_says_what_the_spec_says() {
             shown.starts_with("before\n"),
             "{name}: standard output {shown:?}"
         );
+        ran_programs += 1;
     }
     // Failures 6 to 8 are about table files: their messages are compared in
     // `table_failure_messages_match_the_design`.
+    (ran_programs, limit_skipped)
 }
 
 const DESIGN: &str = include_str!("../docs/specs/2026-11-22-compiler-design.md");
@@ -764,16 +785,19 @@ fn test_count(block: &str) -> usize {
     block.lines().filter(|l| l.starts_with("test \"")).count()
 }
 
-/// Builds `source` as a test executable and runs it with no input; `None` without a runner.
-fn run_tests(name: &str, source: &str) -> Option<(i32, String)> {
-    let bytes = gloss::build_test_executable(source)
-        .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
-    let dir = TempDir::new(&format!("spec-tests-{name}"));
+/// Builds `source` as a test executable for the current target and runs it with no input.
+fn run_tests(name: &str, source: &str) -> (i32, String) {
+    let bytes = match gloss::check_program(source) {
+        (_, Some(checked)) => checked.test_executable_for(current_target()),
+        (diagnostics, None) => panic!("{name}: does not check: {diagnostics:?}"),
+    }
+    .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
+    let dir = TempDir::new(&format!("spec-tests-{name}-{}", current_target().flag()));
     let exe = dir.0.join("tests");
     std::fs::write(&exe, bytes).unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let (status, out, _) = run_within(&exe, b"", DEADLINE)?.unwrap();
-    Some((status, String::from_utf8(out).unwrap()))
+    let (status, out, _) = run_within(&exe, b"", DEADLINE).expect("a runner").unwrap();
+    (status, String::from_utf8(out).unwrap())
 }
 
 #[test]
@@ -788,6 +812,14 @@ fn the_spec_13_program_is_the_expense_tracker_case() {
 
 #[test]
 fn every_complete_spec_program_with_tests_passes() {
+    each_target(|target| {
+        let ran = run_the_programs_with_tests();
+        count_cases("spec_examples with tests", target, ran, 2);
+    });
+}
+
+/// Runs the tests of every complete spec program for the current target; how many ran.
+fn run_the_programs_with_tests() -> usize {
     let mut run_programs = 0;
     for (index, block) in gloss_blocks().iter().enumerate() {
         let class = classify(block);
@@ -808,10 +840,7 @@ fn every_complete_spec_program_with_tests_passes() {
                 .unwrap_or_else(|d| panic!("{name}: does not build: {d:?}"));
             continue;
         }
-        let Some((status, out)) = run_tests(&name, &source) else {
-            skip();
-            return;
-        };
+        let (status, out) = run_tests(&name, &source);
         let want = format!("\n{tests} passed, 0 failed\n");
         assert!(out.ends_with(&want), "{name}: {out}");
         assert_eq!(status, 0, "{name}: {out}");
@@ -819,6 +848,7 @@ fn every_complete_spec_program_with_tests_passes() {
     }
     // The section 13 program and the section 9 `category_total` test.
     assert_eq!(run_programs, 2, "spec programs with tests that were run");
+    run_programs
 }
 
 #[test]
@@ -862,12 +892,11 @@ fn the_section_9_report_sample_is_the_real_report() {
             + 1,
         23
     );
-    let Some((status, out)) = run_tests("report-sample", &source) else {
-        skip();
-        return;
-    };
-    assert_eq!(out, sample, "the spec's report sample");
-    assert_eq!(status, 1);
+    each_target(|_| {
+        let (status, out) = run_tests("report-sample", &source);
+        assert_eq!(out, sample, "the spec's report sample");
+        assert_eq!(status, 1);
+    });
 }
 
 /// The text of the first fenced block opened with `fence` after the line `heading`.
