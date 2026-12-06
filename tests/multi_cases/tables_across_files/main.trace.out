@@ -1,0 +1,34 @@
+line 4: calling oldest of data/people.gloss
+  data/people.gloss line 8: loaded people of data/people.gloss from people.csv (2 rows)
+  data/people.gloss line 9: best is Person with name "Ann", age 31
+  data/people.gloss line 10: p is Person with name "Ann", age 31
+  data/people.gloss line 11: 31 is greater than 31 is no, so the block is skipped
+  data/people.gloss line 10: p is Person with name "Bo", age 64
+  data/people.gloss line 11: 64 is greater than 31, so the block runs
+  data/people.gloss line 12: best becomes Person with name "Bo", age 64
+line 4: oldest of data/people.gloss gives "Bo"
+line 4: before is "Bo"
+Bo
+line 6: calling enroll of data/people.gloss with who = "Cy", years = 70
+  data/people.gloss line 17: loaded people of data/people.gloss from people.csv (2 rows)
+  data/people.gloss line 18: Person with name "Cy", age 70 is appended to people (now 3 items)
+line 6: enroll of data/people.gloss gives 3
+line 6: n is 3
+3
+line 8: calling oldest of data/people.gloss
+  data/people.gloss line 8: loaded people of data/people.gloss from people.csv (2 rows)
+  data/people.gloss line 9: best is Person with name "Ann", age 31
+  data/people.gloss line 10: p is Person with name "Ann", age 31
+  data/people.gloss line 11: 31 is greater than 31 is no, so the block is skipped
+  data/people.gloss line 10: p is Person with name "Bo", age 64
+  data/people.gloss line 11: 64 is greater than 31, so the block runs
+  data/people.gloss line 12: best becomes Person with name "Bo", age 64
+line 8: oldest of data/people.gloss gives "Bo"
+line 8: after is "Bo"
+Bo
+line 10: calling keep of data/people.gloss
+  data/people.gloss line 22: loaded people of data/people.gloss from people.csv (2 rows)
+  data/people.gloss line 23: saved people of data/people.gloss to people.csv (2 rows)
+line 10: keep of data/people.gloss gives 2
+line 10: kept is 2
+2

@@ -1,0 +1,34 @@
+{"line":4,"event":"enter","feature":"oldest of data/people.gloss","inputs":{}}
+{"line":8,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":2,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}}
+{"line":9,"source":"data/people.gloss","event":"set","name":"best","to":{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}}
+{"line":10,"source":"data/people.gloss","event":"loop","name":"p","turn":1,"value":{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}}
+{"line":11,"source":"data/people.gloss","event":"check","condition":"age of p is greater than age of best","values":{"age of p":{"number":"31"},"age of best":{"number":"31"}},"result":"no"}
+{"line":10,"source":"data/people.gloss","event":"loop","name":"p","turn":2,"value":{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}}
+{"line":11,"source":"data/people.gloss","event":"check","condition":"age of p is greater than age of best","values":{"age of p":{"number":"64"},"age of best":{"number":"31"}},"result":"yes"}
+{"line":12,"source":"data/people.gloss","event":"set","name":"best","from":{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},"to":{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}}
+{"line":4,"event":"leave","feature":"oldest of data/people.gloss","result":{"text":"Bo"}}
+{"line":4,"event":"set","name":"before","to":{"text":"Bo"}}
+{"line":5,"event":"show","text":"Bo"}
+{"line":6,"event":"enter","feature":"enroll of data/people.gloss","inputs":{"who":{"text":"Cy"},"years":{"number":"70"}}}
+{"line":17,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":2,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}}
+{"line":18,"source":"data/people.gloss","event":"set","name":"people","item":3,"to":{"record":"Person","fields":{"name":{"text":"Cy"},"age":{"number":"70"}}}}
+{"line":6,"event":"leave","feature":"enroll of data/people.gloss","result":{"number":"3"}}
+{"line":6,"event":"set","name":"n","to":{"number":"3"}}
+{"line":7,"event":"show","text":"3"}
+{"line":8,"event":"enter","feature":"oldest of data/people.gloss","inputs":{}}
+{"line":8,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":2,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}}
+{"line":9,"source":"data/people.gloss","event":"set","name":"best","to":{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}}
+{"line":10,"source":"data/people.gloss","event":"loop","name":"p","turn":1,"value":{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}}}
+{"line":11,"source":"data/people.gloss","event":"check","condition":"age of p is greater than age of best","values":{"age of p":{"number":"31"},"age of best":{"number":"31"}},"result":"no"}
+{"line":10,"source":"data/people.gloss","event":"loop","name":"p","turn":2,"value":{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}}
+{"line":11,"source":"data/people.gloss","event":"check","condition":"age of p is greater than age of best","values":{"age of p":{"number":"64"},"age of best":{"number":"31"}},"result":"yes"}
+{"line":12,"source":"data/people.gloss","event":"set","name":"best","from":{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},"to":{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}}
+{"line":8,"event":"leave","feature":"oldest of data/people.gloss","result":{"text":"Bo"}}
+{"line":8,"event":"set","name":"after","to":{"text":"Bo"}}
+{"line":9,"event":"show","text":"Bo"}
+{"line":10,"event":"enter","feature":"keep of data/people.gloss","inputs":{}}
+{"line":22,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"load","rows":2,"values":{"list":[{"record":"Person","fields":{"name":{"text":"Ann"},"age":{"number":"31"}}},{"record":"Person","fields":{"name":{"text":"Bo"},"age":{"number":"64"}}}]}}
+{"line":23,"source":"data/people.gloss","event":"file","table":"people of data/people.gloss","file":"people.csv","action":"save","rows":2}
+{"line":10,"event":"leave","feature":"keep of data/people.gloss","result":{"number":"2"}}
+{"line":10,"event":"set","name":"kept","to":{"number":"2"}}
+{"line":11,"event":"show","text":"2"}

@@ -1,0 +1,9 @@
+line 4: calling read_age of forms/age.gloss
+Age?
+  forms/age.gloss line 2: the answer "41" goes into answer
+line 4: read_age of forms/age.gloss gives 41
+line 4: a is 41
+first age 41
+line 6: calling read_age of forms/age.gloss
+Age?
+  forms/age.gloss line 2: the answer "12a" goes into answer

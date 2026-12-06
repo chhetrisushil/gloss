@@ -1,0 +1,19 @@
+{"line":9,"event":"enter","feature":"total","inputs":{"n":{"number":"5"}}}
+{"line":9,"event":"leave","feature":"total","result":{"number":"6"}}
+{"line":9,"event":"set","name":"a","to":{"number":"6"}}
+{"line":10,"event":"enter","feature":"total of one.gloss","inputs":{"n":{"number":"5"}}}
+{"line":10,"event":"leave","feature":"total of one.gloss","result":{"number":"15"}}
+{"line":10,"event":"set","name":"b","to":{"number":"15"}}
+{"line":11,"event":"enter","feature":"total of two/two.gloss","inputs":{"n":{"number":"5"}}}
+{"line":11,"event":"leave","feature":"total of two/two.gloss","result":{"number":"105"}}
+{"line":11,"event":"set","name":"c","to":{"number":"105"}}
+{"line":12,"event":"enter","feature":"both of two/two.gloss","inputs":{"n":{"number":"5"}}}
+{"line":9,"source":"two/two.gloss","event":"enter","feature":"total of two/two.gloss","inputs":{"n":{"number":"5"}}}
+{"line":9,"source":"two/two.gloss","event":"leave","feature":"total of two/two.gloss","result":{"number":"105"}}
+{"line":9,"source":"two/two.gloss","event":"set","name":"mine","to":{"number":"105"}}
+{"line":10,"source":"two/two.gloss","event":"enter","feature":"total of one.gloss","inputs":{"n":{"number":"5"}}}
+{"line":10,"source":"two/two.gloss","event":"leave","feature":"total of one.gloss","result":{"number":"15"}}
+{"line":10,"source":"two/two.gloss","event":"set","name":"theirs","to":{"number":"15"}}
+{"line":12,"event":"leave","feature":"both of two/two.gloss","result":{"number":"120"}}
+{"line":12,"event":"set","name":"d","to":{"number":"120"}}
+{"line":13,"event":"show","text":"6 15 105 120"}

@@ -1,0 +1,10 @@
+{"line":4,"event":"enter","feature":"read_age of forms/age.gloss","inputs":{}}
+{"line":2,"source":"forms/age.gloss","event":"show","text":"Age?"}
+{"line":2,"source":"forms/age.gloss","event":"ask","name":"answer","question":"Age?","answer":"41"}
+{"line":4,"event":"leave","feature":"read_age of forms/age.gloss","result":{"number":"41"}}
+{"line":4,"event":"set","name":"a","to":{"number":"41"}}
+{"line":5,"event":"show","text":"first age 41"}
+{"line":6,"event":"enter","feature":"read_age of forms/age.gloss","inputs":{}}
+{"line":2,"source":"forms/age.gloss","event":"show","text":"Age?"}
+{"line":2,"source":"forms/age.gloss","event":"ask","name":"answer","question":"Age?","answer":"12a"}
+{"line":3,"source":"forms/age.gloss","event":"fail","failure":5,"message":"\"12a\" is not a number (answer as number)"}
