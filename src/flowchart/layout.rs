@@ -39,16 +39,15 @@ pub(crate) struct Layout {
     pub routes: Vec<Vec<(i32, i32)>>,
 }
 
+/// The width and height of a box holding `lines` lines of at most `chars` characters (§4.11).
+pub(super) fn box_size(lines: usize, chars: usize) -> (i32, i32) {
+    (9 * chars as i32 + 24, 20 * lines.max(1) as i32 + 16)
+}
+
 /// The width and height of a node's box (§4.11).
 fn size(node: &Node) -> (i32, i32) {
-    let lines = node.label.len().max(1) as i32;
-    let chars = node
-        .label
-        .iter()
-        .map(|l| l.chars().count())
-        .max()
-        .unwrap_or(0) as i32;
-    let (w, h) = (9 * chars + 24, 20 * lines + 16);
+    let chars = node.label.iter().map(|l| l.chars().count()).max();
+    let (w, h) = box_size(node.label.len(), chars.unwrap_or(0));
     // A decision's diamond has half its height at each end.
     if node.shape == Shape::Decision {
         (w + h, h)
