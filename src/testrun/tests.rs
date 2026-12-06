@@ -73,6 +73,17 @@ fn host_decision_is_linux_x86_64_only() {
     assert!(!host_can_run("macos", "x86_64"));
 }
 
+#[test]
+fn a_linux_host_runs_its_own_target_only() {
+    use crate::target::TargetName::{Arm64Linux, Arm64Macos, X86_64Linux};
+    assert!(host_runs("linux", "x86_64", X86_64Linux));
+    assert!(!host_runs("linux", "x86_64", Arm64Linux));
+    assert!(host_runs("linux", "aarch64", Arm64Linux));
+    assert!(!host_runs("linux", "aarch64", X86_64Linux));
+    assert!(!host_runs("macos", "aarch64", X86_64Linux));
+    assert!(!host_runs("macos", "aarch64", Arm64Macos));
+}
+
 fn script(dir: &PrivateDir, body: &str) -> PathBuf {
     let path = dir.path().join("prog");
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
