@@ -4,6 +4,7 @@ use super::arith;
 use super::encode::{DataRef, RefKind, encode};
 use super::inst::A;
 use super::lower::lower_function;
+use super::relax::relax;
 use crate::ir::Module;
 use crate::target::Sym;
 use crate::target::assemble::{self, Backend};
@@ -33,7 +34,13 @@ pub fn assemble(m: &Module) -> Result<Assembly, String> {
         entries: &arith::ENTRIES,
         label,
     };
-    assemble::assemble(m, &backend)
+    let mut assembly = assemble::assemble(m, &backend)?;
+    // A conditional branch reaches 1 MiB, so a long function relaxes its far ones here, where
+    // the listing and the encoder both see the result.
+    for r in &mut assembly.routines {
+        r.code = relax(&r.name, std::mem::take(&mut r.code));
+    }
+    Ok(assembly)
 }
 
 pub fn executable(m: &Module) -> Result<Vec<u8>, String> {
