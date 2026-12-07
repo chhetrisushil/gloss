@@ -332,12 +332,3 @@ fn an_unknown_comment_is_an_error() {
             .contains("unexpected comment")
     );
 }
-
-#[test]
-fn only_a_routines_own_numbered_labels_are_local() {
-    assert_eq!(local("f_a", "Lf_a_3"), Some(3));
-    assert_eq!(local("f_a", "Lf_a_b_3"), None);
-    assert_eq!(local("f_a", "Lf_a_"), None);
-    assert_eq!(local("f_a", "Lf_a3"), None);
-    assert_eq!(local("f_a", "Lf_b_3"), None);
-}

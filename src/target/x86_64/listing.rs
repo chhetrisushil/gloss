@@ -4,39 +4,13 @@ use super::inst::{Mem, R, Sym, X, text};
 use super::linux::syscall_name;
 use super::program::Assembly;
 use crate::ir::Module;
-use crate::target::listing::{Item, Ref, Routine};
-
-/// The routine's own label `L<name>_<n>` as its number `n`.
-pub(super) fn local(name: &str, label: &str) -> Option<u32> {
-    let digits = label
-        .strip_prefix('L')?
-        .strip_prefix(name)?
-        .strip_prefix('_')?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-
-/// A jump target, printed `.L<n>` when it is the routine's own label. Calls are left alone:
-/// they name routines, never a routine's own labels.
-fn operand(name: &str, label: &str) -> String {
-    match local(name, label) {
-        Some(n) => format!(".L{n}"),
-        None => label.to_string(),
-    }
-}
+use crate::target::listing::{Item, Ref, Routine, frame_of, label_item, local, operand};
 
 pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
     let mut out = Vec::new();
     for r in &a.routines {
         let mut items = Vec::new();
-        // Helpers have no IR function, so no slots or inputs.
-        let (slots, params) = m
-            .functions
-            .iter()
-            .find(|f| f.name == r.name)
-            .map_or((0, 0), |f| (i64::from(f.slots), i64::from(f.params)));
+        let (slots, params) = frame_of(m, &r.name);
         let mut rax = None;
         for (i, x) in r.code.iter().enumerate() {
             match x {
@@ -48,16 +22,7 @@ pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
                 }
                 // The routine's own label: the routine's name already says it.
                 X::Label(_) if i == 0 => {}
-                X::Label(l) => items.push(match local(&r.name, l) {
-                    Some(n) => Item::Label {
-                        text: format!(".L{n}"),
-                        local: Some(n),
-                    },
-                    None => Item::Label {
-                        text: l.clone(),
-                        local: None,
-                    },
-                }),
+                X::Label(l) => items.push(label_item(&r.name, l)),
                 X::Jcc(c, l) => items.push(jump(&r.name, l, |l| X::Jcc(*c, l))),
                 X::Jmp(l) => items.push(jump(&r.name, l, X::Jmp)),
                 x => {

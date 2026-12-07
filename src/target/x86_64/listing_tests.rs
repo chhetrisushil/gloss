@@ -126,15 +126,6 @@ fn an_unknown_comment_is_an_error() {
 }
 
 #[test]
-fn only_a_routines_own_numbered_labels_are_local() {
-    assert_eq!(local("f_a", "Lf_a_3"), Some(3));
-    assert_eq!(local("f_a", "Lf_a_b_3"), None);
-    assert_eq!(local("f_a", "Lf_a_"), None);
-    assert_eq!(local("f_a", "Lf_a3"), None);
-    assert_eq!(local("f_a", "Lf_b_3"), None);
-}
-
-#[test]
 fn conditional_jumps_are_renamed_and_calls_are_not() {
     let items = one(vec![
         Inst::Mark(Label(2)),
