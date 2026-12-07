@@ -32,6 +32,8 @@ pub mod lower;
 #[cfg(test)]
 mod lower_tests;
 pub mod macos;
+#[cfg(test)]
+mod macos_tests;
 pub mod program;
 mod relax;
 #[cfg(test)]
