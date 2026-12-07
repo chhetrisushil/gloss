@@ -442,7 +442,7 @@ fn the_usage_lists_the_options() {
     assert!(
         err.ends_with(
             "\noptions: --allow <file> (build, trace), --view terminal|web (step), \
-             --target x86-64-linux|arm64-linux (build, test, trace, explain)\n"
+             --target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)\n"
         ),
         "{err}"
     );
@@ -672,6 +672,17 @@ fn test_never_touches_allow_or_beside_the_source() {
     assert_eq!(std::fs::read(&allow).unwrap(), b"note keep me\n");
 }
 
+/// What `gloss COMMAND` says on this machine when it is not Linux. An arm64 Mac runs arm64
+/// macOS programs, but the default target stays x86-64 Linux until the Mac builds (M11b), so
+/// it refuses that target; any other host runs nothing.
+fn refusal_off_linux(command: &str, what: &str) -> String {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        format!("gloss {command} runs programs for this machine only (x86-64 Linux)\n")
+    } else {
+        format!("gloss {command} runs {what} on Linux or arm64 macOS only\n")
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn test_refuses_off_linux() {
@@ -681,7 +692,7 @@ fn test_refuses_off_linux() {
     );
     let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
     assert_eq!((code, out.as_str()), (3, ""));
-    assert_eq!(err, "gloss test runs tests on Linux only\n");
+    assert_eq!(err, refusal_off_linux("test", "tests"));
 }
 
 #[cfg(target_os = "linux")]
@@ -788,7 +799,7 @@ fn trace_refuses_off_linux() {
     let p = temp_file("traceoff", "feature start\n  show 1\n");
     let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
     assert_eq!((code, out.as_str()), (3, ""));
-    assert_eq!(err, "gloss trace runs programs on Linux only\n");
+    assert_eq!(err, refusal_off_linux("trace", "programs"));
     assert!(!p.with_extension("trace").exists());
 }
 
@@ -1573,9 +1584,9 @@ fn trace_writes_a_trace_for_several_files() {
     let p = two_files("multitrace", USING, USED);
     let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
     if !cfg!(target_os = "linux") {
-        eprintln!("skipped the run of the trace: gloss trace runs programs on Linux only");
+        eprintln!("skipped the run of the trace: this host does not run Linux programs");
         assert_eq!((code, out.as_str()), (3, ""));
-        assert_eq!(err, "gloss trace runs programs on Linux only\n");
+        assert_eq!(err, refusal_off_linux("trace", "programs"));
         return;
     }
     let narration = "line 3: calling f of r.gloss\n1\nline 3: f of r.gloss ends\n";
@@ -1632,23 +1643,20 @@ fn assert_used_file_test_run(linux: bool, code: i32, out: &str, err: &str) {
         assert_eq!(out, "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n", "{err}");
     } else {
         assert_eq!(code, 3, "{err}");
-        assert!(
-            err.ends_with("gloss test runs tests on Linux only\n"),
-            "{err}"
-        );
+        assert!(err.ends_with(&refusal_off_linux("test", "tests")), "{err}");
     }
 }
 
 #[test]
 fn the_used_file_test_check_accepts_each_hosts_output_and_refuses_the_other() {
     let run = "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n";
-    let refusal = "gloss test runs tests on Linux only\n";
+    let refusal = refusal_off_linux("test", "tests");
     assert_used_file_test_run(true, 0, run, "");
-    assert_used_file_test_run(false, 3, "", refusal);
+    assert_used_file_test_run(false, 3, "", &refusal);
     let wrong = |linux, code, out, err| {
         std::panic::catch_unwind(|| assert_used_file_test_run(linux, code, out, err)).is_err()
     };
-    assert!(wrong(true, 3, "", refusal));
+    assert!(wrong(true, 3, "", &refusal));
     assert!(wrong(false, 0, run, ""));
 }
 
@@ -1897,13 +1905,16 @@ fn test_and_trace_refuse_by_host_and_default() {
     let p = temp_file("hostrefuse", tested);
     let path = p.to_str().unwrap();
     let only = |m: &str, c: &str| format!("gloss {c} runs programs for this machine only ({m})\n");
-    let linux_only = |c: &str, w: &str| format!("gloss {c} runs {w} on Linux only\n");
+    let nothing = |c: &str, w: &str| format!("gloss {c} runs {w} on Linux or arm64 macOS only\n");
     for (command, what) in [("test", "tests"), ("trace", "programs")] {
-        // macOS keeps the Linux-only refusal, whatever the target
-        for host in [("macos", "aarch64"), ("macos", "x86_64")] {
+        // a host that runs nothing says so, whatever the target
+        for host in [("macos", "x86_64"), ("windows", "x86_64")] {
             let err = gloss_on(host, &[command, path]).2;
-            assert_eq!(err, linux_only(command, what), "{host:?}");
+            assert_eq!(err, nothing(command, what), "{host:?}");
         }
+        // an arm64 Mac runs arm64 macOS programs, but its default target is still x86-64 Linux
+        let mac = gloss_on(("macos", "aarch64"), &[command, path]).2;
+        assert_eq!(mac, only("x86-64 Linux", command));
         // a Linux host refuses the other machine's target, before anything is written
         let arm = gloss_on(
             ("linux", "aarch64"),

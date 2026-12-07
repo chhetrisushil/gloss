@@ -10,16 +10,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 /// Whether a host with this operating system and processor runs the executables built for
-/// `target`: only a Linux host of the target's own processor runs it (`host_for` names x86-64
-/// Linux for every other machine, which must not make a riscv64 host claim to run it).
+/// `target`: only a host of the target's own system and processor runs it (`host_for` names
+/// x86-64 Linux for every other machine, which must not make a riscv64 host claim to run it).
 pub fn host_runs(os: &str, arch: &str, target: crate::target::TargetName) -> bool {
     use crate::target::TargetName::{Arm64Linux, Arm64Macos, X86_64Linux};
-    let processor = match target {
-        X86_64Linux => "x86_64",
-        Arm64Linux => "aarch64",
-        Arm64Macos => return false,
+    let (system, processor) = match target {
+        X86_64Linux => ("linux", "x86_64"),
+        Arm64Linux => ("linux", "aarch64"),
+        Arm64Macos => ("macos", "aarch64"),
     };
-    os == "linux" && arch == processor
+    os == system && arch == processor
 }
 
 /// A fresh private folder (mode 0700) under the system temporary folder, removed on drop.

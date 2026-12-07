@@ -14,7 +14,7 @@ use crate::step::term::std_tty::StdTerminal;
 use crate::step::term::tty::Terminal;
 use crate::target::TargetName;
 
-const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step), --target x86-64-linux|arm64-linux (build, test, trace, explain)\n";
+const USAGE: &str = "usage: gloss <command> <file.gloss>\ncommands: build, test, format, trace, explain, flowchart, step\noptions: --allow <file> (build, trace), --view terminal|web (step), --target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)\n";
 
 /// Where questions to the person at the terminal go, and where their answers come from.
 pub trait Prompt {
@@ -142,14 +142,20 @@ fn target_of(flag: Option<&str>, (os, arch): Host) -> Result<TargetName, String>
 fn refusal_to_run(os: &str, arch: &str, target: TargetName, command: &str) -> Option<String> {
     use crate::testrun::host_runs;
     let host = TargetName::host_for(os, arch);
-    if !host_runs(os, arch, TargetName::X86_64Linux) && !host_runs(os, arch, TargetName::Arm64Linux)
-    {
+    let every = [
+        TargetName::X86_64Linux,
+        TargetName::Arm64Linux,
+        TargetName::Arm64Macos,
+    ];
+    if every.into_iter().all(|each| !host_runs(os, arch, each)) {
         let what = if command == "test" {
             "tests"
         } else {
             "programs"
         };
-        return Some(format!("gloss {command} runs {what} on Linux only"));
+        return Some(format!(
+            "gloss {command} runs {what} on Linux or arm64 macOS only"
+        ));
     }
     if host_runs(os, arch, target) {
         return None;
@@ -1182,14 +1188,26 @@ mod tests {
             refusal("linux", "aarch64", X86_64Linux, "trace"),
             Some(only("arm64 Linux", "trace"))
         );
+        assert_eq!(refusal("macos", "aarch64", Arm64Macos, "test"), None);
         assert_eq!(
-            refusal("macos", "aarch64", Arm64Macos, "test").as_deref(),
-            Some("gloss test runs tests on Linux only")
+            refusal("macos", "aarch64", X86_64Linux, "trace"),
+            Some(only("x86-64 Linux", "trace"))
         );
         assert_eq!(
             refusal("macos", "x86_64", X86_64Linux, "trace").as_deref(),
-            Some("gloss trace runs programs on Linux only")
+            Some("gloss trace runs programs on Linux or arm64 macOS only")
         );
+        assert_eq!(
+            refusal("windows", "x86_64", X86_64Linux, "test").as_deref(),
+            Some("gloss test runs tests on Linux or arm64 macOS only")
+        );
+    }
+
+    #[test]
+    fn the_usage_names_the_three_targets() {
+        assert!(USAGE.contains(
+            "--target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)"
+        ));
     }
 
     #[test]
@@ -1201,11 +1219,11 @@ mod tests {
             }
             assert_eq!(
                 refusal_to_run("linux", arch, X86_64Linux, "test").as_deref(),
-                Some("gloss test runs tests on Linux only")
+                Some("gloss test runs tests on Linux or arm64 macOS only")
             );
             assert_eq!(
                 refusal_to_run("linux", arch, X86_64Linux, "trace").as_deref(),
-                Some("gloss trace runs programs on Linux only")
+                Some("gloss trace runs programs on Linux or arm64 macOS only")
             );
         }
     }
