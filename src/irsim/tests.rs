@@ -206,7 +206,7 @@ fn calling_with_the_wrong_number_of_arguments_panics() {
 }
 
 #[test]
-#[should_panic(expected = "StackTop is not modelled")]
+#[should_panic(expected = "StackTop is not provided by irsim")]
 fn stack_top_is_refused() {
     call(&single(vec![System(Prim::StackTop), Return]), "f", &[]);
 }

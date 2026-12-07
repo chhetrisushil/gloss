@@ -198,7 +198,9 @@ mod tests {
         });
         m.desc(Desc::List(record));
         m.desc(Desc::Maybe(record));
-        let base = 0x4000;
+        // Far above every word that is not an address (kind tags, counts, the immortal count
+        // 0xFFFF_FFFF, lengths), so a word in the range is an address and nothing else.
+        let base = 1 << 40;
         let r = rodata(&m, base);
         let len = r.bytes.len() as u64;
         let absolute = |w: u64| (base..base + len).contains(&w);

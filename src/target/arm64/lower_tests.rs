@@ -604,6 +604,14 @@ fn the_macos_imports_are_the_eighteen_of_b5_in_order_then_fstatat() {
         "fstatat",
     ];
     assert_eq!(macos::IMPORTS, want);
+    // `macos_tests` pins only the length and two slots; the order is also pinned against the
+    // design's own list of the eighteen, which was written apart from this constant.
+    let design = include_str!("../../../docs/specs/2026-11-22-compiler-design.md");
+    let listed: Vec<String> = want[..18].iter().map(|n| format!("`{n}`")).collect();
+    assert!(
+        design.contains(&listed.join(", ")),
+        "the design's M11b shim list differs from IMPORTS"
+    );
 }
 
 #[test]

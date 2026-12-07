@@ -47,7 +47,7 @@ fn routines_keep_the_linux_stack_init() {
 }
 
 #[test]
-#[should_panic(expected = "StackTop is not modelled")]
+#[should_panic(expected = "StackTop is not provided by irsim")]
 fn irsim_refuses_it() {
     let m = Module {
         functions: vec![stack_init_from_top()],

@@ -181,10 +181,12 @@ fn candidates() -> Vec<A> {
             for o in BYTE_OFFS {
                 xs.extend([A::Ldrb(d, b, o), A::Strb(d, b, o)]);
             }
-            for o in [0, 4, 16380] {
+            // The last three offsets of each are refused (negative, unaligned, one unit past
+            // the largest): the encoder, not objdump, decides, and the pinned counts see it.
+            for o in [0, 4, 16380, -4, 2, 16384] {
                 xs.extend([A::LdrW(d, b, o), A::StrW(d, b, o)]);
             }
-            for o in [0, 2, 8190] {
+            for o in [0, 2, 8190, -2, 1, 8192] {
                 xs.push(A::Ldrh(d, b, o));
             }
             for o in [-256, -16, 0, 8, 255] {

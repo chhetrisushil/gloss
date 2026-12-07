@@ -232,10 +232,17 @@ fn scaled_only(base: u32, unit: i32, t: R, b: R, o: i32) -> Result<u32, String> 
 }
 
 /// An instruction as an error names it: a load or store by its registers (its text would
-/// name `ldur` for an offset `ldur` cannot hold), any other by its text.
+/// name `ldur` for an offset `ldur` cannot hold, and print an offset `ldr w` or `ldrh` cannot
+/// hold as if it were a form), any other by its text.
 fn shown(a: &A) -> String {
     match a {
-        A::Ldr(t, b, _) | A::Str(t, b, _) | A::Ldrb(t, b, _) | A::Strb(t, b, _) => {
+        A::Ldr(t, b, _)
+        | A::Str(t, b, _)
+        | A::Ldrb(t, b, _)
+        | A::Strb(t, b, _)
+        | A::LdrW(t, b, _)
+        | A::Ldrh(t, b, _)
+        | A::StrW(t, b, _) => {
             format!("a load or store of {} from {}", reg(*t), reg(*b))
         }
         _ => text(a),

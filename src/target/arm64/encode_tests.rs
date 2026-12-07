@@ -377,6 +377,15 @@ fn a_word_or_halfword_offset_that_is_not_scaled_is_refused() {
 }
 
 #[test]
+fn a_refused_word_or_halfword_is_named_by_its_registers_not_printed_as_a_form() {
+    for a in [A::LdrW(X0, X9, -4), A::StrW(X0, X9, 2), A::Ldrh(X0, X9, -2)] {
+        let err = refuses(a.clone());
+        assert!(err.ends_with("in a load or store of x0 from x9"), "{err}");
+        assert!(!err.contains(&text(&a)), "{err}");
+    }
+}
+
+#[test]
 fn a_got_load_leaves_its_offset_zero_and_asks_for_the_scaled_low_bits() {
     let s = Sym::Import("write");
     let a = A::LdrGot(X16, s.clone());
