@@ -25,5 +25,6 @@ pub mod lower;
 #[cfg(test)]
 mod lower_tests;
 pub mod program;
+mod relax;
 #[cfg(test)]
 mod tests;
