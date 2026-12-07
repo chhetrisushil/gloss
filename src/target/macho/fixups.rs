@@ -71,6 +71,68 @@ pub fn chains(fixups: &[Fixup], imports: usize, seg_size: u64) -> Result<Chains,
     Ok(Chains { starts, words })
 }
 
+const PTR_64_OFFSET: u16 = 6;
+const IMPORT_FORMAT: u32 = 1;
+const HEADER_SIZE: usize = 32;
+
+/// The blob of `LC_DYLD_CHAINED_FIXUPS` for `__LINKEDIT`, padded to 8: the header, the
+/// starts of segment `seg_index` (file offset `seg_offset`) of `seg_count`, the imports and
+/// their names. Every other segment's start offset is 0, as ld writes.
+pub fn encode(
+    chains: &Chains,
+    seg_count: usize,
+    seg_index: usize,
+    seg_offset: u64,
+    imports: &[&str],
+) -> Vec<u8> {
+    // The symbols start with an empty name, as ld writes them. An import is library
+    // ordinal 1 (libSystem), not weak, and the offset of its name.
+    let mut symbols = vec![0u8];
+    let mut import_words = vec![];
+    for name in imports {
+        import_words.push(1 | (symbols.len() as u32) << 9);
+        symbols.extend_from_slice(name.as_bytes());
+        symbols.push(0);
+    }
+    // `dyld_chained_starts_in_image` (the count, an offset per segment), then the one
+    // `dyld_chained_starts_in_segment` (22 bytes and a `u16` per page).
+    let image_size = 4 + 4 * seg_count;
+    let seg_size = (22 + 2 * chains.starts.len()).next_multiple_of(4);
+    let imports_offset = HEADER_SIZE + image_size + seg_size;
+    let symbols_offset = imports_offset + 4 * imports.len();
+    let mut b = vec![];
+    let header = [0, HEADER_SIZE, imports_offset, symbols_offset];
+    let header = header.map(|v| v as u32);
+    for v in header
+        .into_iter()
+        .chain([imports.len() as u32, IMPORT_FORMAT, 0])
+    {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.resize(HEADER_SIZE, 0);
+    b.extend_from_slice(&(seg_count as u32).to_le_bytes());
+    for i in 0..seg_count {
+        let offset = if i == seg_index { image_size } else { 0 };
+        b.extend_from_slice(&(offset as u32).to_le_bytes());
+    }
+    b.extend_from_slice(&(seg_size as u32).to_le_bytes());
+    b.extend_from_slice(&(PAGE as u16).to_le_bytes());
+    b.extend_from_slice(&PTR_64_OFFSET.to_le_bytes());
+    b.extend_from_slice(&seg_offset.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes()); // max_valid_pointer
+    b.extend_from_slice(&(chains.starts.len() as u16).to_le_bytes());
+    for s in &chains.starts {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b.resize(imports_offset, 0);
+    for w in import_words {
+        b.extend_from_slice(&w.to_le_bytes());
+    }
+    b.extend(symbols);
+    b.resize(b.len().next_multiple_of(8), 0);
+    b
+}
+
 #[cfg(test)]
 #[path = "fixups_tests.rs"]
 mod tests;

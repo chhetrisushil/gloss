@@ -4,6 +4,14 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+}
+
 fn bind(at: u64, ordinal: u32) -> Fixup {
     Fixup {
         at,
@@ -119,4 +127,47 @@ fn rodata_that_crosses_a_page_has_two_chain_starts() {
     // The last fixup of page 0 ends its chain, so the walk does not cross.
     assert_eq!(c.words[2].1 >> 51 & 0xfff, 0);
     assert_eq!(c.words[3].1 >> 51 & 0xfff, 4);
+}
+
+#[test]
+fn misplaced_fixups_are_refused() {
+    let one = |f: Fixup| chains(&[f], 3, 0x4000);
+    assert!(one(bind(2, 0)).is_err(), "unaligned");
+    assert!(one(bind(0x3ffc, 0)).is_err(), "past the end");
+    assert!(one(bind(0, 3)).is_err(), "no such import");
+    assert!(one(rebase(0, 1 << 36)).is_err(), "target too wide");
+    let both = |a: Fixup, b: Fixup| chains(&[a, b], 3, 0x4000);
+    assert!(both(bind(8, 0), bind(0, 1)).is_err(), "out of order");
+    assert!(both(bind(0, 0), bind(4, 1)).is_err(), "overlap");
+}
+
+#[test]
+fn the_blob_has_ld_s_header_starts_imports_and_nul_separated_names() {
+    let c = chains(&[bind(0, 0), rebase(0x4008, 0x4000)], 3, 0x8000).unwrap();
+    let b = encode(&c, 5, 2, 0x8000, &["_write", "_exit", "_mmap"]);
+    assert_eq!(b.len() % 8, 0);
+    // version 0, starts at 0x20, imports 3 (format 1), symbols format 0.
+    let (starts, imports, symbols) = (u32_at(&b, 4), u32_at(&b, 8), u32_at(&b, 12));
+    assert_eq!((u32_at(&b, 0), starts, u32_at(&b, 16)), (0, 0x20, 3));
+    assert_eq!((u32_at(&b, 20), u32_at(&b, 24)), (1, 0));
+    // seg_count 5; only __DATA_CONST has a start record (offset 24, after the image's 24).
+    let starts = starts as usize;
+    let offsets: Vec<u32> = (0..6).map(|i| u32_at(&b, starts + 4 * i)).collect();
+    assert_eq!(offsets, [5, 0, 0, 24, 0, 0]);
+    // size 28 (22 + 2 pages, padded to 4), page size 0x4000, format 6, the file offset, 2 pages.
+    let s = starts + 24;
+    assert_eq!(u32_at(&b, s), 28);
+    assert_eq!((u16_at(&b, s + 4), u16_at(&b, s + 6)), (0x4000, 6));
+    assert_eq!(u32_at(&b, s + 8), 0x8000);
+    assert_eq!((u16_at(&b, s + 20), u16_at(&b, s + 22)), (2, 0));
+    assert_eq!(u16_at(&b, s + 24), 8);
+    assert_eq!(imports as usize, s + 28);
+    assert_eq!(symbols, imports + 12);
+    let symbols = symbols as usize;
+    assert_eq!(&b[symbols..symbols + 20], b"\0_write\0_exit\0_mmap\0");
+    // Each import: library ordinal 1, not weak, the offset of its name in the symbols.
+    let words: Vec<u32> = (0..3)
+        .map(|i| u32_at(&b, imports as usize + 4 * i))
+        .collect();
+    assert_eq!(words, [1 | 1 << 9, 1 | 8 << 9, 1 | 14 << 9]);
 }
