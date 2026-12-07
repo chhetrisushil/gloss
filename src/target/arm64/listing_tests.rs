@@ -337,6 +337,25 @@ fn a_libsystem_call_is_named_on_its_blr() {
 }
 
 #[test]
+fn an_adrp_into_any_register_drops_the_pending_import() {
+    for reg in [10, 16] {
+        let a = Assembly {
+            routines: vec![Assembled {
+                name: "f".to_string(),
+                code: vec![
+                    A::Label("f".to_string()),
+                    A::LdrGot(R::X(16), Sym::Import("write")),
+                    A::Adrp(R::X(reg), Sym::Import("read")),
+                    A::Blr(R::X(16)),
+                ],
+            }],
+        };
+        let err = listing(&a, &empty(vec![])).unwrap_err();
+        assert!(err.contains("blr x16 in f has no import"), "x{reg}: {err}");
+    }
+}
+
+#[test]
 fn an_unknown_comment_is_an_error() {
     let a = Assembly {
         routines: vec![Assembled {
