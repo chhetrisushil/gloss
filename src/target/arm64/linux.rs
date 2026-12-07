@@ -79,6 +79,7 @@ pub fn syscall_name(n: i64) -> Option<&'static str> {
 /// labels distinct from every other's.
 pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> {
     match prim {
+        Prim::StackTop => return Err("StackTop is not provided on Linux".into()),
         Prim::Write => transfer(WRITE, out),
         Prim::Read => transfer(READ, out),
         Prim::Exit => {

@@ -72,8 +72,9 @@ pub fn syscall_name(n: i64) -> Option<&'static str> {
 }
 
 /// Lowers one primitive. `unique` makes this function's labels distinct from every other.
-pub fn system(prim: Prim, unique: &str, out: &mut Vec<X>) {
+pub fn system(prim: Prim, unique: &str, out: &mut Vec<X>) -> Result<(), String> {
     match prim {
+        Prim::StackTop => return Err("StackTop is not provided on Linux".into()),
         Prim::Write => transfer(WRITE, out),
         Prim::Read => transfer(READ, out),
         Prim::Exit => out.extend([X::Pop(R::Rdi), X::MovRI(R::Rax, EXIT_GROUP), X::Syscall]),
@@ -92,6 +93,7 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<X>) {
         Prim::Wait => wait(unique, out),
         Prim::DefaultChildSignal => default_child_signal(out),
     }
+    Ok(())
 }
 
 /// `syscall` with `rcx` kept.

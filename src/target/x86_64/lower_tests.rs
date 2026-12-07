@@ -266,6 +266,12 @@ fn system_primitives_pop_their_arguments_in_reverse_and_keep_b() {
 }
 
 #[test]
+fn stack_top_is_refused_on_linux() {
+    let err = lower_function(&func(0, 0, vec![Inst::System(Prim::StackTop)]), &known());
+    assert_eq!(err.unwrap_err(), "StackTop is not provided on Linux");
+}
+
+#[test]
 fn open_builds_open_how_on_the_stack_and_keeps_b() {
     let how = |flags: i64, mode: i64| {
         [

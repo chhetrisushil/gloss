@@ -177,7 +177,7 @@ fn inst_x(
             *p,
             &format!("{}{}_s{}", arith::PREFIX, f.name, out.len()),
             out,
-        ),
+        )?,
         Inst::NumMul { range } => {
             out.extend([
                 X::Call(arith::MULTIPLY.to_string()),

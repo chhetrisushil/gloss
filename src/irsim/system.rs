@@ -60,6 +60,7 @@ impl Machine<'_> {
                 return Some(Ended::Exited(status));
             }
             Prim::StackSize => self.a = STACK_SIZE,
+            Prim::StackTop => panic!("irsim: StackTop is not modelled"),
             Prim::Open(mode) => self.open(mode),
             Prim::Close => {
                 let fd = self.pop();

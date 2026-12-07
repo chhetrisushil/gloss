@@ -53,6 +53,14 @@ fn exit_pops_the_status_and_calls_exit_group() {
 }
 
 #[test]
+fn stack_top_is_refused_on_linux() {
+    let mut out = Vec::new();
+    let err = system(Prim::StackTop, "arm64.f_s0", &mut out).unwrap_err();
+    assert_eq!(err, "StackTop is not provided on Linux");
+    assert!(out.is_empty());
+}
+
+#[test]
 fn close_and_sync_take_one_descriptor_and_never_touch_x1() {
     for (p, n) in [(Prim::Close, "0x39"), (Prim::Sync, "0x52")] {
         assert_eq!(
