@@ -8,13 +8,19 @@ use crate::ir::{OpenMode, Prim};
 
 const READ: i64 = 63;
 const WRITE: i64 = 64;
-/// The numbers the test launcher uses are public, so they live only here (D18).
+/// The numbers `tests/test_runs.rs` needs to build its arm64 launcher (an image that ignores
+/// `SIGCHLD` and then runs a program) are public, so they live only here (D18).
 pub const EXIT_GROUP: i64 = 94;
+pub const EXECVE: i64 = 221;
 pub const CLONE: i64 = 220;
 pub const RT_SIGACTION: i64 = 134;
 pub const SIGCHLD: i64 = 17;
+/// `SIG_IGN`, the handler of an ignored signal.
+pub const SIG_IGN: i64 = 1;
 /// The size of the kernel's signal mask, in bytes.
-const SIGSET_SIZE: i64 = 8;
+pub const SIGSET_SIZE: i64 = 8;
+/// The size of the kernel's `struct sigaction`: handler, flags, restorer and mask, 8 bytes each.
+pub const SIGACTION_SIZE: u16 = 32;
 const WAIT4: i64 = 260;
 const CLOSE: i64 = 57;
 const FSYNC: i64 = 82;

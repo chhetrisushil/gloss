@@ -1192,6 +1192,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_linux_host_of_another_processor_runs_nothing() {
+        use TargetName::{Arm64Linux, X86_64Linux};
+        for arch in ["riscv64", "powerpc64", "s390x"] {
+            for target in [X86_64Linux, Arm64Linux] {
+                assert!(!crate::testrun::host_runs("linux", arch, target), "{arch}");
+            }
+            assert_eq!(
+                refusal_to_run("linux", arch, X86_64Linux, "test").as_deref(),
+                Some("gloss test runs tests on Linux only")
+            );
+            assert_eq!(
+                refusal_to_run("linux", arch, X86_64Linux, "trace").as_deref(),
+                Some("gloss trace runs programs on Linux only")
+            );
+        }
+    }
+
     /// A program with a show, to give the narrator something real.
     fn narrated(lines: &[&str], file: &mut dyn Write) -> (std::io::Result<()>, TraceState, String) {
         let (_, checked) = crate::check_program("feature start\n  show \"hi\"\n");
