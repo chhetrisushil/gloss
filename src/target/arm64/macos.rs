@@ -46,6 +46,15 @@ const O_TRUNC: i64 = 0x400;
 const O_DIRECTORY: i64 = 0x10_0000;
 const O_CLOEXEC: i64 = 0x100_0000;
 const O_NOFOLLOW_ANY: i64 = 0x2000_0000;
+/// `AT_SYMLINK_NOFOLLOW_ANY`: `fstatat` refuses a link anywhere before the last component.
+const AT_SYMLINK_NOFOLLOW_ANY: i64 = 0x800;
+const STAT_SIZE: u16 = 144;
+/// `struct stat`'s `st_mode`, a `u16`.
+const ST_MODE: i32 = 4;
+const PERMISSION_BITS: i64 = 0o777;
+/// What `Open(Probe)` gives (R1): a pseudo-descriptor above every real one, plus the
+/// permission bits. `Mode` and `Close` recognise it with no call.
+const PROBE_FD_SHIFT: u8 = 32;
 /// `ir::CWD` is -100; it becomes `AT_FDCWD` (-2), `movn x0, #1` (B8).
 const CWD: u16 = 100;
 
@@ -104,7 +113,9 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
             call("pthread_get_stackaddr_np", out);
             out.push(A::MovR(x(1), x(19)));
         }
-        Prim::Open(mode) if mode != OpenMode::Probe => open(mode, unique, out),
+        Prim::Open(OpenMode::Probe) => probe(unique, out),
+        Prim::Open(mode) => open(mode, unique, out),
+        Prim::Close => close(unique, out),
         _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
     }
     Ok(())
@@ -149,6 +160,66 @@ fn open(mode: OpenMode, unique: &str, out: &mut Vec<A>) {
     out.push(A::Sxtw(x(0), x(0)));
     errno(unique, out);
     out.push(A::MovR(x(1), x(19)));
+}
+
+/// R1: `Open(Probe)` is `fstatat(folder, path, &st, AT_SYMLINK_NOFOLLOW_ANY)` into a 144-byte
+/// block. A failure is `-errno`; a final component that is a link is `ir::LINK` (-40); else
+/// `PROBE_FD` plus the permission bits.
+fn probe(unique: &str, out: &mut Vec<A>) {
+    let (ok, notlink, fin) = (
+        format!("{unique}_ok"),
+        format!("{unique}_notlink"),
+        format!("{unique}_fin"),
+    );
+    out.push(A::MovR(x(19), x(1)));
+    pop(1, out);
+    pop(0, out);
+    folder(unique, out);
+    out.extend([A::SubI(R::Sp, R::Sp, STAT_SIZE), A::MovSp(x(2), R::Sp)]);
+    imm(3, AT_SYMLINK_NOFOLLOW_ANY, out);
+    call("fstatat", out);
+    out.extend([A::Sxtw(x(0), x(0)), A::Cbz(x(0), ok.clone())]);
+    errno(unique, out);
+    out.extend([
+        A::B(fin.clone()),
+        A::Label(ok),
+        A::Ldrh(x(9), R::Sp, ST_MODE),
+        // `st_mode >> 12 == 0xa` is `S_IFLNK`.
+        A::Lsr(x(10), x(9), 12),
+        A::CmpI(x(10), 0xa),
+        A::Bcc(Cc::Ne, notlink.clone()),
+        A::MovN(x(0), 39, 0),
+        A::B(fin.clone()),
+        A::Label(notlink),
+    ]);
+    imm(10, PERMISSION_BITS, out);
+    out.extend([
+        A::And(x(9), x(9), x(10)),
+        A::MovZ(x(10), 1, PROBE_FD_SHIFT),
+        A::Add(x(0), x(9), x(10)),
+        A::Label(fin),
+        A::AddI(R::Sp, R::Sp, STAT_SIZE),
+        A::MovR(x(1), x(19)),
+    ]);
+}
+
+/// `close(fd)`; a `PROBE_FD` has nothing to close (R1).
+fn close(unique: &str, out: &mut Vec<A>) {
+    let (real, fin) = (format!("{unique}_real"), format!("{unique}_fin"));
+    out.push(A::MovR(x(19), x(1)));
+    pop(0, out);
+    out.extend([
+        A::MovZ(x(9), 1, PROBE_FD_SHIFT),
+        A::Cmp(x(0), x(9)),
+        A::Bcc(Cc::Lt, real.clone()),
+        A::MovZ(x(0), 0, 0),
+        A::B(fin.clone()),
+        A::Label(real),
+    ]);
+    call("close", out);
+    out.push(A::Sxtw(x(0), x(0)));
+    errno(unique, out);
+    out.extend([A::Label(fin), A::MovR(x(1), x(19))]);
 }
 
 /// `mmap(0, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0)`; `MAP_FAILED` gives 0.

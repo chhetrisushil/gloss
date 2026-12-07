@@ -103,6 +103,8 @@ fn lowered() -> Vec<Prim> {
         Prim::Open(OpenMode::Read),
         Prim::Open(OpenMode::Folder),
         Prim::Open(OpenMode::Create),
+        Prim::Open(OpenMode::Probe),
+        Prim::Close,
     ]
 }
 
@@ -129,7 +131,57 @@ fn only_int_returning_calls_get_sxtw() {
 }
 
 #[test]
-fn probe_is_not_lowered_yet() {
-    let mut out = Vec::new();
-    assert!(system(Prim::Open(OpenMode::Probe), U, &mut out).is_err());
+fn open_probe_is_fstatat_with_no_follow_any_and_gives_probe_fd_plus_the_mode() {
+    assert_eq!(
+        lines(Prim::Open(OpenMode::Probe)),
+        join(&[
+            s(&["mov x19, x1", "ldr x1, [sp], #16", "ldr x0, [sp], #16"]),
+            cwd_text("cwd"),
+            s(&["sub sp, sp, #0x90", "mov x2, sp", "mov x3, #0x800"]),
+            call_text("fstatat"),
+            s(&["sxtw x0, w0", &format!("cbz x0, {U}_ok")]),
+            errno_text(),
+            s(&[
+                &format!("b {U}_fin"),
+                &format!("{U}_ok:"),
+                "ldrh w9, [sp, #4]",
+                "lsr x10, x9, #12",
+                "cmp x10, #0xa",
+                &format!("b.ne {U}_notlink"),
+                "mov x0, #0xffffffffffffffd8",
+                &format!("b {U}_fin"),
+                &format!("{U}_notlink:"),
+                "mov x10, #0x1ff",
+                "and x9, x9, x10",
+                "mov x10, #0x100000000",
+                "add x0, x9, x10",
+                &format!("{U}_fin:"),
+                "add sp, sp, #0x90",
+                "mov x1, x19",
+            ]),
+        ])
+    );
+}
+
+#[test]
+fn close_of_a_probe_descriptor_makes_no_call() {
+    assert_eq!(
+        lines(Prim::Close),
+        join(&[
+            s(&[
+                "mov x19, x1",
+                "ldr x0, [sp], #16",
+                "mov x9, #0x100000000",
+                "cmp x0, x9",
+                &format!("b.lt {U}_real"),
+                "mov x0, #0x0",
+                &format!("b {U}_fin"),
+                &format!("{U}_real:"),
+            ]),
+            call_text("close"),
+            s(&["sxtw x0, w0"]),
+            errno_text(),
+            s(&[&format!("{U}_fin:"), "mov x1, x19"]),
+        ])
+    );
 }
