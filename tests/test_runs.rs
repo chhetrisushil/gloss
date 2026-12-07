@@ -37,9 +37,10 @@ fn a_test_executable_reports_a_pass() {
     });
 }
 
-/// The launcher of `target`: an image that ignores `SIGCHLD` (`rt_sigaction`) and then runs its
-/// first argument, as a parent that ignores it would start the program: the disposition
-/// survives `execve`. A shell cannot do it here (busybox's `trap` leaves `SIGCHLD` alone).
+/// The launcher of `target`: a program that ignores `SIGCHLD` and then runs its first argument,
+/// as a parent that ignores it would start the program: the disposition survives `execve`.
+/// On Linux it is an image that calls `rt_sigaction`, because busybox's `trap` leaves `SIGCHLD`
+/// alone; on macOS it is a `/bin/sh` script, whose `trap ""` does leave it ignored.
 fn launcher(dir: &TempDir, target: TargetName) -> PathBuf {
     match target {
         TargetName::Arm64Macos => macos_launcher(dir),

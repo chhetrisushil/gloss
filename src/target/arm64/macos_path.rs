@@ -1,7 +1,9 @@
 //! The macOS path check (R17): the shims refuse a path that starts with `/` or has a component
 //! exactly `..` with `ir::ESCAPES`, before every `openat`, `fstatat` and `renameat`. Linux gets
-//! this from `openat2` with `RESOLVE_BENEATH`; macOS has no such call, and with `O_NOFOLLOW_ANY`
-//! the byte check is equivalent.
+//! this from `openat2` with `RESOLVE_BENEATH`; macOS has no such call. The byte check is
+//! stricter by design (R20): it refuses any `..` component, even `sub/..` or `sub/../a.txt`,
+//! which stay beneath the folder, and it refuses before a bad folder descriptor is seen. The
+//! checker makes both differences unreachable from Gloss source.
 
 use super::arith;
 use super::inst::{A, Cc, R};
@@ -160,11 +162,40 @@ mod tests {
             path_escapes(&mut xs);
             xs.iter().map(crate::target::arm64::inst::text).collect()
         };
-        assert_eq!(text[0], "arm64.path_escapes:");
-        assert_eq!(text[1], "ldrb w11, [x10]");
-        assert_eq!(text[2], "cmp x11, #0x2f");
-        assert_eq!(text.iter().filter(|t| *t == "ret").count(), 2);
-        assert_eq!(text[text.len() - 2], "mov x10, #0xffffffffffffffee");
+        let want = [
+            "arm64.path_escapes:",
+            "ldrb w11, [x10]",
+            "cmp x11, #0x2f",
+            "b.eq arm64.path_escapes_yes",
+            "mov x12, #0x0",
+            "arm64.path_escapes_loop:",
+            "ldrb w11, [x10]",
+            "cbz x11, arm64.path_escapes_end",
+            "add x10, x10, #0x1",
+            "cmp x11, #0x2f",
+            "b.eq arm64.path_escapes_slash",
+            "cmp x11, #0x2e",
+            "b.ne arm64.path_escapes_other",
+            "add x12, x12, #0x1",
+            "b arm64.path_escapes_loop",
+            "arm64.path_escapes_other:",
+            "mov x12, #0x3",
+            "b arm64.path_escapes_loop",
+            "arm64.path_escapes_slash:",
+            "cmp x12, #0x2",
+            "b.eq arm64.path_escapes_yes",
+            "mov x12, #0x0",
+            "b arm64.path_escapes_loop",
+            "arm64.path_escapes_end:",
+            "cmp x12, #0x2",
+            "b.eq arm64.path_escapes_yes",
+            "mov x10, #0x0",
+            "ret",
+            "arm64.path_escapes_yes:",
+            "mov x10, #0xffffffffffffffee",
+            "ret",
+        ];
+        assert_eq!(text, want);
         // Only the scratch registers x10 to x12 are written.
         for t in &text {
             for r in ["x0", "x1", "x2", "x3", "x9", "x13", "x16", "x19"] {
