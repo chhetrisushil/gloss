@@ -70,6 +70,12 @@ pub(super) fn patch(
                 *word |= (imm & 3) << 29 | (imm >> 2) << 5;
             }
             RefKind::Lo12 => *word |= ((addr & 0xfff) as u32) << 10,
+            RefKind::Lo12Scaled8 => {
+                if addr % 8 != 0 {
+                    return Err(format!("{:?} is not 8-aligned", r.sym));
+                }
+                *word |= ((addr & 0xfff) as u32 >> 3) << 10;
+            }
         }
     }
     Ok(())

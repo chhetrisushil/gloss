@@ -33,6 +33,8 @@ fn the_status_is_set_in_x9_and_x1_is_never_written() {
             A::Smulh(d, ..) | A::Umulh(d, ..) | A::Sdiv(d, ..) | A::Udiv(d, ..) => Some(*d),
             A::Msub(d, ..) | A::Lsl(d, ..) | A::Lsr(d, ..) | A::Asr(d, ..) => Some(*d),
             A::Ldr(t, ..) | A::Ldrb(t, ..) | A::LdrPost(t, ..) => Some(*t),
+            A::Sxtw(d, _) | A::LdrW(d, ..) | A::Ldrh(d, ..) | A::LdrGot(d, _) => Some(*d),
+            A::StrW(..) => None,
             A::LdpPost(t, u, ..) => {
                 assert_ne!(*u, x1, "{}", text(a));
                 Some(*t)

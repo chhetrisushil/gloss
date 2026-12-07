@@ -149,6 +149,18 @@ fn byte_loads_and_stores_name_the_word_register() {
 }
 
 #[test]
+fn the_macos_forms_print_as_objdump_does() {
+    assert_eq!(text(&A::Sxtw(X0, X1)), "sxtw x0, w1");
+    assert_eq!(text(&A::LdrW(X0, X1, 0)), "ldr w0, [x1]");
+    assert_eq!(text(&A::Ldrh(X0, X1, 6)), "ldrh w0, [x1, #6]");
+    assert_eq!(text(&A::StrW(X0, R::Sp, 8)), "str w0, [sp, #8]");
+    assert_eq!(
+        text(&A::LdrGot(R::X(16), Sym::Import("write"))),
+        "ldr x16, [x16, got_write]"
+    );
+}
+
+#[test]
 fn the_frame_record_and_stack_forms() {
     assert_eq!(text(&A::StrPre(X0, R::Sp, -16)), "str x0, [sp, #-16]!");
     assert_eq!(text(&A::LdrPost(X0, R::Sp, 16)), "ldr x0, [sp], #16");

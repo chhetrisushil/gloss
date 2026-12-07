@@ -12,6 +12,8 @@ pub enum RefKind {
     Page21,
     /// The low 12 bits of an `add`.
     Lo12,
+    /// The low 12 bits of an 8-byte-aligned address divided by 8, in the `imm12` of an `ldr`.
+    Lo12Scaled8,
 }
 
 /// A word at byte offset `at` that waits for the address of `sym`.
@@ -63,6 +65,11 @@ pub fn encode(xs: &[A]) -> Result<Encoded, String> {
                     A::AddLo(_, _, sym) => e.refs.push(DataRef {
                         at,
                         kind: RefKind::Lo12,
+                        sym: sym.clone(),
+                    }),
+                    A::LdrGot(_, sym) => e.refs.push(DataRef {
+                        at,
+                        kind: RefKind::Lo12Scaled8,
                         sym: sym.clone(),
                     }),
                     _ => {}
@@ -212,6 +219,18 @@ fn mem(
     Err(format!("offset {o} is not encodable"))
 }
 
+/// A load or store with only the scaled form: a non-negative multiple of `unit` up to 4095
+/// units.
+fn scaled_only(base: u32, unit: i32, t: R, b: R, o: i32) -> Result<u32, String> {
+    if o < 0 || o % unit != 0 || o / unit > 4095 {
+        return Err(format!(
+            "offset {o} is not a multiple of {unit} up to {}",
+            4095 * unit
+        ));
+    }
+    Ok(base | ((o / unit) as u32) << 10 | spr(b)? << 5 | zr(t)?)
+}
+
 /// An instruction as an error names it: a load or store by its registers (its text would
 /// name `ldur` for an offset `ldur` cannot hold), any other by its text.
 fn shown(a: &A) -> String {
@@ -317,6 +336,13 @@ fn one(a: &A) -> Result<u32, String> {
             *b,
             *o,
         )?,
+        A::Sxtw(d, s) => 0x9340_7c00 | zr(*s)? << 5 | zr(*d)?,
+        A::LdrW(t, b, o) => scaled_only(0xb940_0000, 4, *t, *b, *o)?,
+        A::Ldrh(t, b, o) => scaled_only(0x7940_0000, 2, *t, *b, *o)?,
+        A::StrW(t, b, o) => scaled_only(0xb900_0000, 4, *t, *b, *o)?,
+        // `ldr r, [r, #0]`: the scaled low bits are filled in after layout
+        A::LdrGot(R::Xzr, _) => return Err("xzr is not allowed here".to_string()),
+        A::LdrGot(r, _) => 0xf940_0000 | zr(*r)? << 5 | zr(*r)?,
         A::StrPre(t, b, o) => indexed(0xf800_0c00, *t, *b, *o)?,
         A::LdrPost(t, b, o) => indexed(0xf840_0400, *t, *b, *o)?,
         A::StpPre(t, u, b, o) => pair(0xa980_0000, *t, *u, *b, *o)?,

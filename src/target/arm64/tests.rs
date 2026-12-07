@@ -108,6 +108,7 @@ fn every_data_reference_decodes_back_to_its_symbol() {
         Sym::Text(_) | Sym::Desc(_) => RODATA_BASE + texts[sym] as u64,
         Sym::Global(g) => DATA_BASE + globals[g] as u64,
         Sym::Label(_) => panic!("a label is not a data reference"),
+        Sym::Import(_) => panic!("an import has no data address on Linux"),
     };
     let base = (code_address() - CODE_BASE) as usize;
     let pairs: Vec<_> = encoded.refs.chunks(2).collect();
@@ -172,6 +173,20 @@ fn a_page_out_of_adrp_reach_is_refused() {
     let mut words = vec![0x9000_0000];
     let err = patch(&mut words, &r, |_| Ok(1 << 40)).err().unwrap();
     assert!(err.contains("out of adrp reach"), "{err}");
+}
+
+#[test]
+fn a_scaled_low_twelve_bit_reference_fills_the_address_over_eight() {
+    let r = vec![DataRef {
+        at: 0,
+        kind: RefKind::Lo12Scaled8,
+        sym: Sym::Import("write"),
+    }];
+    let mut words = vec![0xf940_0210];
+    patch(&mut words, &r, |_| Ok(0x1_0000_0ff8)).unwrap();
+    assert_eq!(words, vec![0xf940_0210 | 0x1ff << 10]);
+    let err = patch(&mut [0xf940_0210], &r, |_| Ok(0x1_0000_0004)).unwrap_err();
+    assert!(err.contains("not 8-aligned"), "{err}");
 }
 
 #[test]

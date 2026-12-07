@@ -18,6 +18,8 @@ pub enum Sym {
     Desc(u32),
     Global(Global),
     Label(String),
+    /// The `__got` slot of a `libSystem` function, by its name without the underscore.
+    Import(&'static str),
 }
 
 /// How a listing writes a named address.
@@ -27,6 +29,7 @@ pub(crate) fn sym(s: &Sym) -> String {
         Sym::Desc(n) => format!("desc_{n}"),
         Sym::Global(g) => g.name().to_string(),
         Sym::Label(l) => l.clone(),
+        Sym::Import(n) => format!("got_{n}"),
     }
 }
 
