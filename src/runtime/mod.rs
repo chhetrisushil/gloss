@@ -45,6 +45,8 @@ mod save;
 #[cfg(test)]
 mod show_tests;
 mod shown;
+#[cfg(test)]
+mod stack_init_tests;
 mod table_read;
 mod test_backend;
 #[cfg(test)]
