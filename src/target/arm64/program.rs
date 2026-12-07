@@ -40,11 +40,21 @@ pub(super) fn start_offset(code: &Encoded) -> Result<usize, String> {
 
 /// `assemble` with the OS's lowering of a function.
 pub(super) fn assemble_with(m: &Module, lower: Lower<A>) -> Result<Assembly, String> {
+    assemble_helpers(m, lower, arith::helpers, &arith::ENTRIES)
+}
+
+/// `assemble_with` and the helpers the OS appends, with the labels their routines start at.
+pub(super) fn assemble_helpers(
+    m: &Module,
+    lower: Lower<A>,
+    helpers: fn() -> Vec<A>,
+    entries: &'static [&'static str],
+) -> Result<Assembly, String> {
     let backend = Backend {
         lower,
-        helpers: arith::helpers,
+        helpers,
         prefix: arith::PREFIX,
-        entries: &arith::ENTRIES,
+        entries,
         label,
     };
     let mut assembly = assemble::assemble(m, &backend)?;

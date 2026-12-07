@@ -4,6 +4,7 @@
 
 use super::inst::{A, Cc, R};
 use super::linux::imm;
+use super::macos_path as path;
 use crate::ir::{Global, OpenMode, Prim};
 use crate::target::Sym;
 
@@ -103,6 +104,23 @@ pub fn errno(unique: &str, out: &mut Vec<A>) {
     ]);
 }
 
+/// R17: refuses the path in `from` (it goes to `x10`) when it leaves its folder, jumping to the
+/// shim's `_esc` label with -18 in `x10`.
+fn escape_check(from: u8, unique: &str, out: &mut Vec<A>) {
+    out.push(A::MovR(x(10), x(from)));
+    path::check(&format!("{unique}_esc"), out);
+}
+
+/// The end of a shim with `escape_check`s: the normal flow skips the escape's result, -18.
+fn escape_tail(unique: &str, out: &mut Vec<A>) {
+    out.extend([
+        A::B(format!("{unique}_out")),
+        A::Label(format!("{unique}_esc")),
+        A::MovR(x(0), x(10)),
+        A::Label(format!("{unique}_out")),
+    ]);
+}
+
 fn pop(n: u8, out: &mut Vec<A>) {
     out.push(A::LdrPost(x(n), R::Sp, 16));
 }
@@ -193,10 +211,13 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
             }
             // One folder in the IR serves both sides of `renameat`.
             folder(unique, out);
+            escape_check(1, unique, out);
+            escape_check(3, unique, out);
             out.push(A::MovR(x(2), x(0)));
             call("renameat", out);
             out.push(A::Sxtw(x(0), x(0)));
             errno(unique, out);
+            escape_tail(unique, out);
             out.push(A::MovR(x(1), x(19)));
         }
         Prim::Fork => {
@@ -320,6 +341,7 @@ fn open(mode: OpenMode, unique: &str, out: &mut Vec<A>) {
     pop(1, out);
     pop(0, out);
     folder(unique, out);
+    escape_check(1, unique, out);
     imm(2, flags, out);
     if create {
         out.extend([A::SubI(R::Sp, R::Sp, 16), A::Str(x(9), R::Sp, 0)]);
@@ -330,6 +352,7 @@ fn open(mode: OpenMode, unique: &str, out: &mut Vec<A>) {
     }
     out.push(A::Sxtw(x(0), x(0)));
     errno(unique, out);
+    escape_tail(unique, out);
     out.push(A::MovR(x(1), x(19)));
 }
 
@@ -346,6 +369,7 @@ fn probe(unique: &str, out: &mut Vec<A>) {
     pop(1, out);
     pop(0, out);
     folder(unique, out);
+    escape_check(1, unique, out);
     out.extend([A::SubI(R::Sp, R::Sp, STAT_SIZE), A::MovSp(x(2), R::Sp)]);
     imm(3, AT_SYMLINK_NOFOLLOW_ANY, out);
     call("fstatat", out);
@@ -370,8 +394,9 @@ fn probe(unique: &str, out: &mut Vec<A>) {
         A::Add(x(0), x(9), x(10)),
         A::Label(fin),
         A::AddI(R::Sp, R::Sp, STAT_SIZE),
-        A::MovR(x(1), x(19)),
     ]);
+    escape_tail(unique, out);
+    out.push(A::MovR(x(1), x(19)));
 }
 
 /// `close(fd)`; any `fd` at or above `PROBE_FD` is a probe result and has nothing to close (R1).
