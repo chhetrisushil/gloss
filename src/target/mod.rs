@@ -79,6 +79,10 @@ pub trait Target {
     /// How an instruction writes the stack slot at `offset` from the frame pointer. Slots
     /// start at 1 (`-8`), so an offset of 0 is never asked for; it reads as `+0`.
     fn place(&self, offset: i64) -> String;
+    /// How an instruction writes input `k` (1-based) of a feature with `params` inputs: the
+    /// caller pushes them in order, so the last is nearest the frame pointer, and a push
+    /// moves the stack by the target's stride (8 on x86-64, 16 on arm64).
+    fn input_place(&self, k: usize, params: usize) -> String;
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String>;
     fn listing(&self, m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String>;
 }
@@ -96,6 +100,10 @@ impl Target for X86_64Linux {
         } else {
             format!("[rbp+{offset}]")
         }
+    }
+
+    fn input_place(&self, k: usize, params: usize) -> String {
+        self.place(16 + 8 * (params - k) as i64)
     }
 
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String> {
@@ -124,6 +132,10 @@ impl Target for Arm64Linux {
         } else {
             format!("[x29, #{offset}]")
         }
+    }
+
+    fn input_place(&self, k: usize, params: usize) -> String {
+        self.place(16 + 16 * (params - k) as i64)
     }
 
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String> {
@@ -187,6 +199,16 @@ mod tests {
         let arm = super::for_name(TargetName::Arm64Linux).unwrap();
         assert_eq!(arm.place(-8), "[x29, #-8]");
         assert_eq!(arm.place(16), "[x29, #16]");
+    }
+
+    #[test]
+    fn inputs_are_placed_by_the_targets_push_stride() {
+        let x86 = x86_64_linux();
+        let places =
+            |t: &dyn super::Target| (1..=3).map(|k| t.input_place(k, 3)).collect::<Vec<_>>();
+        assert_eq!(places(&*x86), ["[rbp+32]", "[rbp+24]", "[rbp+16]"]);
+        let arm = super::for_name(TargetName::Arm64Linux).unwrap();
+        assert_eq!(places(&*arm), ["[x29, #48]", "[x29, #32]", "[x29, #16]"]);
     }
 
     #[test]
