@@ -513,6 +513,24 @@ fn stack_init() -> Function {
     s.finish("stack_init", 0, 3)
 }
 
+/// The macOS `stack_init` (B11, B12): the target gives the top of the stack (`StackTop`), so no
+/// entry stack is walked. The same name and no parameters, so the macOS `assemble` can swap it
+/// for `stack_init`; Linux modules never contain it. Slot 1 keeps the top across `StackSize`.
+/// Nothing calls it until the macOS `assemble` (M11b task 12) swaps it in.
+#[allow(dead_code)]
+pub(crate) fn stack_init_from_top() -> Function {
+    let mut s = Asm::default();
+    s.i(System(Prim::StackTop));
+    s.i(StoreSlot(1, A));
+    s.i(System(Prim::StackSize));
+    // `stack_limit(size, top)`: argument 1 is pushed first.
+    s.i(Push(A));
+    s.push_slot(1);
+    s.call("stack_limit");
+    s.gstore(Global::StackLimit, A, B);
+    s.finish("stack_init", 0, 1)
+}
+
 /// One step of a bounded walk: jumps to `out` when slot 3 has run out, else counts it down.
 fn bounded(s: &mut Asm, out: Label) {
     s.i(LoadSlot(A, 3));
