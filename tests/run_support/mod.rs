@@ -1,4 +1,4 @@
-//! Finds a way to run x86-64 Linux executables, builds tiny ones and runs them.
+//! Finds a way to run the executables of each target, builds tiny ones and runs them.
 #![allow(dead_code)] // shared by several test crates, each using some of it
 
 use std::collections::HashMap;
@@ -430,6 +430,27 @@ pub fn copy_tree(from: &Path, to: &Path) {
             std::fs::copy(&path, &dest).unwrap();
         }
     }
+}
+
+/// Writes an arm64 Linux executable (mode 0755) whose code is `xs`, with no data.
+pub fn executable_arm64(dir: &TempDir, xs: &[gloss::target::arm64::inst::A]) -> PathBuf {
+    let enc = gloss::target::arm64::encode::encode(xs).expect("the code encodes");
+    assert!(enc.refs.is_empty(), "the code names no data");
+    let img = Image {
+        machine: gloss::target::elf::EM_AARCH64,
+        align: 0x1_0000,
+        code: enc.words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        entry: 0,
+        fixups: Vec::new(),
+        rodata: Vec::new(),
+        symbols: HashMap::new(),
+        data_size: 0,
+        globals: HashMap::new(),
+    };
+    let path = dir.0.join("prog");
+    std::fs::write(&path, write(&img).expect("the image is written")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }
 
 /// Writes an executable (mode 0755) whose code is `xs`. `Sym::Text(0)` is the start of

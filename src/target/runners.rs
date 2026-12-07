@@ -90,7 +90,7 @@ pub fn orb_on_path() -> bool {
 fn variable_text(name: &str, value: Option<std::ffi::OsString>) -> Option<String> {
     value.map(|v| {
         v.into_string()
-            .unwrap_or_else(|_| panic!("{name} must be valid UTF-8"))
+            .unwrap_or_else(|v| panic!("{name} must be valid UTF-8: {v:?}"))
     })
 }
 
@@ -200,7 +200,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[should_panic(expected = "GLOSS_RUNNER must be valid UTF-8")]
+    #[should_panic(expected = r#"GLOSS_RUNNER must be valid UTF-8: "f\xFFo""#)]
     fn a_runner_variable_that_is_not_utf8_is_a_panic() {
         use std::os::unix::ffi::OsStringExt;
         let bad = std::ffi::OsString::from_vec(vec![0x66, 0xff, 0x6f]);

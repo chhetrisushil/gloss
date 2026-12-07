@@ -4,25 +4,17 @@ mod run_support;
 
 use gloss::ir::Reg::{A, B};
 use gloss::ir::{Cond, Function, Inst, Label, Module, Prim};
+use gloss::target::TargetName;
 use gloss::target::x86_64::inst::{AluOp, Mem, R, X};
 use gloss::target::x86_64::linux::{
     EXECVE, EXIT_GROUP, RT_SIGACTION, SIG_IGN, SIGACTION_SIZE, SIGCHLD, SIGSET_SIZE,
 };
-use gloss::target::x86_64_linux;
 use run_support::{TempDir, count_cases, each_target, executable, run, run_full};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
 const PASSING: &str = "feature start\n  show 1\n\ntest \"t\"\n  set y to 1\n";
-
-fn built(dir: &TempDir, text: &str) -> PathBuf {
-    let bytes = gloss::build_test_executable(text).expect("builds");
-    let path = dir.0.join("tests");
-    std::fs::write(&path, bytes).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
 
 const REPORT: &[u8] = b"pass  t\n\n1 passed, 0 failed\n";
 
@@ -45,13 +37,52 @@ fn a_test_executable_reports_a_pass() {
     });
 }
 
-// The tests below stay x86-64 only: the launcher is raw x86-64 machine code, and the control
-// module is built with the x86-64 backend, so an arm64 executable cannot run through them.
+/// The launcher of `target`: an image that ignores `SIGCHLD` (`rt_sigaction`) and then runs its
+/// first argument, as a parent that ignores it would start the program: the disposition
+/// survives `execve`. A shell cannot do it here (busybox's `trap` leaves `SIGCHLD` alone).
+fn launcher(dir: &TempDir, target: TargetName) -> PathBuf {
+    match target {
+        TargetName::Arm64Linux => arm64_launcher(dir),
+        _ => x86_64_launcher(dir),
+    }
+}
 
-/// An image that ignores `SIGCHLD` (`rt_sigaction`) and then runs its first argument, as a
-/// parent that ignores it would start the program: the disposition survives `execve`. A shell
-/// cannot do it here (busybox's `trap` leaves `SIGCHLD` alone).
-fn launcher(dir: &TempDir) -> PathBuf {
+/// The arm64 launcher: the same steps as the x86-64 one, with the arguments in `x0`-`x3`.
+fn arm64_launcher(dir: &TempDir) -> PathBuf {
+    use gloss::target::arm64::inst::{A as I, R as G};
+    use gloss::target::arm64::linux as sys;
+    let x = G::X;
+    let mov = |r: u8, v: i64| I::MovZ(x(r), v as u16, 0);
+    // The kernel's `struct sigaction` at sp: the handler, then zero flags, restorer and mask.
+    let mut code = vec![
+        I::SubI(G::Sp, G::Sp, sys::SIGACTION_SIZE),
+        mov(9, sys::SIG_IGN),
+        I::Str(x(9), G::Sp, 0),
+    ];
+    code.extend((1..4).map(|i| I::Str(G::Xzr, G::Sp, 8 * i)));
+    code.extend([
+        mov(0, sys::SIGCHLD),
+        I::MovSp(x(1), G::Sp),
+        mov(2, 0),
+        mov(3, sys::SIGSET_SIZE),
+        mov(8, sys::RT_SIGACTION),
+        I::Svc,
+        I::AddI(G::Sp, G::Sp, sys::SIGACTION_SIZE),
+        // `execve(argv[1], &argv[1], NULL)` (at sp: argc, argv[0], argv[1]...), and exit
+        // `EXEC_FAILED` if it fails.
+        I::Ldr(x(0), G::Sp, 16),
+        I::AddI(x(1), G::Sp, 16),
+        mov(2, 0),
+        mov(8, sys::EXECVE),
+        I::Svc,
+        mov(0, EXEC_FAILED),
+        mov(8, sys::EXIT_GROUP),
+        I::Svc,
+    ]);
+    run_support::executable_arm64(dir, &code)
+}
+
+fn x86_64_launcher(dir: &TempDir) -> PathBuf {
     // The kernel's `struct sigaction` is the handler, the flags, the restorer and the mask.
     let (flags, restorer, mask) = (0, 0, 0);
     let words = [mask, restorer, flags, SIG_IGN];
@@ -88,10 +119,14 @@ fn launcher(dir: &TempDir) -> PathBuf {
 const EXEC_FAILED: i64 = 127;
 
 /// Runs `exe` through the launcher.
-fn run_ignoring_sigchld(parent: &TempDir, exe: &std::path::Path) -> Option<run_support::Ran> {
+fn run_ignoring_sigchld(
+    parent: &TempDir,
+    exe: &std::path::Path,
+    target: TargetName,
+) -> Option<run_support::Ran> {
     let args = [exe.to_str().unwrap()];
     run_full(
-        &launcher(parent),
+        &launcher(parent, target),
         b"",
         Duration::from_secs(60),
         &[],
@@ -104,13 +139,22 @@ fn run_ignoring_sigchld(parent: &TempDir, exe: &std::path::Path) -> Option<run_s
 fn a_test_executable_started_with_sigchld_ignored_still_reports_a_pass() {
     // With SIGCHLD ignored, the kernel reaps children itself and every Wait would fail with
     // no such child, reporting the test lost; the executable resets the signal at its start.
-    let (tests, parent) = (
-        TempDir::new("test-runs-sigchld"),
-        TempDir::new("test-runs-parent"),
-    );
-    if let Some(ran) = run_ignoring_sigchld(&parent, &built(&tests, PASSING)) {
-        assert_eq!(ran.unwrap(), (0, REPORT.to_vec(), Vec::new()));
-    }
+    each_target(|target| {
+        let (tests, parent) = (
+            TempDir::new(&format!("test-runs-sigchld-{}", target.flag())),
+            TempDir::new(&format!("test-runs-parent-{}", target.flag())),
+        );
+        let bytes = match gloss::check_program(PASSING) {
+            (_, Some(checked)) => checked.test_executable_for(target).expect("builds"),
+            (diagnostics, None) => panic!("does not check: {diagnostics:?}"),
+        };
+        let path = tests.0.join("tests");
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if let Some(ran) = run_ignoring_sigchld(&parent, &path, target) {
+            assert_eq!(ran.unwrap(), (0, REPORT.to_vec(), Vec::new()));
+        }
+    });
 }
 
 /// A module that forks a child exiting 0 and exits with `Wait`'s result for it, the first
@@ -150,18 +194,24 @@ fn fork_and_wait(reset: bool) -> Module {
 fn the_launcher_really_ignores_sigchld_and_the_reset_undoes_it() {
     // The control for the test above: a Wait through the same launcher gives -10 (the low
     // byte of it is the status) unless the program resets the signal first.
-    let status_of = |reset: bool, name: &str| {
-        let (dir, parent) = (TempDir::new(name), TempDir::new("test-runs-control"));
-        let bytes = x86_64_linux().executable(&fork_and_wait(reset)).unwrap();
-        let path = dir.0.join("prog");
-        std::fs::write(&path, bytes).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        run_ignoring_sigchld(&parent, &path).map(|ran| ran.unwrap().0)
-    };
-    if let (Some(plain), Some(reset)) = (
-        status_of(false, "control-plain"),
-        status_of(true, "control-reset"),
-    ) {
-        assert_eq!((plain, reset), ((-10i64 & 0xff) as i32, 0));
-    }
+    each_target(|target| {
+        let status_of = |reset: bool, name: &str| {
+            let (dir, parent) = (
+                TempDir::new(&format!("{name}-{}", target.flag())),
+                TempDir::new(&format!("test-runs-control-{}", target.flag())),
+            );
+            let backend = gloss::target::for_name(target).unwrap();
+            let bytes = backend.executable(&fork_and_wait(reset)).unwrap();
+            let path = dir.0.join("prog");
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            run_ignoring_sigchld(&parent, &path, target).map(|ran| ran.unwrap().0)
+        };
+        if let (Some(plain), Some(reset)) = (
+            status_of(false, "control-plain"),
+            status_of(true, "control-reset"),
+        ) {
+            assert_eq!((plain, reset), ((-10i64 & 0xff) as i32, 0));
+        }
+    });
 }
