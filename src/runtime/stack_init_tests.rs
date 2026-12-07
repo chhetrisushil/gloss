@@ -39,7 +39,7 @@ fn it_calls_stack_limit_with_the_size_then_the_top_and_stores_the_limit() {
 }
 
 #[test]
-fn the_linux_routines_are_unchanged_and_do_not_include_it() {
+fn routines_keep_the_linux_stack_init() {
     let names: Vec<String> = routines().into_iter().map(|f| f.name).collect();
     assert_eq!(names.iter().filter(|n| *n == "stack_init").count(), 1);
     let linux = routines().into_iter().find(|f| f.name == "stack_init");

@@ -41,6 +41,18 @@ fn commands(b: &[u8]) -> Vec<(u32, usize)> {
 }
 
 #[test]
+fn import_names_get_the_leading_underscore_dyld_looks_up() {
+    const NAMES: [&str; 2] = ["write", "_exit"];
+    let img = Image {
+        imports: &NAMES,
+        ..image()
+    };
+    let b = write(&img).unwrap();
+    let has = |needle: &[u8]| b.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"\0_write\0__exit\0"), "C names are _write and __exit");
+}
+
+#[test]
 fn the_header_is_a_pie_arm64_executable() {
     let b = write(&image()).unwrap();
     let words: Vec<u32> = (0..8).map(|i| u32_at(&b, 4 * i)).collect();
@@ -144,8 +156,9 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
 }
 
 /// The size of the fixups blob of `image()`: a 32-byte header, 24 bytes of image starts, 24 of
-/// segment starts (one page), 18 imports of 4 bytes, the symbols (1 + 18 * 2 bytes), padded.
-const BLOB: u64 = 192;
+/// segment starts (one page), 18 imports of 4 bytes, the symbols (1 + 18 * 3 bytes: `_x` and a
+/// NUL each), padded.
+const BLOB: u64 = 208;
 
 /// `__LINKEDIT`'s file size: the blob (already 16-aligned), then the signature of the 13 pages
 /// before it: 20 + 88 + 14 + 13 * 32 = 538 bytes, padded to 544.

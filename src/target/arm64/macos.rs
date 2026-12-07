@@ -114,6 +114,9 @@ fn pop(n: u8, out: &mut Vec<A>) {
 pub fn entry(out: &mut Vec<A>) {
     let (copy, done) = ("_start_args".to_string(), "_start_args_done".to_string());
     out.extend([
+        // argc is an `int`: the upper half of x0 is undefined, so zero-extend it first (R13).
+        A::Lsl(x(0), x(0), 32),
+        A::Lsr(x(0), x(0), 32),
         // x9 = (8 * (argc + 4) + 15) & -16
         A::AddI(x(9), x(0), 4),
         A::Lsl(x(9), x(9), 3),
