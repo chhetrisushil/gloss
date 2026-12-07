@@ -14,6 +14,8 @@ pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
         let (slots, params) = frame_of(m, &r.name);
         // The system call number, known from a `mov x8, #N` that nothing has touched since.
         let mut x8: Option<i64> = None;
+        // The `libSystem` function whose `__got` slot x16 holds.
+        let mut got: Option<&'static str> = None;
         for (i, x) in r.code.iter().enumerate() {
             match x {
                 A::Comment(c) => {
@@ -38,10 +40,21 @@ pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
                         A::Svc => {}
                         _ => x8 = None,
                     }
+                    match x {
+                        A::LdrGot(R::X(16), Sym::Import(n)) => got = Some(n),
+                        A::Adrp(..) | A::Blr(R::X(16)) => {}
+                        _ => got = None,
+                    }
                     let mut refs: Vec<Ref> = frame_ref(x, slots, params).into_iter().collect();
                     // The `add` completes the address, so it carries the comment.
                     if let A::AddLo(_, _, Sym::Text(k)) = x {
                         refs.push(Ref::Text(*k));
+                    }
+                    if let A::Blr(R::X(16)) = x {
+                        let name = got
+                            .take()
+                            .ok_or_else(|| format!("blr x16 in {} has no import", r.name))?;
+                        refs.push(Ref::Import(name));
                     }
                     if matches!(x, A::Svc) {
                         let name = x8

@@ -1283,18 +1283,12 @@ fn the_spec_no_longer_says_terminal_is_to_come() {
 #[test]
 fn the_spec_quotes_the_target_messages() {
     let cli = include_str!("../src/cli.rs");
-    let target = include_str!("../src/target/mod.rs");
     let runners = include_str!("../src/target/runners.rs");
     for (quoted, in_code, code) in [
         (
             "`unknown target \"NAME\"; use x86-64-linux, arm64-linux or arm64-macos`",
             "unknown target \\\"{text}\\\"; use x86-64-linux, arm64-linux or arm64-macos",
             cli,
-        ),
-        (
-            "`gloss cannot explain for arm64 macOS yet`",
-            "gloss cannot explain for arm64 macOS yet",
-            target,
         ),
         (
             "`gloss test runs programs for this machine only (arm64 Linux)`",

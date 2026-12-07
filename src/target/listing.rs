@@ -76,6 +76,8 @@ pub enum Ref {
     Text(u32),
     Jump(u32),
     System(&'static str),
+    /// A `libSystem` function, by the name it is imported under.
+    Import(&'static str),
 }
 
 #[cfg(test)]
