@@ -40,6 +40,7 @@ const MAP_PRIVATE_ANON: i64 = 0x1002;
 const ELOOP_MACOS: u16 = 62;
 const ELOOP_LINUX: u16 = 40;
 
+const F_FULLFSYNC: i64 = 51;
 const O_WRONLY: i64 = 1;
 const O_CREAT: i64 = 0x200;
 const O_TRUNC: i64 = 0x400;
@@ -116,6 +117,30 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
         Prim::Open(OpenMode::Probe) => probe(unique, out),
         Prim::Open(mode) => open(mode, unique, out),
         Prim::Close => close(unique, out),
+        Prim::Mode => mode(unique, out),
+        Prim::Sync => sync(unique, out),
+        Prim::SetMode => {
+            out.push(A::MovR(x(19), x(1)));
+            pop(1, out);
+            pop(0, out);
+            call("fchmod", out);
+            out.push(A::Sxtw(x(0), x(0)));
+            errno(unique, out);
+            out.push(A::MovR(x(1), x(19)));
+        }
+        Prim::Rename => {
+            out.push(A::MovR(x(19), x(1)));
+            for r in [3, 1, 0] {
+                pop(r, out);
+            }
+            // One folder in the IR serves both sides of `renameat`.
+            folder(unique, out);
+            out.push(A::MovR(x(2), x(0)));
+            call("renameat", out);
+            out.push(A::Sxtw(x(0), x(0)));
+            errno(unique, out);
+            out.push(A::MovR(x(1), x(19)));
+        }
         _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
     }
     Ok(())
@@ -220,6 +245,68 @@ fn close(unique: &str, out: &mut Vec<A>) {
     out.push(A::Sxtw(x(0), x(0)));
     errno(unique, out);
     out.extend([A::Label(fin), A::MovR(x(1), x(19))]);
+}
+
+/// The permission bits of `fd`: a `PROBE_FD` carries them (R1, no call); else `fstat` into a
+/// 144-byte block and `st_mode & 0o777`, or `-errno`.
+fn mode(unique: &str, out: &mut Vec<A>) {
+    let (stat, ok, end, fin) = (
+        format!("{unique}_stat"),
+        format!("{unique}_ok"),
+        format!("{unique}_end"),
+        format!("{unique}_fin"),
+    );
+    out.push(A::MovR(x(19), x(1)));
+    pop(0, out);
+    out.extend([
+        A::MovZ(x(9), 1, PROBE_FD_SHIFT),
+        A::Cmp(x(0), x(9)),
+        A::Bcc(Cc::Lt, stat.clone()),
+        A::Sub(x(0), x(0), x(9)),
+        A::B(fin.clone()),
+        A::Label(stat),
+        A::SubI(R::Sp, R::Sp, STAT_SIZE),
+        A::MovSp(x(1), R::Sp),
+    ]);
+    call("fstat", out);
+    out.extend([A::Sxtw(x(0), x(0)), A::Cbz(x(0), ok.clone())]);
+    errno(unique, out);
+    out.extend([
+        A::B(end.clone()),
+        A::Label(ok),
+        A::Ldrh(x(0), R::Sp, ST_MODE),
+    ]);
+    imm(9, PERMISSION_BITS, out);
+    out.extend([
+        A::And(x(0), x(0), x(9)),
+        A::Label(end),
+        A::AddI(R::Sp, R::Sp, STAT_SIZE),
+        A::Label(fin),
+        A::MovR(x(1), x(19)),
+    ]);
+}
+
+/// `fcntl(fd, F_FULLFSYNC)`; when that gives -1, `fsync(fd)` and its result. The descriptor stays
+/// in its stack slot so the fallback can reload it.
+fn sync(unique: &str, out: &mut Vec<A>) {
+    let synced = format!("{unique}_synced");
+    out.extend([A::MovR(x(19), x(1)), A::Ldr(x(0), R::Sp, 0)]);
+    imm(1, F_FULLFSYNC, out);
+    call("fcntl", out);
+    out.extend([
+        A::Sxtw(x(0), x(0)),
+        A::AddsI(R::Xzr, x(0), 1),
+        A::Bcc(Cc::Ne, synced.clone()),
+        A::Ldr(x(0), R::Sp, 0),
+    ]);
+    call("fsync", out);
+    out.push(A::Sxtw(x(0), x(0)));
+    errno(unique, out);
+    out.extend([
+        A::Label(synced),
+        A::AddI(R::Sp, R::Sp, 16),
+        A::MovR(x(1), x(19)),
+    ]);
 }
 
 /// `mmap(0, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0)`; `MAP_FAILED` gives 0.

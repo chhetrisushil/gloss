@@ -105,6 +105,10 @@ fn lowered() -> Vec<Prim> {
         Prim::Open(OpenMode::Create),
         Prim::Open(OpenMode::Probe),
         Prim::Close,
+        Prim::Mode,
+        Prim::Sync,
+        Prim::SetMode,
+        Prim::Rename,
     ]
 }
 
@@ -124,10 +128,111 @@ fn the_file_shims_only_call_imports_and_keep_x19_for_x1() {
 
 #[test]
 fn only_int_returning_calls_get_sxtw() {
-    // Every file call here returns an `int`, so each shim has exactly one `sxtw`.
+    // Every file call returns an `int`: one `sxtw` per call, none after `__error`.
     for p in lowered() {
-        assert_eq!(lines(p).iter().filter(|t| t.starts_with("sxtw")).count(), 1);
+        let l = lines(p);
+        let calls = l
+            .iter()
+            .filter(|t| t.starts_with("adrp x16, got_") && !t.ends_with("__error"))
+            .count();
+        assert_eq!(
+            l.iter().filter(|t| t.starts_with("sxtw")).count(),
+            calls,
+            "{p:?}"
+        );
     }
+}
+
+#[test]
+fn mode_gives_a_probe_descriptor_its_bits_and_otherwise_reads_st_mode() {
+    assert_eq!(
+        lines(Prim::Mode),
+        join(&[
+            s(&[
+                "mov x19, x1",
+                "ldr x0, [sp], #16",
+                "mov x9, #0x100000000",
+                "cmp x0, x9",
+                &format!("b.lt {U}_stat"),
+                "sub x0, x0, x9",
+                &format!("b {U}_fin"),
+                &format!("{U}_stat:"),
+                "sub sp, sp, #0x90",
+                "mov x1, sp",
+            ]),
+            call_text("fstat"),
+            s(&["sxtw x0, w0", &format!("cbz x0, {U}_ok")]),
+            errno_text(),
+            s(&[
+                &format!("b {U}_end"),
+                &format!("{U}_ok:"),
+                "ldrh w0, [sp, #4]",
+                "mov x9, #0x1ff",
+                "and x0, x0, x9",
+                &format!("{U}_end:"),
+                "add sp, sp, #0x90",
+                &format!("{U}_fin:"),
+                "mov x1, x19",
+            ]),
+        ])
+    );
+}
+
+#[test]
+fn sync_is_full_fsync_then_fsync_when_that_fails() {
+    assert_eq!(
+        lines(Prim::Sync),
+        join(&[
+            // The descriptor stays on the stack, so the fallback can reload it.
+            s(&["mov x19, x1", "ldr x0, [sp]", "mov x1, #0x33"]),
+            call_text("fcntl"),
+            s(&[
+                "sxtw x0, w0",
+                "cmn x0, #0x1",
+                &format!("b.ne {U}_synced"),
+                "ldr x0, [sp]",
+            ]),
+            call_text("fsync"),
+            s(&["sxtw x0, w0"]),
+            errno_text(),
+            s(&[&format!("{U}_synced:"), "add sp, sp, #0x10", "mov x1, x19"]),
+        ])
+    );
+}
+
+#[test]
+fn set_mode_is_fchmod_of_fd_and_permissions() {
+    assert_eq!(
+        lines(Prim::SetMode),
+        join(&[
+            s(&["mov x19, x1", "ldr x1, [sp], #16", "ldr x0, [sp], #16"]),
+            call_text("fchmod"),
+            s(&["sxtw x0, w0"]),
+            errno_text(),
+            s(&["mov x1, x19"]),
+        ])
+    );
+}
+
+#[test]
+fn rename_is_renameat_with_the_folder_mapped_for_both_sides() {
+    assert_eq!(
+        lines(Prim::Rename),
+        join(&[
+            s(&[
+                "mov x19, x1",
+                "ldr x3, [sp], #16",
+                "ldr x1, [sp], #16",
+                "ldr x0, [sp], #16",
+            ]),
+            cwd_text("cwd"),
+            s(&["mov x2, x0"]),
+            call_text("renameat"),
+            s(&["sxtw x0, w0"]),
+            errno_text(),
+            s(&["mov x1, x19"]),
+        ])
+    );
 }
 
 #[test]
