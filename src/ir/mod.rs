@@ -92,6 +92,9 @@ pub enum Prim {
     Exit,
     /// `StackSize()`: the soft stack limit in bytes, or -1 when unlimited.
     StackSize,
+    /// `StackTop()`: the address just above the main thread's stack; only targets with no
+    /// auxiliary vector provide it.
+    StackTop,
     /// `Open(folder_fd, path)`, and for `Create` `Open(folder_fd, path, permissions)`: a file descriptor, or a negative error. `folder_fd` is from
     /// `Open(OpenMode::Folder)` or is `CWD`; `path` is the address of NUL-terminated bytes.
     Open(OpenMode),
@@ -417,6 +420,7 @@ impl Module {
             | Prim::Map
             | Prim::Exit
             | Prim::StackSize
+            | Prim::StackTop
             | Prim::Close
             | Prim::Fork
             | Prim::Wait

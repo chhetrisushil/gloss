@@ -15,6 +15,9 @@ pub struct Rodata {
     pub texts: Vec<usize>,
     /// Offsets of `Module::descs`, by index.
     pub descs: Vec<usize>,
+    /// The byte offset of every 8-byte word that holds an absolute address (`base` plus an
+    /// offset), in ascending order. A loader that places the data elsewhere slides these.
+    pub pointers: Vec<usize>,
 }
 
 fn push_word(bytes: &mut Vec<u8>, word: u64) {
@@ -100,7 +103,12 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
         descs.push(next);
         next += desc_size(d);
     }
-    let address = |offset: usize| base + offset as u64;
+    let mut pointers = Vec::new();
+    // Writes the absolute address of the byte at `offset`, and records where the word is.
+    let mut address = |bytes: &mut Vec<u8>, offset: usize| {
+        pointers.push(bytes.len());
+        push_word(bytes, base + offset as u64);
+    };
     for d in &m.descs {
         match d {
             Desc::Number => push_word(&mut bytes, u64::from(DESC_NUMBER)),
@@ -108,21 +116,21 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
             Desc::Truth => push_word(&mut bytes, u64::from(DESC_TRUTH)),
             Desc::Record { name, fields } => {
                 push_word(&mut bytes, u64::from(DESC_RECORD));
-                push_word(&mut bytes, address(at[display_name(name).as_bytes()]));
+                address(&mut bytes, at[display_name(name).as_bytes()]);
                 push_word(&mut bytes, fields.len() as u64);
                 for (field, desc) in fields {
-                    push_word(&mut bytes, address(at[field.as_bytes()]));
-                    push_word(&mut bytes, address(descs[*desc as usize]));
+                    address(&mut bytes, at[field.as_bytes()]);
+                    address(&mut bytes, descs[*desc as usize]);
                 }
             }
             Desc::List(item) => {
                 push_word(&mut bytes, u64::from(DESC_LIST));
-                push_word(&mut bytes, address(descs[*item as usize]));
+                address(&mut bytes, descs[*item as usize]);
             }
             Desc::Maybe(inner) => {
                 push_word(&mut bytes, u64::from(DESC_MAYBE));
-                push_word(&mut bytes, address(descs[*inner as usize]));
-                push_word(&mut bytes, address(at[type_name(m, *inner).as_bytes()]));
+                address(&mut bytes, descs[*inner as usize]);
+                address(&mut bytes, at[type_name(m, *inner).as_bytes()]);
             }
         }
     }
@@ -130,6 +138,7 @@ pub fn rodata(m: &Module, base: u64) -> Rodata {
         bytes,
         texts,
         descs,
+        pointers,
     }
 }
 
@@ -171,6 +180,43 @@ mod tests {
         let l = r.descs[list as usize];
         assert_eq!((word(&r, l), word(&r, l + 8)), (4, at(d)));
         assert_eq!(r.bytes.len(), l + 16);
+    }
+
+    #[test]
+    fn rodata_lists_every_absolute_word() {
+        let mut m = Module::default();
+        m.text(b"hello");
+        let number = m.desc(Desc::Number);
+        let text = m.desc(Desc::Text);
+        let record = m.desc(Desc::Record {
+            name: "Item".into(),
+            fields: vec![
+                ("name".into(), text),
+                ("count".into(), number),
+                ("again".into(), text),
+            ],
+        });
+        m.desc(Desc::List(record));
+        m.desc(Desc::Maybe(record));
+        let base = 0x4000;
+        let r = rodata(&m, base);
+        let len = r.bytes.len() as u64;
+        let absolute = |w: u64| (base..base + len).contains(&w);
+        for &p in &r.pointers {
+            assert!(absolute(word(&r, p)), "listed offset {p} holds no address");
+        }
+        // Every 8-byte word from the first descriptor on: a listed one holds an address, and
+        // an unlisted one holds none (a kind tag or a count is small).
+        let first = r.descs[number as usize];
+        for at in (first..r.bytes.len()).step_by(8) {
+            assert_eq!(
+                r.pointers.contains(&at),
+                absolute(word(&r, at)),
+                "word at {at}"
+            );
+        }
+        // Record 3 + 3 * 2, list 1, maybe 2.
+        assert_eq!(r.pointers.len(), 1 + 6 + 1 + 2);
     }
 
     #[test]

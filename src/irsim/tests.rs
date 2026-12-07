@@ -206,6 +206,12 @@ fn calling_with_the_wrong_number_of_arguments_panics() {
 }
 
 #[test]
+#[should_panic(expected = "StackTop is not modelled")]
+fn stack_top_is_refused() {
+    call(&single(vec![System(Prim::StackTop), Return]), "f", &[]);
+}
+
+#[test]
 fn words_and_bytes_round_trip_through_a_global() {
     let out = Data::Global(Global::OutBuf);
     let word = single(vec![

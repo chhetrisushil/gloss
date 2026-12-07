@@ -126,6 +126,7 @@ pub fn inst_text(inst: &Inst) -> String {
         Inst::System(Prim::Map) => "  system map".to_string(),
         Inst::System(Prim::Exit) => "  system exit".to_string(),
         Inst::System(Prim::StackSize) => "  system stack_size".to_string(),
+        Inst::System(Prim::StackTop) => "  system stack_top".to_string(),
         Inst::System(Prim::Open(mode)) => format!("  system open {}", open_mode(mode)),
         Inst::System(Prim::Close) => "  system close".to_string(),
         Inst::System(Prim::Sync) => "  system sync".to_string(),
@@ -173,6 +174,7 @@ mod tests {
                 fail: Label(5),
             },
             Inst::System(Prim::StackSize),
+            Inst::System(Prim::StackTop),
             Inst::System(Prim::Open(OpenMode::Read)),
             Inst::System(Prim::Open(OpenMode::Folder)),
             Inst::System(Prim::Open(OpenMode::Create)),
@@ -209,6 +211,7 @@ line 4
 L3:
   stack check 48; too deep L5
   system stack_size
+  system stack_top
   system open read
   system open folder
   system open create
@@ -329,6 +332,7 @@ L3:
             Inst::System(Prim::Map),
             Inst::System(Prim::Exit),
             Inst::System(Prim::StackSize),
+            Inst::System(Prim::StackTop),
             Inst::System(Prim::Open(OpenMode::Read)),
             Inst::System(Prim::Open(OpenMode::Folder)),
             Inst::System(Prim::Open(OpenMode::Create)),
@@ -419,6 +423,7 @@ L3:
   system map
   system exit
   system stack_size
+  system stack_top
   system open read
   system open folder
   system open create
