@@ -256,9 +256,3 @@ fn every_name_the_shims_call_is_an_import() {
         }
     }
 }
-
-#[test]
-fn other_primitives_are_still_unlowered() {
-    let mut out = Vec::new();
-    assert!(system(Prim::Wait, U, &mut out).is_err());
-}

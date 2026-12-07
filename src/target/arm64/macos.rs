@@ -1,6 +1,6 @@
 //! The arm64 macOS lowering of the system primitives: calls into `libSystem`. It holds the
 //! import list (the `__got` slots), the call sequence (`call`), the shared `-1` to `-errno` tail
-//! (`errno`) and the shims built on them (`system`); not every primitive is lowered yet.
+//! (`errno`) and the shims built on them (`system`).
 
 use super::inst::{A, Cc, R};
 use super::linux::imm;
@@ -108,7 +108,7 @@ fn pop(n: u8, out: &mut Vec<A>) {
 }
 
 /// Appends the lowering of one primitive, as `linux::system` does. `x1` lives in `x19` (callee
-/// saved) across the calls. The rest are not written yet.
+/// saved) across the calls.
 pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> {
     match prim {
         Prim::Write => transfer("write", unique, out),
@@ -159,10 +159,71 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
             errno(unique, out);
             out.push(A::MovR(x(1), x(19)));
         }
+        Prim::Wait => wait(unique, out),
         Prim::DefaultChildSignal => default_child_signal(unique, out),
-        _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
     }
     Ok(())
+}
+
+/// `waitpid(pid, &status, 0)` with `status` in a zeroed 16-byte block, read with `ldr w`.
+/// -1 is `-errno`. Else the status decodes as on Linux (R5): low 7 bits 0 is the exit code
+/// `(status >> 8) & 0xff`, otherwise `256 + signal`, with the signal numbers that differ
+/// mapped to Linux's (SIGBUS 10 to 7, SIGSYS 12 to 31, SIGUSR1 30 to 10, SIGUSR2 31 to 12).
+fn wait(unique: &str, out: &mut Vec<A>) {
+    let l = |name: &str| format!("{unique}_{name}");
+    out.extend([
+        A::MovR(x(19), x(1)),
+        A::LdrPost(x(0), R::Sp, 16),
+        A::SubI(R::Sp, R::Sp, 16),
+        A::Str(R::Xzr, R::Sp, 0),
+        A::Str(R::Xzr, R::Sp, 8),
+        A::MovSp(x(1), R::Sp),
+    ]);
+    imm(2, 0, out);
+    call("waitpid", out);
+    out.extend([
+        A::Sxtw(x(0), x(0)),
+        A::AddsI(R::Xzr, x(0), 1),
+        A::Bcc(Cc::Ne, l("decode")),
+    ]);
+    errno(unique, out);
+    out.extend([
+        A::B(l("fin")),
+        A::Label(l("decode")),
+        A::LdrW(x(9), R::Sp, 0),
+    ]);
+    imm(10, 0x7f, out);
+    out.extend([
+        A::And(x(11), x(9), x(10)),
+        A::Cbnz(x(11), l("signal")),
+        A::Lsr(x(0), x(9), 8),
+    ]);
+    imm(10, 0xff, out);
+    out.extend([
+        A::And(x(0), x(0), x(10)),
+        A::B(l("fin")),
+        A::Label(l("signal")),
+    ]);
+    // (macOS number, Linux number, label of the next test).
+    for (from, to, next) in [(10, 7, "s12"), (12, 31, "s30"), (30, 10, "s31")] {
+        out.extend([
+            A::CmpI(x(11), from),
+            A::Bcc(Cc::Ne, l(next)),
+            A::MovZ(x(11), to, 0),
+            A::B(l("mapped")),
+            A::Label(l(next)),
+        ]);
+    }
+    out.extend([
+        A::CmpI(x(11), 31),
+        A::Bcc(Cc::Ne, l("mapped")),
+        A::MovZ(x(11), 12, 0),
+        A::Label(l("mapped")),
+        A::AddI(x(0), x(11), 256),
+        A::Label(l("fin")),
+        A::AddI(R::Sp, R::Sp, 16),
+        A::MovR(x(1), x(19)),
+    ]);
 }
 
 /// `signal(SIGCHLD, SIG_DFL)`: the result is the old handler, a pointer, so no `sxtw`; `SIG_ERR`
