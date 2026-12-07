@@ -10,7 +10,9 @@ const U: &str = "arm64.f_s0";
 fn lines(p: Prim) -> Vec<String> {
     let mut out = Vec::new();
     system(p, U, &mut out).unwrap();
-    encode(&out).unwrap_or_else(|e| panic!("{p:?} must encode: {e}"));
+    // With the helpers the shims call.
+    let all = [out.clone(), super::macos_path::helpers()].concat();
+    encode(&all).unwrap_or_else(|e| panic!("{p:?} must encode: {e}"));
     out.iter().map(text).collect()
 }
 
@@ -46,6 +48,26 @@ fn cwd_text(label: &str) -> Vec<String> {
     ])
 }
 
+/// R17: the check of the path in `from`: it goes to `x10`, `arm64.path_escapes` answers 0 or -18,
+/// and a -18 jumps to the shim's `_esc` label.
+fn escape_text(from: &str) -> Vec<String> {
+    s(&[
+        &format!("mov x10, {from}"),
+        "bl arm64.path_escapes",
+        &format!("cbnz x10, {U}_esc"),
+    ])
+}
+
+/// The end of a shim that checks its paths: the call's result goes on to `done`; an escape
+/// gives `x10` (-18) as the result.
+fn escaped_tail(done: &[&str]) -> Vec<String> {
+    join(&[
+        s(&[&format!("b {U}_out"), &format!("{U}_esc:"), "mov x0, x10"]),
+        s(&[&format!("{U}_out:")]),
+        s(done),
+    ])
+}
+
 fn open_with(flags: &[&str], mode: Prim) -> Vec<String> {
     let permissions = mode == Prim::Open(OpenMode::Create);
     join(&[
@@ -57,6 +79,7 @@ fn open_with(flags: &[&str], mode: Prim) -> Vec<String> {
         },
         s(&["ldr x1, [sp], #16", "ldr x0, [sp], #16"]),
         cwd_text("cwd"),
+        escape_text("x1"),
         s(flags),
         if permissions {
             s(&["sub sp, sp, #0x10", "str x9, [sp]"])
@@ -71,7 +94,7 @@ fn open_with(flags: &[&str], mode: Prim) -> Vec<String> {
         },
         s(&["sxtw x0, w0"]),
         errno_text(),
-        s(&["mov x1, x19"]),
+        escaped_tail(&["mov x1, x19"]),
     ])
 }
 
@@ -227,11 +250,13 @@ fn rename_is_renameat_with_the_folder_mapped_for_both_sides() {
                 "ldr x0, [sp], #16",
             ]),
             cwd_text("cwd"),
+            escape_text("x1"),
+            escape_text("x3"),
             s(&["mov x2, x0"]),
             call_text("renameat"),
             s(&["sxtw x0, w0"]),
             errno_text(),
-            s(&["mov x1, x19"]),
+            escaped_tail(&["mov x1, x19"]),
         ])
     );
 }
@@ -243,6 +268,7 @@ fn open_probe_is_fstatat_with_no_follow_any_and_gives_probe_fd_plus_the_mode() {
         join(&[
             s(&["mov x19, x1", "ldr x1, [sp], #16", "ldr x0, [sp], #16"]),
             cwd_text("cwd"),
+            escape_text("x1"),
             s(&["sub sp, sp, #0x90", "mov x2, sp", "mov x3, #0x800"]),
             call_text("fstatat"),
             s(&["sxtw x0, w0", &format!("cbz x0, {U}_ok")]),
@@ -264,8 +290,8 @@ fn open_probe_is_fstatat_with_no_follow_any_and_gives_probe_fd_plus_the_mode() {
                 "add x0, x9, x10",
                 &format!("{U}_fin:"),
                 "add sp, sp, #0x90",
-                "mov x1, x19",
             ]),
+            escaped_tail(&["mov x1, x19"]),
         ])
     );
 }

@@ -7,7 +7,8 @@ use super::encode::{Encoded, encode};
 use super::inst::A;
 use super::lower::lower_function_for;
 use super::macos::IMPORTS;
-use super::program::{Assembly, assemble_with, patch_at, start_offset};
+use super::macos_path;
+use super::program::{Assembly, assemble_helpers, patch_at, start_offset};
 use crate::ir::{Function, Global, Module, Rodata, rodata};
 use crate::runtime::stack_init_from_top;
 use crate::target::Sym;
@@ -28,7 +29,12 @@ pub fn assemble(m: &Module) -> Result<Assembly, String> {
             *f = stack_init_from_top();
         }
     }
-    assemble_with(&m, lower_function_macos)
+    assemble_helpers(
+        &m,
+        lower_function_macos,
+        macos_path::helpers,
+        &macos_path::ENTRIES,
+    )
 }
 
 /// An encoded program and the layout of the image around it.
