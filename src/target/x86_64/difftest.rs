@@ -45,12 +45,7 @@ thread_local! {
 /// Fails when a runner is present for a target the test has not run anything on: a module that
 /// silently ran nothing must not pass. Says how many runs each target had.
 fn assert_ran_everywhere(module: &str) {
-    assert_ran_on(module, &targets());
-}
-
-/// `assert_ran_everywhere` for the given targets.
-fn assert_ran_on(module: &str, targets: &[TargetName]) {
-    for &target in targets {
+    for target in targets() {
         let n = RAN.with(|r| r.borrow().iter().filter(|t| **t == target).count());
         eprintln!("difftest {module}: {} ran {n} runs", target.display());
         assert!(n > 0, "{module}: nothing ran on {}", target.display());
@@ -247,18 +242,8 @@ fn wait_decodes_a_signal() {
 
 #[test]
 fn file_programs_agree() {
-    // The macOS probe is a pseudo-descriptor (R1, R12), which the module's cases do not model:
-    // arm64 macOS gets the path-escape cases only.
-    let visited: Vec<TargetName> = targets()
-        .into_iter()
-        .filter(|t| *t != TargetName::Arm64Macos)
-        .collect();
-    for &target in &visited {
+    for target in targets() {
         files::programs(target);
-    }
-    assert_ran_on("files", &visited);
-    if targets().contains(&TargetName::Arm64Macos) {
-        files::escapes(TargetName::Arm64Macos);
     }
     assert_ran_everywhere("files");
 }
