@@ -1332,9 +1332,20 @@ fn the_spec_quotes_the_target_messages() {
     }
     assert!(!SPEC.contains("on Linux only"), "an old refusal is quoted");
     assert!(!SPEC.contains("is refused for now"));
+    let readme = include_str!("../README.md");
+    for text in [
+        "`gloss test runs tests on Linux or arm64 macOS only`",
+        "`gloss trace runs programs on Linux or arm64 macOS only`",
+    ] {
+        assert!(readme.contains(text), "the README lacks {text}");
+    }
     assert!(
-        include_str!("../README.md")
-            .contains("`gloss test runs tests on Linux or arm64 macOS only`")
+        SPEC.contains("`gloss test runs programs for this machine only (arm64 macOS)`"),
+        "the spec no longer quotes the arm64 Mac's refusal"
+    );
+    assert_eq!(
+        gloss::target::TargetName::Arm64Macos.display(),
+        "arm64 macOS"
     );
     // The machine names in the quoted refusals and the explain header are the real display names.
     use gloss::target::TargetName;
