@@ -70,6 +70,8 @@ const MH_EXECUTE: u32 = 2;
 /// `MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE`, as ld writes.
 const FLAGS: u32 = 0x0020_0085;
 const LC_SEGMENT_64: u32 = 0x19;
+/// `S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS`, as ld writes for `__text`.
+const TEXT_FLAGS: u32 = 0x8000_0400;
 
 struct Out(Vec<u8>);
 
@@ -90,26 +92,50 @@ impl Out {
     }
 }
 
+struct Section {
+    name: &'static str,
+    addr: u64,
+    size: u64,
+    offset: u32,
+    align: u32,
+    flags: u32,
+}
+
 struct Segment {
     name: &'static str,
     vm: (u64, u64),   // address, size
     file: (u64, u64), // offset, size
     prot: u32,
     flags: u32,
+    sections: Vec<Section>,
 }
 
 impl Segment {
     fn emit(&self, o: &mut Out) {
         o.u32(LC_SEGMENT_64);
-        o.u32(72);
+        o.u32(72 + 80 * self.sections.len() as u32);
         o.name(self.name);
         for v in [self.vm.0, self.vm.1, self.file.0, self.file.1] {
             o.u64(v);
         }
         o.u32(self.prot); // maxprot
         o.u32(self.prot); // initprot
-        o.u32(0); // nsects
+        o.u32(self.sections.len() as u32);
         o.u32(self.flags);
+        for s in &self.sections {
+            o.name(s.name);
+            o.name(self.name);
+            o.u64(s.addr);
+            o.u64(s.size);
+            o.u32(s.offset);
+            o.u32(s.align);
+            o.u32(0); // reloff
+            o.u32(0); // nreloc
+            o.u32(s.flags);
+            o.u32(0); // reserved1, 2 and 3
+            o.u32(0);
+            o.u32(0);
+        }
     }
 }
 
@@ -118,13 +144,33 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     if img.entry >= img.code.len() {
         return Err("the entry lies outside the code".into());
     }
-    let segments = [Segment {
-        name: "__PAGEZERO",
-        vm: (0, BASE),
-        file: (0, 0),
-        prot: 0,
+    let p = plan(img.code.len(), img.rodata.len(), img.imports.len());
+    let seg = |name, vm, file, prot, sections| Segment {
+        name,
+        vm,
+        file,
+        prot,
         flags: 0,
-    }];
+        sections,
+    };
+    let text = Section {
+        name: "__text",
+        addr: p.layout().code_address,
+        size: img.code.len() as u64,
+        offset: PAGE as u32,
+        align: 2,
+        flags: TEXT_FLAGS,
+    };
+    let segments = [
+        seg("__PAGEZERO", (0, BASE), (0, 0), 0, vec![]),
+        seg(
+            "__TEXT",
+            (BASE, p.text_size),
+            (0, p.text_size),
+            5,
+            vec![text],
+        ),
+    ];
     let mut cmds = Out(vec![]);
     for s in &segments {
         s.emit(&mut cmds);
@@ -140,6 +186,8 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     o.u32(0); // reserved
     o.0.extend(cmds.0);
     o.0.resize(PAGE as usize, 0);
+    o.0.extend_from_slice(&img.code);
+    o.0.resize(p.text_size as usize, 0);
     Ok(o.0)
 }
 
