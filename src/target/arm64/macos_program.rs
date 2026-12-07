@@ -3,26 +3,16 @@
 use std::collections::HashMap;
 
 use super::Os;
-use super::arith;
 use super::encode::{Encoded, encode};
 use super::inst::A;
 use super::lower::lower_function_for;
 use super::macos::IMPORTS;
-use super::program::{Assembly, patch_at};
-use super::relax::relax;
+use super::program::{Assembly, assemble_with, patch_at, start_offset};
 use crate::ir::{Function, Global, Module, Rodata, rodata};
 use crate::runtime::stack_init_from_top;
 use crate::target::Sym;
-use crate::target::assemble::{self, Backend};
 use crate::target::layout::data_layout;
 use crate::target::macho::{self, Image, Layout};
-
-fn label(a: &A) -> Option<&str> {
-    match a {
-        A::Label(l) => Some(l),
-        _ => None,
-    }
-}
 
 fn lower_function_macos(f: &Function, params: &HashMap<String, u32>) -> Result<Vec<A>, String> {
     lower_function_for(Os::Macos, f, params)
@@ -38,18 +28,7 @@ pub fn assemble(m: &Module) -> Result<Assembly, String> {
             *f = stack_init_from_top();
         }
     }
-    let backend = Backend {
-        lower: lower_function_macos,
-        helpers: arith::helpers,
-        prefix: arith::PREFIX,
-        entries: &arith::ENTRIES,
-        label,
-    };
-    let mut assembly = assemble::assemble(&m, &backend)?;
-    for r in &mut assembly.routines {
-        r.code = relax(&r.name, std::mem::take(&mut r.code));
-    }
-    Ok(assembly)
+    assemble_with(&m, lower_function_macos)
 }
 
 /// An encoded program and the layout of the image around it.
@@ -80,11 +59,7 @@ pub(super) fn build(m: &Module) -> Result<Built, String> {
 
 pub fn executable(m: &Module) -> Result<Vec<u8>, String> {
     let mut b = build(m)?;
-    let entry = *b
-        .code
-        .labels
-        .get("_start")
-        .ok_or("the module has no _start function")?;
+    let entry = start_offset(&b.code)?;
     let l = b.layout;
     let address = |sym: &Sym| -> Result<u64, String> {
         let missing = || format!("no address for {sym:?}");

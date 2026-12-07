@@ -1,13 +1,13 @@
 //! Builds a whole arm64 Linux executable from an IR module.
 
 use super::arith;
-use super::encode::{DataRef, RefKind, encode};
+use super::encode::{DataRef, Encoded, RefKind, encode};
 use super::inst::A;
 use super::lower::lower_function;
 use super::relax::relax;
 use crate::ir::Module;
 use crate::target::Sym;
-use crate::target::assemble::{self, Backend};
+use crate::target::assemble::{self, Backend, Lower};
 use crate::target::elf::{EM_AARCH64, Image, code_address, target_address, write};
 use crate::target::layout::{data_layout, rodata};
 
@@ -27,8 +27,21 @@ fn label(a: &A) -> Option<&str> {
 
 /// Lowers each function and appends the helpers, without encoding anything.
 pub fn assemble(m: &Module) -> Result<Assembly, String> {
+    assemble_with(m, lower_function)
+}
+
+/// The byte offset of `_start` in encoded code.
+pub(super) fn start_offset(code: &Encoded) -> Result<usize, String> {
+    code.labels
+        .get("_start")
+        .copied()
+        .ok_or_else(|| "the module has no _start function".to_string())
+}
+
+/// `assemble` with the OS's lowering of a function.
+pub(super) fn assemble_with(m: &Module, lower: Lower<A>) -> Result<Assembly, String> {
     let backend = Backend {
-        lower: lower_function,
+        lower,
         helpers: arith::helpers,
         prefix: arith::PREFIX,
         entries: &arith::ENTRIES,
@@ -94,10 +107,7 @@ pub(super) fn patch_at(
 /// Encodes `xs` and lays the executable out around them: rodata, globals and the ELF.
 pub(super) fn image(m: &Module, xs: &[A]) -> Result<Vec<u8>, String> {
     let mut code = encode(xs)?;
-    let entry = *code
-        .labels
-        .get("_start")
-        .ok_or("the module has no _start function")?;
+    let entry = start_offset(&code)?;
     let (rodata, symbols) = rodata(m);
     let (globals, data_size) = data_layout(m);
     let mut img = Image {
