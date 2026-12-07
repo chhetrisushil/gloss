@@ -516,7 +516,6 @@ fn stack_init() -> Function {
 /// The macOS `stack_init` (B11, B12): the target gives the top of the stack (`StackTop`), so no
 /// entry stack is walked. The same name and no parameters, so the macOS `assemble` can swap it
 /// for `stack_init`; Linux modules never contain it. Slot 1 keeps the top across `StackSize`.
-/// The macOS `assemble` swaps it in.
 pub(crate) fn stack_init_from_top() -> Function {
     let mut s = Asm::default();
     s.i(System(Prim::StackTop));

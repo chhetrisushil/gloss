@@ -21,7 +21,7 @@ fn arm64_program(path: &Path) -> Option<PathBuf> {
 }
 
 /// The `.gloss` programs in `dir`, sorted; an error naming every file that is not part of a
-/// case: an extension other than gloss, out and `.arm64-linux.explain`, no `<stem>.gloss`, or a
+/// case: an extension other than gloss, out, `.arm64-linux.explain` and `.arm64-macos.explain`, no `<stem>.gloss`, or a
 /// folder. A `.gloss` with no `.out` is also an error, naming the program, unless `bless` is
 /// set (the run then creates it). Dotfiles such as `.DS_Store` are ignored.
 fn explain_sweep(dir: &Path, bless: bool) -> Result<Vec<PathBuf>, String> {

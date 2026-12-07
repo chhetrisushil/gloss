@@ -1270,6 +1270,16 @@ fn the_spec_quotes_the_step_messages_about_several_files() {
     }
 }
 
+/// Section 12 must not say every executable is a static ELF that makes only direct system
+/// calls: that is true of the Linux targets only, and arm64 macOS calls `libSystem`.
+#[test]
+fn the_spec_does_not_call_every_executable_a_static_elf() {
+    assert!(!SPEC.contains("only through direct system calls"));
+    assert!(!SPEC.contains("executable file (static ELF)"));
+    assert!(SPEC.contains("through direct system calls on Linux and through `libSystem` on macOS"));
+    assert!(SPEC.contains("Calling C libraries from a program"));
+}
+
 #[test]
 fn the_spec_no_longer_says_terminal_is_to_come() {
     assert!(!SPEC.contains("not built yet"));
