@@ -8,7 +8,6 @@ use super::macos_program::{assemble, build, executable};
 use crate::ir::Module;
 use crate::runtime::{routines, stack_init_from_top};
 use crate::target::Sym;
-use crate::target::macho::layout;
 
 /// Where the code starts in the file and in memory: after the header page.
 const CODE_OFFSET: usize = 0x4000;
@@ -90,9 +89,27 @@ fn every_adrp_pair_decodes_back_to_its_layout_address() {
 fn the_layout_matches_the_encoded_sizes() {
     let m = small_module();
     let b = build(&m).unwrap();
+    let up = |n: usize| (n as u64).div_ceil(0x4000) * 0x4000;
     let code_len = b.code.words.len() * 4;
-    let want = layout(code_len, b.rodata.bytes.len(), IMPORTS.len(), b.data_size);
-    assert_eq!(b.layout, want);
+    let rodata_len = b.rodata.bytes.len();
+    // The header page, the code's pages, then `__got` and the rodata share a segment.
+    let got = 0x1_0000_0000 + 0x4000 + up(code_len);
+    let want = (
+        0x1_0000_4000,
+        got,
+        got + 8 * 19,
+        got + up(8 * 19 + rodata_len),
+    );
+    let l = b.layout;
+    assert_eq!(
+        (
+            l.code_address,
+            l.got_address,
+            l.rodata_address,
+            l.data_address
+        ),
+        want
+    );
 }
 
 #[test]
@@ -101,13 +118,38 @@ fn the_entry_offset_is_start() {
     let bytes = executable(&m).unwrap();
     let b = build(&m).unwrap();
     let start = b.code.labels["_start"];
-    // LC_MAIN's entryoff is a file offset: the header page plus `_start`.
-    let at = bytes
-        .windows(8)
-        .position(|w| w == ((CODE_OFFSET + start) as u64).to_le_bytes())
-        .expect("the entry offset is in a load command");
-    assert!(at < CODE_OFFSET, "in the header at {at}");
-    assert_eq!(&bytes[..4], &0xfeed_facf_u32.to_le_bytes());
+    // Walk the load commands (`ncmds` at 16, the first at 32) to LC_MAIN, whose `entryoff` is
+    // a file offset: the header page plus `_start`.
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let (mut at, mut entryoff) = (32, None);
+    for _ in 0..u32_at(16) {
+        if u32_at(at) == 0x8000_0028 {
+            entryoff = Some(u64::from_le_bytes(
+                bytes[at + 8..at + 16].try_into().unwrap(),
+            ));
+        }
+        at += u32_at(at + 4) as usize;
+    }
+    assert_eq!(entryoff, Some((CODE_OFFSET + start) as u64));
+}
+
+#[test]
+fn every_rodata_pointer_lies_inside_the_rodata_at_its_load_address() {
+    let (_, checked) = crate::check_program(
+        "record P\n  name as text\n\nfeature start\n  set a to P with name \"Asha\"\n  show a\n",
+    );
+    let c = checked.unwrap();
+    let m = crate::lower::lower(c.program(), &c.types, c.src()).unwrap();
+    let b = build(&m).unwrap();
+    assert!(
+        !b.rodata.pointers.is_empty(),
+        "a record show has descriptors"
+    );
+    let (lo, len) = (b.layout.rodata_address, b.rodata.bytes.len() as u64);
+    for &p in &b.rodata.pointers {
+        let w = u64::from_le_bytes(b.rodata.bytes[p..p + 8].try_into().unwrap());
+        assert!((lo..lo + len).contains(&w), "word at {p} is {w:#x}");
+    }
 }
 
 #[test]
