@@ -9,9 +9,12 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use super::runner::{DEADLINE, TempDir, run_in, under_orb};
-use super::{program, write_words};
+use super::write_words;
 use crate::ir::Reg::{A, B};
-use crate::ir::{CWD, Data, ESCAPES, Global, Inst, LINK, Module, NOT_FOUND, OpenMode, Prim};
+use crate::ir::{
+    CWD, Cond, Data, ESCAPES, Function, Global, Inst, LINK, Label, Module, NOT_FOUND, OpenMode,
+    Prim,
+};
 use crate::irsim::{self, Faults, Files};
 use crate::target::TargetName;
 
@@ -40,6 +43,16 @@ enum Arg {
     Int(i64),
     Text(&'static str),
     OutBuf,
+    /// The raw result of the last `Probe` (a descriptor, whatever the target makes of it).
+    Probed,
+}
+
+/// The slots of `_start`: the raw result of the last `Probe`, and `b` while that is recorded.
+const PROBED: u32 = 1;
+const SAVED_B: u32 = 2;
+
+fn probed_step(prim: Prim) -> Step {
+    step(prim, vec![Arg::Probed])
 }
 
 fn step(prim: Prim, args: Vec<Arg>) -> Step {
@@ -75,8 +88,8 @@ fn fd_step(prim: Prim) -> Step {
 
 fn module(steps: &[Step]) -> Module {
     let mut m = Module::default();
-    let mut body = Vec::new();
-    for s in steps {
+    let mut body = vec![Inst::Enter(2)];
+    for (i, s) in steps.iter().enumerate() {
         body.push(Inst::Const(B, B_VALUE));
         for arg in &s.args {
             match arg {
@@ -88,10 +101,27 @@ fn module(steps: &[Step]) -> Module {
                     body.extend([Inst::AddressOf(A, Data::Text(id)), Inst::AddImm(A, 8)]);
                 }
                 Arg::OutBuf => body.push(Inst::AddressOf(A, Data::Global(Global::OutBuf))),
+                Arg::Probed => body.push(Inst::LoadSlot(A, PROBED)),
             }
             body.push(Inst::Push(A));
         }
         body.push(Inst::System(s.prim));
+        if s.prim == Prim::Open(OpenMode::Probe) {
+            // R19: a Probe's descriptor differs by target (macOS gives a pseudo-descriptor),
+            // so the result is recorded by its sign: a non-negative one as 0, an error as
+            // itself. The raw result stays in a slot for `Arg::Probed`; `b` is kept aside.
+            let negative = Label(i as u32 + 1);
+            body.extend([
+                Inst::StoreSlot(PROBED, A),
+                Inst::StoreSlot(SAVED_B, B),
+                Inst::Const(B, 0),
+                Inst::Compare,
+                Inst::JumpIf(Cond::Lt, negative),
+                Inst::Const(A, 0),
+                Inst::Mark(negative),
+                Inst::LoadSlot(B, SAVED_B),
+            ]);
+        }
         body.extend([Inst::Push(B), Inst::Push(A)]);
         body.extend(write_words(2));
         if s.echo > 0 {
@@ -108,7 +138,12 @@ fn module(steps: &[Step]) -> Module {
         }
     }
     body.extend([Inst::Const(A, 0), Inst::Push(A), Inst::System(Prim::Exit)]);
-    program(&mut m, body);
+    m.functions.push(Function {
+        name: "_start".into(),
+        params: 0,
+        slots: 2,
+        body,
+    });
     m
 }
 
@@ -312,10 +347,10 @@ pub fn programs(target: TargetName) {
 
     let steps = [
         open(OpenMode::Probe, "a.txt"),
-        fd_step(Prim::Close),
+        probed_step(Prim::Close),
         open(OpenMode::Probe, "nope"),
     ];
-    check("probe", &a, &steps, &[FD, 0, NOT_FOUND], real);
+    check("probe", &a, &steps, &[0, 0, NOT_FOUND], real);
     let old = Setup {
         files: vec![("t", "old bytes")],
         ..Setup::default()
@@ -356,6 +391,11 @@ pub fn programs(target: TargetName) {
     check("sync folder", &a, &steps, &[FD, 0, ENOTDIR, EBADF], real);
     folder_cases(real);
     mode_cases(real);
+    // Linux's `renameat` takes any name, so only the macOS shims, which check the bytes (R17),
+    // are asked to refuse the escaping ones.
+    if real == Some(TargetName::Arm64Macos) {
+        self::escapes(TargetName::Arm64Macos);
+    }
 }
 
 /// `Mode` reads the permission bits through any kind of descriptor, a probe included.
@@ -367,8 +407,8 @@ fn mode_cases(real: Option<TargetName>) {
     };
     let steps = [
         open(OpenMode::Probe, "a.txt"),
-        fd_step(Prim::Mode),
-        fd_step(Prim::Close),
+        probed_step(Prim::Mode),
+        probed_step(Prim::Close),
         open(OpenMode::Folder, "sub"),
         fd_step(Prim::Mode),
         step(Prim::Mode, vec![Arg::Int(77)]),
@@ -377,7 +417,7 @@ fn mode_cases(real: Option<TargetName>) {
         "mode",
         &setup,
         &steps,
-        &[FD, 0o644, 0, FD, 0o755, EBADF],
+        &[0, 0o644, 0, FD, 0o755, EBADF],
         real,
     );
     // A created file gets the permissions asked for, less the umask's; a file that exists
@@ -428,7 +468,7 @@ fn folder_cases(real: Option<TargetName>) {
         open(OpenMode::Read, "/a.txt"),
         open(OpenMode::Probe, "sub"),
     ];
-    let wants = [FD, FD + 1, ESCAPES, FD + 2, ESCAPES, FD + 3];
+    let wants = [FD, FD + 1, ESCAPES, FD + 2, ESCAPES, 0];
     check("beneath a folder", &setup, &steps, &wants, real);
     let steps = [
         open(OpenMode::Folder, "sub"),
