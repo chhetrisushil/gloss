@@ -61,7 +61,7 @@ impl Machine<'_> {
             }
             Prim::StackSize => self.a = STACK_SIZE,
             // The Linux backends return `Err("StackTop is not provided on Linux")` (B11); irsim
-            // has no `Result` to return, so it panics with the same words for itself.
+            // has no `Result` to return, so it panics with its own words.
             Prim::StackTop => panic!("irsim: StackTop is not provided by irsim"),
             Prim::Open(mode) => self.open(mode),
             Prim::Close => {
