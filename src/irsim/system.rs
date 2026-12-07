@@ -60,7 +60,9 @@ impl Machine<'_> {
                 return Some(Ended::Exited(status));
             }
             Prim::StackSize => self.a = STACK_SIZE,
-            Prim::StackTop => panic!("irsim: StackTop is not modelled"),
+            // The Linux backends return `Err("StackTop is not provided on Linux")` (B11); irsim
+            // has no `Result` to return, so it panics with the same words for itself.
+            Prim::StackTop => panic!("irsim: StackTop is not provided by irsim"),
             Prim::Open(mode) => self.open(mode),
             Prim::Close => {
                 let fd = self.pop();
