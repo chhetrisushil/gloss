@@ -122,7 +122,8 @@ fn parse_args(args: &[String]) -> Option<Args<'_>> {
 pub type Host = (&'static str, &'static str);
 
 /// The target `--target` names, or the message that refuses it (P2). Without the flag it is
-/// the host's own (P1): arm64 on arm64 Linux, x86-64 Linux everywhere else.
+/// the host's own (P1): arm64 on arm64 Linux, arm64 macOS on an arm64 Mac, x86-64 Linux
+/// everywhere else.
 fn target_of(flag: Option<&str>, (os, arch): Host) -> Result<TargetName, String> {
     let Some(text) = flag else {
         return Ok(TargetName::host_for(os, arch));
@@ -1155,8 +1156,12 @@ mod tests {
     }
 
     #[test]
-    fn the_default_target_runs_on_every_linux_host_and_nowhere_else() {
-        for (os, arch) in [("linux", "x86_64"), ("linux", "aarch64")] {
+    fn the_default_target_runs_on_linux_and_arm64_macos_and_nowhere_else() {
+        for (os, arch) in [
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("macos", "aarch64"),
+        ] {
             let target = target_of(None, (os, arch)).unwrap();
             assert_eq!(target, TargetName::host_for(os, arch));
             for command in ["test", "trace"] {
@@ -1165,11 +1170,11 @@ mod tests {
         }
         let arm = target_of(None, ("linux", "aarch64")).unwrap();
         assert_eq!(arm, TargetName::Arm64Linux);
-        for (os, arch) in [("macos", "aarch64"), ("macos", "x86_64")] {
-            let target = target_of(None, (os, arch)).unwrap();
-            assert_eq!(target, TargetName::X86_64Linux);
-            assert!(refusal_to_run(os, arch, target, "test").is_some());
-        }
+        let mac = target_of(None, ("macos", "aarch64")).unwrap();
+        assert_eq!(mac, TargetName::Arm64Macos);
+        let intel = target_of(None, ("macos", "x86_64")).unwrap();
+        assert_eq!(intel, TargetName::X86_64Linux);
+        assert!(refusal_to_run("macos", "x86_64", intel, "test").is_some());
     }
 
     #[test]
@@ -1191,7 +1196,7 @@ mod tests {
         assert_eq!(refusal("macos", "aarch64", Arm64Macos, "test"), None);
         assert_eq!(
             refusal("macos", "aarch64", X86_64Linux, "trace"),
-            Some(only("x86-64 Linux", "trace"))
+            Some(only("arm64 macOS", "trace"))
         );
         assert_eq!(
             refusal("macos", "x86_64", X86_64Linux, "trace").as_deref(),
