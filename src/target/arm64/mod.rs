@@ -1,5 +1,12 @@
 //! The arm64 target: typed instructions, their text and their encoding.
 
+/// The operating system an arm64 program is lowered for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Linux,
+    Macos,
+}
+
 pub mod arith;
 #[cfg(test)]
 mod arith_model;
@@ -24,6 +31,7 @@ mod listing_tests;
 pub mod lower;
 #[cfg(test)]
 mod lower_tests;
+pub mod macos;
 pub mod program;
 mod relax;
 #[cfg(test)]

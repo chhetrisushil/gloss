@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::inst::{A, Cc, R, scaled_byte_offset, scaled_word_offset};
-use super::{arith, linux};
+use super::{Os, arith, linux, macos};
 use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Reg, Shift};
 use crate::number::SCALE;
 use crate::target::Sym;
@@ -18,8 +18,18 @@ const LR: R = R::X(30);
 /// The scratch register for a far offset or a large immediate.
 const FAR: R = R::X(16);
 
-/// Lowers one function; `params` maps every callable function to its parameter count.
+/// Lowers one function for Linux; `params` maps every callable function to its parameter count.
 pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec<A>, String> {
+    lower_function_for(Os::Linux, f, params)
+}
+
+/// Lowers one function for `os`. The two differ only in the system primitives so far; the
+/// entry code of `_start` is the Linux one for both until the macOS entry exists.
+pub fn lower_function_for(
+    os: Os,
+    f: &Function,
+    params: &HashMap<String, u32>,
+) -> Result<Vec<A>, String> {
     let mut out = vec![A::Label(f.name.clone())];
     if f.name == "_start" {
         // The kernel enters `_start` with `sp` at `argc`; keep it for the stack limit (P12).
@@ -28,7 +38,7 @@ pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec
         out.push(A::Str(R::X(9), R::X(10), 0));
     }
     for inst in &f.body {
-        inst_a(f, params, inst, &mut out)?;
+        inst_a(os, f, params, inst, &mut out)?;
     }
     Ok(out)
 }
@@ -193,6 +203,7 @@ fn adjust_sp(n: u64, up: bool, out: &mut Vec<A>) {
 }
 
 fn inst_a(
+    os: Os,
     f: &Function,
     params: &HashMap<String, u32>,
     inst: &Inst,
@@ -305,7 +316,10 @@ fn inst_a(
         }
         Inst::System(p) => {
             let unique = format!("{}{}_s{}", arith::PREFIX, f.name, out.len());
-            linux::system(*p, &unique, out)?;
+            match os {
+                Os::Linux => linux::system(*p, &unique, out)?,
+                Os::Macos => macos::system(*p, &unique, out)?,
+            }
         }
         // The helpers return a status in `x9`: 0 ok, 1 out of range, 2 divide by zero.
         Inst::NumMul { range } => {

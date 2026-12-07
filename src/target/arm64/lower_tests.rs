@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::encode::encode;
 use super::inst::{A, R, text};
-use super::lower::lower_function;
+use super::lower::{lower_function, lower_function_for};
+use super::{Os, macos};
 use crate::ir::Reg::{A as RA, B as RB};
 use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Prim, Reg, Shift};
 
@@ -563,6 +564,44 @@ fn every_lowered_instruction_encodes() {
     let f = func(2, 40, body);
     let xs = lower_function(&f, &known()).unwrap();
     encode_all(&xs);
+}
+
+#[test]
+fn the_macos_switch_lowers_a_system_primitive_with_the_macos_stub() {
+    let f = func(0, 0, vec![Inst::System(Prim::Write)]);
+    let err = lower_function_for(Os::Macos, &f, &known()).unwrap_err();
+    assert_eq!(err, "Write is not yet lowered for arm64 macOS");
+    // Linux is unchanged: `lower_function` is `lower_function_for(Os::Linux, ..)`.
+    assert_eq!(
+        lower_function(&f, &known()).unwrap(),
+        lower_function_for(Os::Linux, &f, &known()).unwrap()
+    );
+}
+
+#[test]
+fn the_macos_imports_are_the_eighteen_of_b5_in_order() {
+    // The writer adds the leading `_`: `_exit` is libSystem's `__exit`.
+    let want = [
+        "write",
+        "read",
+        "mmap",
+        "_exit",
+        "getrlimit",
+        "openat",
+        "close",
+        "fcntl",
+        "fsync",
+        "fstat",
+        "fchmod",
+        "renameat",
+        "fork",
+        "waitpid",
+        "signal",
+        "__error",
+        "pthread_self",
+        "pthread_get_stackaddr_np",
+    ];
+    assert_eq!(macos::IMPORTS, want);
 }
 
 #[test]
