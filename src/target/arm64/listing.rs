@@ -42,7 +42,9 @@ pub fn listing(a: &Assembly, m: &Module) -> Result<Vec<Routine>, String> {
                     }
                     match x {
                         A::LdrGot(R::X(16), Sym::Import(n)) => got = Some(n),
-                        A::Adrp(..) | A::Blr(R::X(16)) => {}
+                        // Only the call itself keeps the name; any other instruction, an `adrp`
+                        // into any register included, ends the pair.
+                        A::Blr(R::X(16)) => {}
                         _ => got = None,
                     }
                     let mut refs: Vec<Ref> = frame_ref(x, slots, params).into_iter().collect();
