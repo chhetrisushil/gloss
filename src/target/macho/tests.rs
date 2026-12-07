@@ -44,25 +44,67 @@ fn commands(b: &[u8]) -> Vec<(u32, usize)> {
 fn the_header_is_a_pie_arm64_executable() {
     let b = write(&image()).unwrap();
     let words: Vec<u32> = (0..8).map(|i| u32_at(&b, 4 * i)).collect();
-    // One command, the 72-byte PAGEZERO segment (the others come later).
+    // Two commands: the 72-byte PAGEZERO and the 152-byte TEXT segment (the others come later).
     assert_eq!(
         words,
-        [0xfeed_facf, 0x0100_000c, 0, 2, 1, 72, 0x0020_0085, 0]
+        [0xfeed_facf, 0x0100_000c, 0, 2, 2, 224, 0x0020_0085, 0]
     );
-    assert_eq!(b.len(), 0x4000);
+}
+
+/// A segment as (name, [vmaddr, vmsize, fileoff, filesize], [maxprot, initprot, flags]) and
+/// its sections as (name, addr, size, offset, align, flags).
+type Seg = (
+    String,
+    [u64; 4],
+    [u32; 3],
+    Vec<(String, u64, u64, u32, u32, u32)>,
+);
+
+fn segments(b: &[u8]) -> Vec<Seg> {
+    let segs = commands(b).into_iter().filter(|&(cmd, _)| cmd == 0x19);
+    segs.map(|(_, at)| {
+        let nsects = u32_at(b, at + 64) as usize;
+        assert_eq!(u32_at(b, at + 4) as usize, 72 + 80 * nsects);
+        let sections = (0..nsects).map(|i| {
+            let s = at + 72 + 80 * i;
+            assert_eq!(name_at(b, s + 16), name_at(b, at + 8));
+            let (a, z) = (u64_at(b, s + 32), u64_at(b, s + 40));
+            let (o, n, f) = (u32_at(b, s + 48), u32_at(b, s + 52), u32_at(b, s + 64));
+            (name_at(b, s), a, z, o, n, f)
+        });
+        let v = [24, 32, 40, 48].map(|k| u64_at(b, at + k));
+        let p = [56, 60, 68].map(|k| u32_at(b, at + k));
+        (name_at(b, at + 8), v, p, sections.collect())
+    })
+    .collect()
 }
 
 #[test]
-fn the_page_zero_segment_maps_the_first_4_gib_with_no_access() {
+fn the_page_zero_and_text_segments_hold_the_code_at_0x4000() {
     let b = write(&image()).unwrap();
-    let cmds = commands(&b);
-    assert_eq!(cmds, [(0x19, 32)]);
-    let at = cmds[0].1;
-    assert_eq!(name_at(&b, at + 8), "__PAGEZERO");
-    let nums = [24, 32, 40, 48].map(|k| u64_at(&b, at + k));
-    assert_eq!(nums, [0, 0x1_0000_0000, 0, 0]);
-    // maxprot, initprot, nsects, flags
-    assert_eq!([56, 60, 64, 68].map(|k| u32_at(&b, at + k)), [0; 4]);
+    let text = ("__text", 0x1_0000_4000, 0x48, 0x4000, 2, 0x8000_0400);
+    let want = [
+        ("__PAGEZERO", [0, 0x1_0000_0000, 0, 0], [0, 0, 0], vec![]),
+        (
+            "__TEXT",
+            [0x1_0000_0000, 0x8000, 0, 0x8000],
+            [5, 5, 0],
+            vec![text],
+        ),
+    ];
+    let got = segments(&b);
+    assert_eq!(got.len(), 2);
+    for (g, w) in got.iter().zip(want) {
+        assert_eq!((g.0.as_str(), g.1, g.2), (w.0, w.1, w.2));
+        let sections: Vec<_> =
+            g.3.iter()
+                .map(|s| (s.0.as_str(), s.1, s.2, s.3, s.4, s.5))
+                .collect();
+        assert_eq!(sections, w.3);
+    }
+    assert_eq!(b.len(), 0x8000);
+    assert_eq!(b[0x4000..0x4048], image().code[..]);
+    assert!(b[0x4048..].iter().all(|&c| c == 0));
 }
 
 #[test]
