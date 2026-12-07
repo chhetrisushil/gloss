@@ -54,6 +54,10 @@ pub fn runners_for(
         None
     };
     found.extend(arm64.map(|r| (TargetName::Arm64Linux, r)));
+    // An arm64 Mac runs its own executables directly (B17): no variable, no skip line.
+    if os == "macos" && arch == "aarch64" {
+        found.push((TargetName::Arm64Macos, Vec::new()));
+    }
     found
 }
 
@@ -151,10 +155,11 @@ mod tests {
             vec![
                 (X86_64Linux, strs(&["orb", "-m", "gloss-amd64"])),
                 (Arm64Linux, strs(&["orb", "-m", "gloss-arm64"])),
+                (TargetName::Arm64Macos, vec![]),
             ]
         );
         let one = found(&[], "macos", "aarch64", &["gloss-amd64"]);
-        assert_eq!(one.len(), 1);
+        assert_eq!(one.len(), 2);
         assert_eq!(one[0].0, X86_64Linux);
     }
 
@@ -178,14 +183,18 @@ mod tests {
     }
 
     #[test]
-    fn macos_without_orb_on_the_path_has_no_runner_at_all() {
+    fn macos_without_orb_on_the_path_has_no_linux_runner() {
         let machines = || vec!["gloss-amd64".to_string(), "gloss-arm64".to_string()];
         let none = |_: &str| None;
-        assert_eq!(runners_for(&none, "macos", "aarch64", false, &machines), []);
+        let native = (TargetName::Arm64Macos, vec![]);
+        assert_eq!(
+            runners_for(&none, "macos", "aarch64", false, &machines),
+            std::slice::from_ref(&native)
+        );
         // a variable still gives its runner without `orb`
         let env = |n: &str| (n == ARM64_VARIABLE).then(|| "true".to_string());
         let got = runners_for(&env, "macos", "aarch64", false, &machines);
-        assert_eq!(got, vec![(Arm64Linux, strs(&["true"]))]);
+        assert_eq!(got, vec![(Arm64Linux, strs(&["true"])), native]);
     }
 
     #[test]
@@ -205,6 +214,28 @@ mod tests {
         use std::os::unix::ffi::OsStringExt;
         let bad = std::ffi::OsString::from_vec(vec![0x66, 0xff, 0x6f]);
         variable_text("GLOSS_RUNNER", Some(bad));
+    }
+
+    #[test]
+    fn an_arm64_mac_runs_its_own_executables_directly_after_the_linux_runners() {
+        use TargetName::Arm64Macos;
+        let got = found(&[], "macos", "aarch64", &["gloss-amd64", "gloss-arm64"]);
+        let targets: Vec<TargetName> = got.iter().map(|(t, _)| *t).collect();
+        assert_eq!(targets, [X86_64Linux, Arm64Linux, Arm64Macos]);
+        assert_eq!(got[2].1, Vec::<String>::new());
+        assert!(skip_lines(&got).is_empty());
+        // no Linux runner at all: macOS is still there, and no skip line is about it
+        let alone = found(&[], "macos", "aarch64", &[]);
+        assert_eq!(alone.last(), Some(&(Arm64Macos, vec![])));
+        assert!(skip_lines(&alone).iter().all(|l| !l.contains("macOS")));
+        for (os, arch) in [
+            ("macos", "x86_64"),
+            ("linux", "aarch64"),
+            ("linux", "x86_64"),
+        ] {
+            let got = found(&[(ARM64_VARIABLE, "true")], os, arch, &["gloss-arm64"]);
+            assert!(got.iter().all(|(t, _)| *t != Arm64Macos), "{os} {arch}");
+        }
     }
 
     #[test]

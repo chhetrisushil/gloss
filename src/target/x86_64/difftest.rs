@@ -2,7 +2,7 @@
 //! must give the same standard output, standard error and exit status. It needs a Linux
 //! runner and says so on standard error when there is none.
 //!
-//! Both targets share these modules, each case run on every runner there is. They live under
+//! Every target shares these modules, each case run on every runner there is. They live under
 //! `x86_64` because the difftest began as the x86-64 backend's and moving it would cost more
 //! lines than a milestone's branch allows; nothing here is x86-64 only.
 
@@ -34,6 +34,27 @@ fn real(target: TargetName, m: &Module, stdin: &[u8]) -> Option<Ran> {
 /// so the runs per target can be counted.
 fn ran_note(target: TargetName, what: &str) {
     eprintln!("difftest ran on {}: {what}", target.display());
+    RAN.with(|r| r.borrow_mut().push(target));
+}
+
+thread_local! {
+    /// The targets this test (one thread) has run something on, one entry per run.
+    static RAN: std::cell::RefCell<Vec<TargetName>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Fails when a runner is present for a target the test has not run anything on: a module that
+/// silently ran nothing must not pass. Says how many runs each target had.
+fn assert_ran_everywhere(module: &str) {
+    assert_ran_on(module, &targets());
+}
+
+/// `assert_ran_everywhere` for the given targets.
+fn assert_ran_on(module: &str, targets: &[TargetName]) {
+    for &target in targets {
+        let n = RAN.with(|r| r.borrow().iter().filter(|t| **t == target).count());
+        eprintln!("difftest {module}: {} ran {n} runs", target.display());
+        assert!(n > 0, "{module}: nothing ran on {}", target.display());
+    }
 }
 
 fn simulated(m: &Module, stdin: &[u8]) -> Ran {
@@ -95,6 +116,7 @@ fn value_cases_agree() {
     for target in targets() {
         agree(target, &value_module(calls::helpers(), &cases), &names, b"");
     }
+    assert_ran_everywhere("value cases");
 }
 
 /// A push moves the stack pointer by 8 bytes on x86-64 and 16 on arm64 (ruling P7). The real run
@@ -108,7 +130,7 @@ fn a_push_moves_the_stack_pointer_by_the_targets_stride() {
     let simulated = simulated(&m, b"");
     for target in targets() {
         let stride: i64 = match target {
-            TargetName::Arm64Linux => 16,
+            TargetName::Arm64Linux | TargetName::Arm64Macos => 16,
             _ => 8,
         };
         let Some(got) = real(target, &m, b"") else {
@@ -126,6 +148,7 @@ fn a_push_moves_the_stack_pointer_by_the_targets_stride() {
         }
         ran_note(target, "push stride");
     }
+    assert_ran_everywhere("push stride");
 }
 
 /// Writes the `words` words on top of the stack to standard output, one 8-byte write each, the
@@ -187,6 +210,7 @@ fn number_programs_agree() {
     for target in targets() {
         num::programs(&mut |name, m| agree_program(target, name, m, b""));
     }
+    assert_ran_everywhere("num");
 }
 
 #[test]
@@ -194,6 +218,7 @@ fn system_programs_agree() {
     for target in targets() {
         sys::programs(&mut |name, m, stdin| agree_program(target, name, m, stdin));
     }
+    assert_ran_everywhere("sys");
 }
 
 /// A child killed by a signal gives `256 + signal` (11, `SIGSEGV`); only the real run can say.
@@ -217,13 +242,21 @@ fn wait_decodes_a_signal() {
         );
         ran_note(target, "wait decodes a signal");
     }
+    assert_ran_everywhere("wait");
 }
 
 #[test]
 fn file_programs_agree() {
-    for target in targets() {
+    // The macOS shims do not yet refuse a path that leaves the folder (R17 lands next), so the
+    // files module leaves arm64 macOS out for now.
+    let visited: Vec<TargetName> = targets()
+        .into_iter()
+        .filter(|t| *t != TargetName::Arm64Macos)
+        .collect();
+    for &target in &visited {
         files::programs(target);
     }
+    assert_ran_on("files", &visited);
 }
 
 #[test]
@@ -336,4 +369,5 @@ fn the_runtime_entry_and_failure_paths_agree() {
     for target in targets() {
         agree_program(target, "runtime", &m, b"");
     }
+    assert_ran_everywhere("runtime");
 }
