@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::Ran;
 use crate::ir::Module;
-use crate::target::TargetName::{self, Arm64Linux, X86_64Linux};
+use crate::target::TargetName::{self, Arm64Linux, Arm64Macos, X86_64Linux};
 use crate::target::runners::{host_runners, skip_lines};
 
 pub const DEADLINE: Duration = Duration::from_secs(10);
@@ -27,7 +27,7 @@ pub fn targets() -> Vec<TargetName> {
     NOTE.call_once(|| {
         let _ = std::io::stderr().write_all(skip_note().as_bytes());
     });
-    [X86_64Linux, Arm64Linux]
+    [X86_64Linux, Arm64Linux, Arm64Macos]
         .into_iter()
         .filter(|t| runner(*t).is_some())
         .collect()

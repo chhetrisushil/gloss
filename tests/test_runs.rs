@@ -42,9 +42,20 @@ fn a_test_executable_reports_a_pass() {
 /// survives `execve`. A shell cannot do it here (busybox's `trap` leaves `SIGCHLD` alone).
 fn launcher(dir: &TempDir, target: TargetName) -> PathBuf {
     match target {
+        TargetName::Arm64Macos => macos_launcher(dir),
         TargetName::Arm64Linux => arm64_launcher(dir),
         _ => x86_64_launcher(dir),
     }
+}
+
+/// The macOS launcher (B18): a script, because macOS's `sh` makes `trap ""` leave `SIGCHLD`
+/// ignored across `exec` (checked with a C program that reads the old handler). It runs its
+/// first argument, as the Linux images do.
+fn macos_launcher(dir: &TempDir) -> PathBuf {
+    let path = dir.0.join("launcher");
+    std::fs::write(&path, "#!/bin/sh\ntrap \"\" CHLD\nexec \"$@\"\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }
 
 /// The arm64 launcher: the same steps as the x86-64 one, with the arguments in `x0`-`x3`.
@@ -211,7 +222,14 @@ fn the_launcher_really_ignores_sigchld_and_the_reset_undoes_it() {
             status_of(false, "control-plain"),
             status_of(true, "control-reset"),
         ) {
-            assert_eq!((plain, reset), ((-10i64 & 0xff) as i32, 0));
+            // On macOS an ignored `SIGCHLD` inherited across `exec` does not stop `waitpid`
+            // (only a `signal` call in the process itself does; checked with a C program), so
+            // the control has nothing to show there: both runs are 0.
+            let plain_status = match target {
+                TargetName::Arm64Macos => 0,
+                _ => (-10i64 & 0xff) as i32,
+            };
+            assert_eq!((plain, reset), (plain_status, 0));
         }
     });
 }
