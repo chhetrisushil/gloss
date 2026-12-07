@@ -33,6 +33,8 @@ pub mod lower;
 mod lower_tests;
 pub mod macos;
 #[cfg(test)]
+mod macos_entry_tests;
+#[cfg(test)]
 mod macos_file_tests;
 #[cfg(test)]
 mod macos_process_tests;

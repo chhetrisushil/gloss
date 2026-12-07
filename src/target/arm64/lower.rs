@@ -25,15 +25,17 @@ pub fn lower_function(f: &Function, params: &HashMap<String, u32>) -> Result<Vec
     lower_function_for(Os::Linux, f, params)
 }
 
-/// Lowers one function for `os`. The two differ only in the system primitives so far; the
-/// entry code of `_start` is the Linux one for both until the macOS entry exists.
+/// Lowers one function for `os`. The two differ in the system primitives and in the entry code
+/// of `_start` (B12).
 pub fn lower_function_for(
     os: Os,
     f: &Function,
     params: &HashMap<String, u32>,
 ) -> Result<Vec<A>, String> {
     let mut out = vec![A::Label(f.name.clone())];
-    if f.name == "_start" {
+    if f.name == "_start" && os == Os::Macos {
+        macos::entry(&mut out);
+    } else if f.name == "_start" {
         // The kernel enters `_start` with `sp` at `argc`; keep it for the stack limit (P12).
         out.push(A::MovSp(R::X(9), R::Sp));
         address(R::X(10), Sym::Global(Global::EntrySp), &mut out);
