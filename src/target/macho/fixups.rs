@@ -16,7 +16,7 @@ pub enum FixupKind {
     Bind(u32),
 }
 
-/// A fixup at a byte offset from the start of the segment, 4-aligned.
+/// A fixup at a byte offset from the start of the segment, 8-aligned (a pointer never straddles pages).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fixup {
     pub at: u64,
@@ -38,7 +38,7 @@ pub struct Chains {
 /// counts 4-byte strides.
 pub fn chains(fixups: &[Fixup], imports: usize, seg_size: u64) -> Result<Chains, String> {
     for f in fixups {
-        if f.at % 4 != 0 || f.at + 8 > seg_size {
+        if f.at % 8 != 0 || f.at + 8 > seg_size {
             return Err(format!("a fixup at {:#x} is misplaced", f.at));
         }
     }
@@ -76,7 +76,7 @@ const IMPORT_FORMAT: u32 = 1;
 const HEADER_SIZE: usize = 32;
 
 /// The blob of `LC_DYLD_CHAINED_FIXUPS` for `__LINKEDIT`, padded to 8: the header, the
-/// starts of segment `seg_index` (file offset `seg_offset`) of `seg_count`, the imports and
+/// starts of segment `seg_index` (memory offset `seg_offset` from the image) of `seg_count`, the imports and
 /// their names. Every other segment's start offset is 0, as ld writes.
 pub fn encode(
     chains: &Chains,
@@ -97,8 +97,8 @@ pub fn encode(
     // `dyld_chained_starts_in_image` (the count, an offset per segment), then the one
     // `dyld_chained_starts_in_segment` (22 bytes and a `u16` per page).
     let image_size = 4 + 4 * seg_count;
-    let seg_size = (22 + 2 * chains.starts.len()).next_multiple_of(4);
-    let imports_offset = HEADER_SIZE + image_size + seg_size;
+    let seg_size = 22 + 2 * chains.starts.len();
+    let imports_offset = HEADER_SIZE + image_size + seg_size.next_multiple_of(4);
     let symbols_offset = imports_offset + 4 * imports.len();
     let mut b = vec![];
     let header = [0, HEADER_SIZE, imports_offset, symbols_offset];

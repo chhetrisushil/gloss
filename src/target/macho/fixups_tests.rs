@@ -133,12 +133,13 @@ fn rodata_that_crosses_a_page_has_two_chain_starts() {
 fn misplaced_fixups_are_refused() {
     let one = |f: Fixup| chains(&[f], 3, 0x4000);
     assert!(one(bind(2, 0)).is_err(), "unaligned");
+    assert!(one(bind(4, 0)).is_err(), "not 8-aligned");
     assert!(one(bind(0x3ffc, 0)).is_err(), "past the end");
     assert!(one(bind(0, 3)).is_err(), "no such import");
     assert!(one(rebase(0, 1 << 36)).is_err(), "target too wide");
     let both = |a: Fixup, b: Fixup| chains(&[a, b], 3, 0x4000);
     assert!(both(bind(8, 0), bind(0, 1)).is_err(), "out of order");
-    assert!(both(bind(0, 0), bind(4, 1)).is_err(), "overlap");
+    assert!(both(bind(0, 0), bind(0, 1)).is_err(), "same place");
 }
 
 #[test]
@@ -154,9 +155,9 @@ fn the_blob_has_ld_s_header_starts_imports_and_nul_separated_names() {
     let starts = starts as usize;
     let offsets: Vec<u32> = (0..6).map(|i| u32_at(&b, starts + 4 * i)).collect();
     assert_eq!(offsets, [5, 0, 0, 24, 0, 0]);
-    // size 28 (22 + 2 pages, padded to 4), page size 0x4000, format 6, the file offset, 2 pages.
+    // size 26 (22 + 2 pages, unpadded, as ld), page size 0x4000, format 6, the offset, 2 pages.
     let s = starts + 24;
-    assert_eq!(u32_at(&b, s), 28);
+    assert_eq!(u32_at(&b, s), 26);
     assert_eq!((u16_at(&b, s + 4), u16_at(&b, s + 6)), (0x4000, 6));
     assert_eq!(u32_at(&b, s + 8), 0x8000);
     assert_eq!((u16_at(&b, s + 20), u16_at(&b, s + 22)), (2, 0));

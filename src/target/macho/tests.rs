@@ -254,6 +254,88 @@ fn rodata_pointers_become_rebases_after_the_binds_in_one_chain() {
     assert!(write(&below).is_err(), "a zero word is below __TEXT");
     below.pointers = vec![0x2c];
     assert!(write(&below).is_err(), "a word past the rodata");
+    // The image's data ends at 0x1_0001_0000 (the __DATA page after 0x1_0000_c000).
+    below.pointers = vec![0];
+    below.rodata[..8].copy_from_slice(&0x1_0001_0000u64.to_le_bytes());
+    assert!(write(&below).is_err(), "a target past the image");
+}
+
+type Pairs = Vec<(u64, u64)>;
+
+/// Decodes the fixups of an image from its bytes alone: `LC_DYLD_CHAINED_FIXUPS`, the starts
+/// in the blob, then each chain through the words in the file. Returns the binds as
+/// (offset in `__DATA_CONST`, ordinal) and the rebases as (offset, target).
+fn decode_fixups(b: &[u8]) -> (Pairs, Pairs) {
+    let cmd = commands(b)
+        .into_iter()
+        .find(|c| c.0 == 0x8000_0034)
+        .unwrap()
+        .1;
+    let (data, size) = (u32_at(b, cmd + 8) as usize, u32_at(b, cmd + 12) as usize);
+    let blob = &b[data..data + size];
+    let starts = u32_at(blob, 4) as usize;
+    let segs = segments(b);
+    assert_eq!(u32_at(blob, starts) as usize, segs.len());
+    let (mut binds, mut rebases) = (vec![], vec![]);
+    for (i, seg) in segs.iter().enumerate() {
+        let rel = u32_at(blob, starts + 4 + 4 * i) as usize;
+        if rel == 0 {
+            continue;
+        }
+        assert_eq!(seg.0, "__DATA_CONST");
+        let s = starts + rel;
+        let page_size = u16::from_le_bytes([blob[s + 4], blob[s + 5]]) as usize;
+        assert_eq!((page_size, blob[s + 6]), (0x4000, 6));
+        // segment_offset: the segment's offset in memory from the start of the image.
+        assert_eq!(u64_at(blob, s + 8), seg.1[0] - 0x1_0000_0000);
+        let pages = u16::from_le_bytes([blob[s + 20], blob[s + 21]]) as usize;
+        assert_eq!(pages as u64, seg.1[1] / 0x4000);
+        for page in 0..pages {
+            let start = u16::from_le_bytes([blob[s + 22 + 2 * page], blob[s + 23 + 2 * page]]);
+            if start == 0xffff {
+                continue;
+            }
+            let mut off = page * page_size + start as usize;
+            loop {
+                let w = u64_at(b, seg.1[2] as usize + off);
+                if w >> 63 == 1 {
+                    binds.push((off as u64, w & 0xff_ffff));
+                } else {
+                    rebases.push((off as u64, w & ((1 << 36) - 1)));
+                }
+                let next = (w >> 51 & 0xfff) as usize;
+                if next == 0 {
+                    break;
+                }
+                off += 4 * next;
+            }
+        }
+    }
+    (binds, rebases)
+}
+
+#[test]
+fn the_fixups_decode_from_the_written_file_across_two_pages() {
+    // 0x4100 bytes of rodata after 144 bytes of got: __DATA_CONST has two pages, and the
+    // pointers (rodata offsets) sit on both sides of the page boundary at segment offset 0x4000.
+    let offsets = [0usize, 0x10, 0x3f60, 0x3f68, 0x3f70, 0x4000];
+    let mut img = Image {
+        rodata: vec![0; 0x4100],
+        pointers: offsets.to_vec(),
+        ..image()
+    };
+    let mut want = vec![];
+    for (k, &at) in offsets.iter().enumerate() {
+        let target = 0x4000 + 8 * k as u64;
+        img.rodata[at..at + 8].copy_from_slice(&(0x1_0000_0000 + target).to_le_bytes());
+        want.push((144 + at as u64, target));
+    }
+    let b = write(&img).unwrap();
+    let (binds, rebases) = decode_fixups(&b);
+    assert_eq!(binds, (0..18).map(|i| (8 * i, i)).collect::<Vec<_>>());
+    assert_eq!(rebases, want);
+    // Pages 0 and 1 both hold rebases (segment offsets 0x3ff8 and 0x4000).
+    assert!(want.iter().any(|w| w.0 >= 0x4000) && want.iter().any(|w| w.0 < 0x4000));
 }
 
 #[test]

@@ -276,15 +276,16 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
         let target = u64::from_le_bytes(word.try_into().unwrap());
         let target = target
             .checked_sub(BASE)
-            .ok_or("a pointer lies below __TEXT")?;
+            .filter(|&t| BASE + t < l.data_address + data_vm)
+            .ok_or("a pointer lies outside the image")?;
         fixups.push(Fixup {
             at: p.got_size + at as u64,
             kind: FixupKind::Rebase(target),
         });
     }
     let chained = fixups::chains(&fixups, img.imports.len(), p.const_seg_size)?;
-    // `__DATA_CONST` is segment 2 of 5; the blob names it by its file offset.
-    let blob = fixups::encode(&chained, 5, 2, p.text_size, img.imports);
+    // `__DATA_CONST` is segment 2 of 5; the blob names it by its memory offset from the image.
+    let blob = fixups::encode(&chained, 5, 2, l.got_address - BASE, img.imports);
     let section = |name, addr, size: usize, offset, flags| Section {
         name,
         addr,
