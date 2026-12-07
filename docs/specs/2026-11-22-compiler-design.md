@@ -1,7 +1,7 @@
 # Gloss v0 compiler - design spec
 
 - **Date:** 2026-11-22
-- **Status:** built (milestones 1 to 11a, section 6); milestone 11b, arm64 macOS, designed (section 4.15)
+- **Status:** built (milestones 1 to 11b, section 6)
 - **Context:** Implements the language defined in `spec/v0.md` (the *language spec*). This document decides *how* the compiler is built. Where the two disagree about the language, the language spec wins. Where they disagree about the implementation, this document wins.
 - **Plans:** `docs/plans/2026-11-22-compiler-m1-front-end.md` (milestone 1). Milestone 2: `docs/plans/2026-11-23-compiler-m2-codegen.md`. Milestone 3: `docs/plans/2026-11-24-compiler-m3-tables-files.md`. Milestone 4: `docs/plans/2026-11-24-compiler-m4-tests.md`. Later milestones get their own plans.
 
@@ -1340,4 +1340,63 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-12-06-compiler-m10b-multi
 **Reviews.** Every task had a review; the encoder (tasks 4, 5), the number helpers (8), the Linux primitives (9) and the program and ELF (10) had an Opus first review. Rulings R1–R6 are in the ledger. 18 deferred minors were fixed in one wave. The final review (Opus, whole milestone) found two Important issues (arm64 Explain input addresses used an 8-byte stride; this record) and eight Minors (far branches, non-x86/arm64 Linux hosts, an unrun `DefaultChildSignal`, design wording, listing duplication, stale docs, a panic text); all were fixed and re-reviewed. The full suite also ran natively on arm64 Linux (Rust 1.91 in the `gloss-arm64` machine) before the PR.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-12-06-compiler-m11a-arm64-linux/progress.md`.
+
+### Milestone 11b (the arm64 macOS target), finished 2026-12-07
+
+**What shipped:**
+- **Target (D99, D100).** `--target arm64-macos` builds, tests, traces and explains. On an arm64 Mac it is the default, and `gloss test` and `gloss trace` run there natively. A host that runs no target refuses with `gloss test runs tests on Linux or arm64 macOS only` or `gloss trace runs programs on Linux or arm64 macOS only`. Explain's header reads `Explain NAME for arm64 macOS (calls libSystem)`.
+- **One CPU, two operating systems (D101).** The arm64 lowering, encoder, helpers, relaxation and assembler are shared. `arm64::lower` takes an `Os`. `arm64::macos` holds one shim per primitive, `arm64::macos_program` builds the executable through the Linux path's `assemble_with`, and a macOS-only helper (`arm64.path_escapes`) joins the helpers for macOS only.
+- **libSystem calls (D103).** Each call is `adrp x16, got_NAME` / `ldr x16, [x16, got_NAME]` / `blr x16`, listed with `; libSystem NAME`, and `b` is kept in `x19` across it.
+  - Variadic arguments (`openat`'s mode) go on the stack.
+  - `int` results are sign-extended.
+  - `-1` becomes `-errno` from `__error()`, with `ELOOP` 62 mapped to 40.
+  - `CWD` becomes `AT_FDCWD`.
+  - The wait status is decoded as on Linux, with the four differing fatal signal numbers mapped.
+- **Files (D104).** Every open uses `O_NOFOLLOW_ANY`. `Sync` is `F_FULLFSYNC`, falling back to `fsync`.
+- **The executable (D103, D105).** `src/target/macho.rs`:
+  - segments: `__PAGEZERO`, `__TEXT` (code at 0x4000), `__DATA_CONST` (`__got`, then the read-only data), `__DATA` (`__bss`) and `__LINKEDIT`;
+  - 14 load commands including `LC_BUILD_VERSION` for macOS 12;
+  - a UUID from SHA-256 of the image;
+  - chained fixups in `DYLD_CHAINED_PTR_64_OFFSET`, with binds for the 19 imports and rebases for every absolute word in the read-only data;
+  - an ad-hoc, linker-signed code signature from `src/target/sign.rs`, using `src/target/sha256.rs`, an in-tree SHA-256 checked against the NIST vectors and `shasum`.
+
+  The same program always gives the same bytes.
+- **Stack limit (D106).** The macOS entry builds a Linux-shaped `argc`/argv block for `EntrySp`. `stack_init` is swapped for `stack_init_from_top`, which takes the top from the new `Prim::StackTop` (`pthread_get_stackaddr_np`) and applies the same limit rule.
+- **Running (D107).**
+  - `runners_for` adds arm64 macOS, run directly on an arm64 Mac.
+  - Every run suite, the trace, test and multi-file cases, the examples and the difftest (irsim against the real run) run on all three targets against the same goldens.
+  - `GLOSS_MACHO=1` runs `codesign -v --strict`, `otool -l` and `dyld_info -fixups` checks, including the exact bound names.
+  - CI gained a `test-macos` job on `macos-15`.
+  - Four `.arm64-macos.explain` goldens.
+  - `#[test]` functions in `src/` grew from 2130 to 2221 and in `tests/` from 399 to 406.
+  - Every x86-64 and arm64 Linux executable, listing and golden is unchanged: the final review rebuilt 217 programs at both commits, giving 410 executables and 434 listings, all byte-identical.
+
+**Pull requests.** Plan PR #678. The milestone is one PR of 64 commits, each made on its own branch of at most 200 changed lines and 10 files, rebase-merged.
+
+**Deviations from D99 to D108, section 4.15 and the plan** (plan rulings B1–B20, ledger rulings R1–R22):
+1. **D103's "binds only" (B14).** The read-only data's descriptors hold absolute addresses and arm64 macOS always slides executables, so the fixups also carry rebases.
+2. **The runtime gained a macOS-only `stack_init` and `Prim::StackTop` (B11, B12).** The Linux backends refuse `StackTop`, and no Linux byte changed.
+3. **`Probe` (R1, R12; D104's fallback).**
+   - `O_EVTONLY` fails on a mode-000 file (EACCES), so a probe is `fstatat(…, AT_SYMLINK_NOFOLLOW_ANY)`. A final symbolic link is refused by its mode, since that flag does not refuse the last component.
+   - The probe returns the pseudo-descriptor `0x1_8000_0000 + mode`. `Mode` and `Close` recognise it.
+   - `fstatat` is the 19th import.
+4. **The signature (R2, R7; D105).** It follows `ld`'s linker-signed form: one CodeDirectory, no special slots and no requirements blob. `execSegLimit` is `__TEXT`'s file size.
+5. **`__got` is `S_REGULAR` (R8).** As `S_NON_LAZY_SYMBOL_POINTERS` with no indirect symbol table, dyld refuses the image.
+6. **`..` and absolute paths (R17, R20).** macOS has no `openat2`, and whether macOS 12 knows `O_RESOLVE_BENEATH` is unknown. So the shims refuse a path starting with `/` or having a `..` component with `ESCAPES`, before every `openat`, `fstatat` and both `renameat` names. This is stricter than Linux, which accepts a `..` that stays beneath the folder. Both differences are unreachable from Gloss source, because the checker refuses such names.
+7. **SIGCHLD (R18).** An ignored `SIGCHLD` inherited across `exec` does not make macOS reap children, so on macOS the launcher control expects a plain wait to succeed.
+8. **SIGEMT (R14).** It passes through as 7, which a Linux reader names SIGBUS. Linux has no SIGEMT, and arm64 macOS does not raise it.
+9. **`test` and `trace` with `--target arm64-macos` ran on an arm64 Mac from task 12, before the default moved (R15).**
+
+**Known limits:**
+- Only macOS 27 was run locally. CI's `macos-15` is the second data point, and macOS 12 to 14 are untested (minimum version, `O_NOFOLLOW_ANY` and signature acceptance taken from the headers and `ld`).
+- The five memory-limit run cases cannot run on macOS, which enforces neither `ulimit -v` nor `-d`, so failure 10 on memory exhaustion is unexercised there.
+- A Mac still needs a Linux machine to run Linux executables.
+
+**Reviews.**
+- The Mach-O writer, fixups, signature, the three shim tasks, the first run and the path check each had an Opus first review. Most ran native harnesses on this Mac.
+- Those reviews found the dyld refusal of an indirect `__got` (R8), the unchecked `..` paths (R17) and a probe descriptor that aliased real ones (R12). All were fixed.
+- 19 deferred minors were fixed in one wave.
+- The final review (Opus, whole milestone) found one Important (§12 described every executable as a static ELF) and nine Minors, all fixed.
+
+The milestone ledger is kept in `~/.gloss/ledgers/2026-12-07-compiler-m11b-arm64-macos/progress.md`.
 
