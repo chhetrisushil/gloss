@@ -579,7 +579,7 @@ fn the_macos_switch_lowers_a_system_primitive_with_the_macos_stub() {
 }
 
 #[test]
-fn the_macos_imports_are_the_eighteen_of_b5_in_order() {
+fn the_macos_imports_are_the_eighteen_of_b5_in_order_then_fstatat() {
     // The writer adds the leading `_`: `_exit` is libSystem's `__exit`.
     let want = [
         "write",
@@ -600,6 +600,8 @@ fn the_macos_imports_are_the_eighteen_of_b5_in_order() {
         "__error",
         "pthread_self",
         "pthread_get_stackaddr_np",
+        // R1: appended, so no slot above moves.
+        "fstatat",
     ];
     assert_eq!(macos::IMPORTS, want);
 }

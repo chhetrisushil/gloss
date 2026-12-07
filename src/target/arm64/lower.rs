@@ -3,7 +3,9 @@
 //! `a` is `x0` and `b` is `x1`. Slot `k` is `[x29, #-8k]`; the frame has one more word, below
 //! the last slot, where `Enter` saves `b` and `Return` restores it, so `b` survives every call.
 //! Scratch registers (`x9`-`x17`) live only inside one instruction; `x16` holds an address or
-//! immediate that does not fit an instruction's own field. `x18` is never used.
+//! immediate that does not fit an instruction's own field. `x18` is never used. On macOS a
+//! `System` also saves `b` in `x19` and, through `blr`, clobbers `x0`-`x17` and `x30`; that is
+//! safe because `Enter` saves `x30` and nothing else lives in a register across an instruction.
 
 use std::collections::HashMap;
 
