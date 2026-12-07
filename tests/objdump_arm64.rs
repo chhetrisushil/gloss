@@ -27,7 +27,7 @@ const REFUSALS: [(&str, usize); 5] = [
     ("load pair repeats a register", 35),
     ("writeback base is a transfer register", 140),
     ("offset out of range", 72),
-    ("xzr or sp misuse", 400),
+    ("xzr or sp misuse", 454),
 ];
 
 fn assert_refusals_pinned(refused: &[(gloss::target::arm64::inst::A, String)]) {
@@ -42,7 +42,7 @@ fn assert_refusals_pinned(refused: &[(gloss::target::arm64::inst::A, String)]) {
         })
         .collect();
     assert_eq!(got, REFUSALS.to_vec(), "refusals by kind");
-    assert_eq!(refused.len(), 659, "all refusals");
+    assert_eq!(refused.len(), 713, "all refusals");
 }
 
 #[test]
