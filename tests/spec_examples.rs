@@ -1301,6 +1301,16 @@ fn the_spec_quotes_the_target_messages() {
             cli,
         ),
         (
+            "`gloss test runs tests on Linux or arm64 macOS only`",
+            "gloss {command} runs {what} on Linux or arm64 macOS only",
+            cli,
+        ),
+        (
+            "`gloss trace runs programs on Linux or arm64 macOS only`",
+            "gloss {command} runs {what} on Linux or arm64 macOS only",
+            cli,
+        ),
+        (
             "`--target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)`",
             "--target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)",
             cli,
@@ -1312,6 +1322,20 @@ fn the_spec_quotes_the_target_messages() {
             "the code no longer says {in_code:?}"
         );
     }
+    // The macOS target's row, borrowed-code declaration and file rules (M11b).
+    for text in [
+        "| `arm64-macos` | arm64 macOS 12 or later | Mach-O calling libSystem (declared borrowed code, rule 6), ad-hoc signed |",
+        "`O_NOFOLLOW_ANY`",
+        "`gloss test` and `gloss trace` run `arm64-macos` programs natively",
+    ] {
+        assert!(SPEC.contains(text), "the spec lacks {text:?}");
+    }
+    assert!(!SPEC.contains("on Linux only"), "an old refusal is quoted");
+    assert!(!SPEC.contains("is refused for now"));
+    assert!(
+        include_str!("../README.md")
+            .contains("`gloss test runs tests on Linux or arm64 macOS only`")
+    );
     // The machine names in the quoted refusals and the explain header are the real display names.
     use gloss::target::TargetName;
     assert_eq!(TargetName::Arm64Linux.display(), "arm64 Linux");
