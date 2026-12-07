@@ -299,6 +299,8 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     let blob = fixups::encode(&chained, 5, 2, l.got_address - BASE, &names);
     // The signature starts 16-aligned after the blob; `__LINKEDIT` runs to its end.
     let sig_off = (linkedit_off + blob.len() as u64).next_multiple_of(16);
+    // Every 32-bit file offset and size below is at most the end of the file.
+    sign::check_fits(sig_off as usize)?;
     let sig_size = sign::size(sig_off as usize) as u64;
     let linkedit_size = sig_off + sig_size - linkedit_off;
     let section = |name, addr, size: usize, offset, flags| Section {

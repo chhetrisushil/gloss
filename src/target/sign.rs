@@ -38,8 +38,21 @@ pub fn size(code_limit: usize) -> usize {
     (SUPERBLOB_LEN + directory_len(code_limit)).next_multiple_of(8)
 }
 
-/// The signature of `image[..image.len()]`, which is everything before the signature: one
-/// code slot for each 4 KiB page. `text_file_size` is the file size of `__TEXT`.
+/// Whether a file whose first `code_limit` bytes are signed, and that ends with the signature,
+/// still fits the 32-bit offsets and sizes of the Mach-O commands and of the signature.
+pub fn check_fits(code_limit: usize) -> Result<(), String> {
+    let end = code_limit as u64 + size(code_limit) as u64;
+    if end > u64::from(u32::MAX) {
+        return Err(format!(
+            "the executable would be {end} bytes, more than the 4 GiB a Mach-O file offset holds"
+        ));
+    }
+    Ok(())
+}
+
+/// The signature of `image`, which is every byte of the file before the signature's own file
+/// offset: one code slot for each 4 KiB page. The image must pass `check_fits`, so every
+/// 32-bit field below holds its value. `text_file_size` is the file size of `__TEXT`.
 pub fn signature(image: &[u8], text_file_size: u64) -> Vec<u8> {
     let code_limit = image.len();
     let cd_len = directory_len(code_limit);

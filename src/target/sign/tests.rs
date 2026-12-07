@@ -137,6 +137,17 @@ fn a_change_before_the_limit_changes_the_matching_slot_only() {
 }
 
 #[test]
+fn a_file_the_u32_fields_cannot_describe_is_refused_without_building_it() {
+    // `size` is pure, so the end of a 4 GiB file is known without making one.
+    // Signed bytes just under 4 GiB leave no room for the signature that follows them.
+    let err = check_fits(0xffff_f000).unwrap_err();
+    assert!(err.contains("4 GiB"), "{err}");
+    assert!(check_fits(u32::MAX as usize).is_err());
+    assert!(check_fits(0xf000_0000).is_ok());
+    assert!(check_fits(0x1_0000).is_ok());
+}
+
+#[test]
 fn signature_of_a_short_image_has_one_short_slot() {
     let image = [9u8; 100];
     let s = signature(&image, 0x4000);

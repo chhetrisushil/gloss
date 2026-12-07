@@ -224,11 +224,17 @@ fn uuid(b: &[u8]) -> ([u8; 16], usize) {
 fn the_uuid_hashes_the_image_with_the_uuid_zeroed() {
     let mut b = write(&image()).unwrap();
     let (id, at) = uuid(&b);
+    // The file size of `__TEXT`, read from its segment command, is what the signature records.
+    let text_file_size = segments(&b)
+        .into_iter()
+        .find(|s| s.0 == "__TEXT")
+        .map(|s| s.1[3])
+        .unwrap();
     b[at..at + 16].fill(0);
     // The image the UUID hashed was signed with the zeroed UUID: sign it again that way.
     let off = u32_at(&b, commands(&b).last().unwrap().1 + 8) as usize;
     b.truncate(off);
-    let signature = sign::signature(&b, 0x8000);
+    let signature = sign::signature(&b, text_file_size);
     b.extend_from_slice(&signature);
     let sha = sha256::digest(&b);
     // The first 16 bytes of the hash, with the version nibble 4 and the variant bits 10.
