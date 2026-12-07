@@ -64,9 +64,9 @@ impl Plan {
     }
 }
 
-/// The addresses of the pieces of an image with these sizes. The zeroed data (`data_size`
-/// bytes) starts a page after the read-only data and takes no room in the file.
-pub fn layout(code_len: usize, rodata_len: usize, imports: usize, _data_size: usize) -> Layout {
+/// The addresses of the pieces of an image with these sizes. The zeroed data starts a page
+/// after the read-only data and takes no room in the file, so its size does not matter here.
+pub fn layout(code_len: usize, rodata_len: usize, imports: usize) -> Layout {
     plan(code_len, rodata_len, imports).layout()
 }
 
@@ -252,6 +252,19 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     build(img, uuid)
 }
 
+/// Pads the header and load commands to the first page, where the code starts; an error if
+/// the commands do not fit (a `resize` would cut them short).
+fn pad_header(bytes: &mut Vec<u8>) -> Result<(), String> {
+    if bytes.len() > PAGE as usize {
+        return Err(format!(
+            "the load commands take {} bytes, more than the {PAGE} bytes before the code",
+            bytes.len()
+        ));
+    }
+    bytes.resize(PAGE as usize, 0);
+    Ok(())
+}
+
 fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     if img.entry >= img.code.len() {
         return Err("the entry lies outside the code".into());
@@ -384,7 +397,7 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     o.u32(FLAGS);
     o.u32(0); // reserved
     o.0.extend(cmds.0);
-    o.0.resize(PAGE as usize, 0);
+    pad_header(&mut o.0)?;
     o.0.extend_from_slice(&img.code);
     o.0.resize(konst_off as usize, 0); // the code's padding, then the zeroed got
     o.0.extend_from_slice(&img.rodata);

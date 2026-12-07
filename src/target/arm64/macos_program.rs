@@ -52,7 +52,7 @@ pub(super) fn build(m: &Module) -> Result<Built, String> {
     let (globals, data_size) = data_layout(m);
     // The length of the rodata does not depend on where it is loaded.
     let rodata_len = rodata(m, 0).bytes.len();
-    let layout = macho::layout(code_len, rodata_len, IMPORTS.len(), data_size);
+    let layout = macho::layout(code_len, rodata_len, IMPORTS.len());
     let rodata = rodata(m, layout.rodata_address);
     Ok(Built {
         code,
