@@ -313,9 +313,11 @@ fn arm64_macos_builds() {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn rebuilding_to_the_same_path_runs_the_new_program() {
+    use std::os::unix::fs::MetadataExt;
     use std::os::unix::process::ExitStatusExt;
     let p = temp_file("rebuild", "feature start\n  show \"one\"\n");
     let exe = p.with_extension("");
+    let inode = || std::fs::metadata(&exe).unwrap().ino();
     let run = |want: &str| {
         let (code, out, err) = gloss(&["build", p.to_str().unwrap(), "--target", "arm64-macos"]);
         assert_eq!((code, err.as_str()), (0, ""), "{out}");
@@ -325,8 +327,12 @@ fn rebuilding_to_the_same_path_runs_the_new_program() {
         assert_eq!(String::from_utf8(ran.stdout).unwrap(), want);
     };
     run("one\n");
+    let first = inode();
     std::fs::write(&p.0, "feature start\n  show \"two, changed\"\n").unwrap();
     run("two, changed\n");
+    // The kill is OS-version dependent and cannot be seen here, so pin the cause: the rebuild
+    // is a new file renamed over the old path, never a write into the old file.
+    assert_ne!(inode(), first, "the rebuild wrote into the old executable");
 }
 
 #[test]
@@ -396,11 +402,14 @@ fn explain_names_the_target() {
     let host = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         "arm64 Linux"
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "arm64 macOS"
+        "arm64 macOS (calls libSystem)"
     } else {
         "x86-64 Linux"
     };
-    assert!(default.starts_with(&format!("Explain named.gloss for {host}")));
+    assert!(
+        default.starts_with(&format!("Explain named.gloss for {host}\n")),
+        "{default}"
+    );
     let (_, explicit, _) = gloss(&["explain", p.to_str().unwrap(), "--target", "x86-64-linux"]);
     assert!(explicit.starts_with("Explain named.gloss for x86-64 Linux\n"));
     // the target's flag decides the header and how the slots are written, on every host
@@ -1992,5 +2001,46 @@ fn test_and_trace_refuse_by_host_and_default() {
         );
         assert_eq!(x86.2, only("x86-64 Linux", command));
         assert!(!p.with_extension("trace").exists());
+    }
+}
+
+/// The real binary on the real host, on every host: asked for a target this machine does not
+/// run, `test` and `trace` refuse with status 3 before writing anything. This is the
+/// CI-reachable check of the path through `std::env::consts`; the `*_refuses_off_linux` tests
+/// compile in only on a host that runs nothing, which no CI host is.
+#[test]
+fn the_real_host_refuses_a_target_it_does_not_run() {
+    use gloss::target::TargetName;
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let other = [
+        TargetName::X86_64Linux,
+        TargetName::Arm64Linux,
+        TargetName::Arm64Macos,
+    ]
+    .into_iter()
+    .find(|t| !gloss::testrun::host_runs(os, arch, *t))
+    .expect("no machine runs all three targets");
+    let runs_something = [
+        TargetName::X86_64Linux,
+        TargetName::Arm64Linux,
+        TargetName::Arm64Macos,
+    ]
+    .into_iter()
+    .any(|t| gloss::testrun::host_runs(os, arch, t));
+    let tested = "feature start\n  show 1\n\ntest \"t\"\n  expect 1 is 1\n";
+    let p = temp_file("realhostrefuse", tested);
+    for (command, what) in [("test", "tests"), ("trace", "programs")] {
+        let (code, out, err) = gloss(&[command, p.to_str().unwrap(), "--target", other.flag()]);
+        let want = if runs_something {
+            format!(
+                "gloss {command} runs programs for this machine only ({})\n",
+                TargetName::host_for(os, arch).display()
+            )
+        } else {
+            refusal_of_a_host_that_runs_nothing(command, what)
+        };
+        assert_eq!((code, out.as_str(), err), (3, "", want), "{command}");
+        assert!(!p.with_extension("trace").exists());
+        assert!(!p.with_extension("").exists(), "nothing is built");
     }
 }
