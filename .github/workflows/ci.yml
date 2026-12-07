@@ -1,5 +1,8 @@
 # Arm and standard runners cost no minutes for this public repository. The test-arm64 job
 # runs the arm64 suites natively on every ready PR; fmt and clippy stay on the x86-64 job.
+# The test-macos job exists so arm64 macOS runs natively on every ready PR too: macOS runners
+# are free for this public repository. The Linux-target suites have no runner on that machine
+# and print their skip lines; GLOSS_MACHO=1 turns on the checks against Apple's tools.
 name: ci
 on:
   pull_request:
@@ -28,3 +31,16 @@ jobs:
           node-version: 22
       - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt
       - run: cargo test
+  test-macos:
+    if: github.event.pull_request.draft == false
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt
+      - env:
+          GLOSS_MACHO: "1"
+        run: cargo test
