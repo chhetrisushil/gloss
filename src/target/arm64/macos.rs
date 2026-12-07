@@ -4,7 +4,7 @@
 
 use super::inst::{A, Cc, R};
 use super::linux::imm;
-use crate::ir::{OpenMode, Prim};
+use crate::ir::{Global, OpenMode, Prim};
 use crate::target::Sym;
 
 /// The `libSystem` functions every executable binds, in the order of the `__got` slots. The
@@ -105,6 +105,50 @@ pub fn errno(unique: &str, out: &mut Vec<A>) {
 
 fn pop(n: u8, out: &mut Vec<A>) {
     out.push(A::LdrPost(x(n), R::Sp, 16));
+}
+
+/// The entry code of `_start` (B12). dyld calls it as `main(argc, argv, ..)`: `x0` = argc, `x1` =
+/// argv. It reserves `16 * ceil((argc + 4) / 2)` bytes below `sp` and builds the Linux-shaped
+/// block there: argc, the argc argv pointers, argv's NULL, a NULL ending envp and a 0
+/// `AT_NULL`. The block's address, which is also the new `sp`, goes to `EntrySp`.
+pub fn entry(out: &mut Vec<A>) {
+    let (copy, done) = ("_start_args".to_string(), "_start_args_done".to_string());
+    out.extend([
+        // x9 = (8 * (argc + 4) + 15) & -16
+        A::AddI(x(9), x(0), 4),
+        A::Lsl(x(9), x(9), 3),
+        A::AddI(x(9), x(9), 15),
+        A::MovN(x(10), 15, 0),
+        A::And(x(9), x(9), x(10)),
+        // x11 = the block, and `sp`.
+        A::MovSp(x(11), R::Sp),
+        A::Sub(x(11), x(11), x(9)),
+        A::MovSp(R::Sp, x(11)),
+        A::Str(x(0), x(11), 0),
+        // Copy argc pointers from x13 to x12, counting down in x14.
+        A::AddI(x(12), x(11), 8),
+        A::MovR(x(13), x(1)),
+        A::MovR(x(14), x(0)),
+        A::Label(copy.clone()),
+        A::Cbz(x(14), done.clone()),
+        A::Ldr(x(15), x(13), 0),
+        A::Str(x(15), x(12), 0),
+        A::AddI(x(13), x(13), 8),
+        A::AddI(x(12), x(12), 8),
+        A::SubI(x(14), x(14), 1),
+        A::B(copy),
+        A::Label(done),
+        // argv's NULL, envp's NULL and `AT_NULL`.
+        A::Str(R::Xzr, x(12), 0),
+        A::Str(R::Xzr, x(12), 8),
+        A::Str(R::Xzr, x(12), 16),
+    ]);
+    let entry_sp = Sym::Global(Global::EntrySp);
+    out.extend([
+        A::Adrp(x(10), entry_sp.clone()),
+        A::AddLo(x(10), x(10), entry_sp),
+        A::Str(x(11), x(10), 0),
+    ]);
 }
 
 /// Appends the lowering of one primitive, as `linux::system` does. `x1` lives in `x19` (callee
