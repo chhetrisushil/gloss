@@ -65,7 +65,38 @@ pub fn errno(unique: &str, out: &mut Vec<A>) {
     ]);
 }
 
-/// Appends the lowering of one primitive, as `linux::system` does. Not written yet.
-pub fn system(prim: Prim, _unique: &str, _out: &mut Vec<A>) -> Result<(), String> {
-    Err(format!("{prim:?} is not yet lowered for arm64 macOS"))
+fn pop(n: u8, out: &mut Vec<A>) {
+    out.push(A::LdrPost(x(n), R::Sp, 16));
+}
+
+/// Appends the lowering of one primitive, as `linux::system` does. `x1` lives in `x19` (callee
+/// saved) across the calls. The rest are not written yet.
+pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> {
+    match prim {
+        Prim::Write => transfer("write", unique, out),
+        Prim::Read => transfer("read", unique, out),
+        Prim::Exit => {
+            pop(0, out);
+            call("_exit", out);
+        }
+        Prim::StackTop => {
+            out.push(A::MovR(x(19), x(1)));
+            call("pthread_self", out);
+            call("pthread_get_stackaddr_np", out);
+            out.push(A::MovR(x(1), x(19)));
+        }
+        _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
+    }
+    Ok(())
+}
+
+/// `write` or `read` (fd, buffer, length), which return `ssize_t`.
+fn transfer(name: &'static str, unique: &str, out: &mut Vec<A>) {
+    out.push(A::MovR(x(19), x(1)));
+    for r in [2, 1, 0] {
+        pop(r, out);
+    }
+    call(name, out);
+    errno(unique, out);
+    out.push(A::MovR(x(1), x(19)));
 }
