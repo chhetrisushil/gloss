@@ -8,7 +8,7 @@ const MIN_EXPLAIN_CASES: usize = 17;
 const MIN_ARM64_EXPLAIN: usize = 4;
 
 /// The cases with an `.arm64-macos.explain` golden; raised by every change that adds one.
-const MIN_MACOS_EXPLAIN: usize = 2;
+const MIN_MACOS_EXPLAIN: usize = 3;
 
 /// The program `<stem>.gloss` that the golden `<stem>.arm64-linux.explain` (or
 /// `.arm64-macos.explain`) belongs to.
