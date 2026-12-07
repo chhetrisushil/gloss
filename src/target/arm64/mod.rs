@@ -35,6 +35,8 @@ pub mod macos;
 #[cfg(test)]
 mod macos_file_tests;
 #[cfg(test)]
+mod macos_process_tests;
+#[cfg(test)]
 mod macos_tests;
 pub mod program;
 mod relax;

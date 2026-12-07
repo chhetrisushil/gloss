@@ -33,6 +33,8 @@ pub const IMPORTS: [&str; 19] = [
 ];
 
 const RLIMIT_STACK: i64 = 3;
+/// macOS's `SIGCHLD`.
+const SIGCHLD: i64 = 20;
 const PROT_READ_WRITE: i64 = 3;
 /// `MAP_PRIVATE | MAP_ANON`.
 const MAP_PRIVATE_ANON: i64 = 0x1002;
@@ -150,9 +152,36 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
             errno(unique, out);
             out.push(A::MovR(x(1), x(19)));
         }
+        Prim::Fork => {
+            out.push(A::MovR(x(19), x(1)));
+            call("fork", out);
+            out.push(A::Sxtw(x(0), x(0)));
+            errno(unique, out);
+            out.push(A::MovR(x(1), x(19)));
+        }
+        Prim::DefaultChildSignal => default_child_signal(unique, out),
         _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
     }
     Ok(())
+}
+
+/// `signal(SIGCHLD, SIG_DFL)`: the result is the old handler, a pointer, so no `sxtw`; `SIG_ERR`
+/// (-1) is `-errno`, anything else 0.
+fn default_child_signal(unique: &str, out: &mut Vec<A>) {
+    let (ok, fin) = (format!("{unique}_ok"), format!("{unique}_fin"));
+    out.push(A::MovR(x(19), x(1)));
+    imm(0, SIGCHLD, out);
+    imm(1, 0, out);
+    call("signal", out);
+    out.extend([A::AddsI(R::Xzr, x(0), 1), A::Bcc(Cc::Ne, ok.clone())]);
+    errno(unique, out);
+    out.extend([
+        A::B(fin.clone()),
+        A::Label(ok),
+        A::MovZ(x(0), 0, 0),
+        A::Label(fin),
+        A::MovR(x(1), x(19)),
+    ]);
 }
 
 /// B8: `x0` equal to `ir::CWD` (-100) becomes `AT_FDCWD` (-2).
