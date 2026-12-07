@@ -302,6 +302,27 @@ fn arm64_macos_builds() {
     }
 }
 
+/// B16: macOS caches a signed file's pages by vnode, so a rebuild written over the old
+/// executable in place can get the new one killed (status 137, signal 9).
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn rebuilding_to_the_same_path_runs_the_new_program() {
+    use std::os::unix::process::ExitStatusExt;
+    let p = temp_file("rebuild", "feature start\n  show \"one\"\n");
+    let exe = p.with_extension("");
+    let run = |want: &str| {
+        let (code, out, err) = gloss(&["build", p.to_str().unwrap(), "--target", "arm64-macos"]);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        let ran = Command::new(&exe).output().unwrap();
+        assert_eq!(ran.status.signal(), None, "killed: {ran:?}");
+        assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+        assert_eq!(String::from_utf8(ran.stdout).unwrap(), want);
+    };
+    run("one\n");
+    std::fs::write(&p.0, "feature start\n  show \"two, changed\"\n").unwrap();
+    run("two, changed\n");
+}
+
 #[test]
 fn arm64_linux_builds() {
     let p = temp_file("arm", "feature start\n  show 1\n");
