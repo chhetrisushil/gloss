@@ -269,8 +269,10 @@ fn inst_a(
         Inst::Jump(l) => out.push(A::B(label(f, *l))),
         Inst::Mark(l) => out.push(A::Label(label(f, *l))),
         Inst::StackCheck { bytes, fail } => {
-            // The number helpers and syscall wrappers use a few words below the IR's stack;
-            // the plan's `8 * (slots + 3) + 64` margin per frame covers them.
+            // The check is not exact. The IR counts `8 * (slots + 3)` bytes a frame, but this
+            // frame is `16 + round16(8 * (slots + 1))` (P7), 8 bytes more when `slots` is
+            // even, and the number helpers and syscall wrappers use a few words below the
+            // stack. The `+ 64` margin per frame in `bytes` covers both; keep it.
             let (x9, x10) = (R::X(9), R::X(10));
             if *bytes <= 4095 {
                 out.push(A::SubI(x9, R::Sp, *bytes as u16));
