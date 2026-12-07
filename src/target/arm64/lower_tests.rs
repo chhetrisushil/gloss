@@ -6,6 +6,7 @@ use super::lower::{lower_function, lower_function_for};
 use super::{Os, macos};
 use crate::ir::Reg::{A as RA, B as RB};
 use crate::ir::{Cond, Data, Function, Global, Inst, IntOp, Label, Prim, Reg, Shift};
+use crate::target::Sym;
 
 fn func(params: u32, slots: u32, body: Vec<Inst>) -> Function {
     Function {
@@ -567,15 +568,14 @@ fn every_lowered_instruction_encodes() {
 }
 
 #[test]
-fn the_macos_switch_lowers_a_system_primitive_with_the_macos_stub() {
-    let f = func(0, 0, vec![Inst::System(Prim::Wait)]);
-    let err = lower_function_for(Os::Macos, &f, &known()).unwrap_err();
-    assert_eq!(err, "Wait is not yet lowered for arm64 macOS");
+fn the_macos_switch_lowers_a_system_primitive_with_the_macos_shim() {
+    let f = func(0, 0, vec![Inst::System(Prim::Fork)]);
+    let mac = lower_function_for(Os::Macos, &f, &known()).unwrap();
+    assert!(mac.contains(&A::LdrGot(R::X(16), Sym::Import("fork"))));
     // Linux is unchanged: `lower_function` is `lower_function_for(Os::Linux, ..)`.
-    assert_eq!(
-        lower_function(&f, &known()).unwrap(),
-        lower_function_for(Os::Linux, &f, &known()).unwrap()
-    );
+    let linux = lower_function(&f, &known()).unwrap();
+    assert_eq!(linux, lower_function_for(Os::Linux, &f, &known()).unwrap());
+    assert_ne!(linux, mac);
 }
 
 #[test]

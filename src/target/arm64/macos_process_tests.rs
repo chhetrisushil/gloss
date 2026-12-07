@@ -48,6 +48,64 @@ fn fork_is_fork_sxtw_and_the_errno_tail() {
 }
 
 #[test]
+fn wait_is_waitpid_with_a_zeroed_status_block_and_a_decode() {
+    assert_eq!(
+        lines(Prim::Wait),
+        [
+            s(&[
+                "mov x19, x1",
+                "ldr x0, [sp], #16",
+                "sub sp, sp, #0x10",
+                "str xzr, [sp]",
+                "str xzr, [sp, #8]",
+                "mov x1, sp",
+                "mov x2, #0x0",
+            ]),
+            call_text("waitpid"),
+            s(&["sxtw x0, w0", "cmn x0, #0x1", &format!("b.ne {U}_decode"),]),
+            errno_text(),
+            s(&[
+                &format!("b {U}_fin"),
+                &format!("{U}_decode:"),
+                "ldr w9, [sp]",
+                "mov x10, #0x7f",
+                "and x11, x9, x10",
+                &format!("cbnz x11, {U}_signal"),
+                "lsr x0, x9, #8",
+                "mov x10, #0xff",
+                "and x0, x0, x10",
+                &format!("b {U}_fin"),
+                &format!("{U}_signal:"),
+                "cmp x11, #0xa",
+                &format!("b.ne {U}_s12"),
+                "mov x11, #0x7",
+                &format!("b {U}_mapped"),
+                &format!("{U}_s12:"),
+                "cmp x11, #0xc",
+                &format!("b.ne {U}_s30"),
+                "mov x11, #0x1f",
+                &format!("b {U}_mapped"),
+                &format!("{U}_s30:"),
+                "cmp x11, #0x1e",
+                &format!("b.ne {U}_s31"),
+                "mov x11, #0xa",
+                &format!("b {U}_mapped"),
+                &format!("{U}_s31:"),
+                "cmp x11, #0x1f",
+                &format!("b.ne {U}_mapped"),
+                "mov x11, #0xc",
+                &format!("{U}_mapped:"),
+                "add x0, x11, #0x100",
+                &format!("{U}_fin:"),
+                "add sp, sp, #0x10",
+                "mov x1, x19",
+            ]),
+        ]
+        .concat()
+    );
+}
+
+#[test]
 fn default_child_signal_is_signal_20_default_and_zero_or_the_errno() {
     assert_eq!(
         lines(Prim::DefaultChildSignal),
