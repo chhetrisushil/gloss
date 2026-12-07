@@ -1,7 +1,7 @@
 # Gloss v0 compiler - design spec
 
 - **Date:** 2026-11-22
-- **Status:** built (milestones 1 to 10b, section 6); milestone 11, arm64 Linux and arm64 macOS targets, designed (section 4.15)
+- **Status:** built (milestones 1 to 11a, section 6); milestone 11b, arm64 macOS, designed (section 4.15)
 - **Context:** Implements the language defined in `spec/v0.md` (the *language spec*). This document decides *how* the compiler is built. Where the two disagree about the language, the language spec wins. Where they disagree about the implementation, this document wins.
 - **Plans:** `docs/plans/2026-11-22-compiler-m1-front-end.md` (milestone 1). Milestone 2: `docs/plans/2026-11-23-compiler-m2-codegen.md`. Milestone 3: `docs/plans/2026-11-24-compiler-m3-tables-files.md`. Milestone 4: `docs/plans/2026-11-24-compiler-m4-tests.md`. Later milestones get their own plans.
 
@@ -1311,3 +1311,32 @@ The milestone ledger is kept in `~/.gloss/ledgers/2026-12-05-compiler-m10a-multi
 **Reviews.** Every task had a review; the runtime change (task 2) and the step engine (task 11) had an Opus first review, which found the table-name defect fixed by R4. 42 deferred minors were fixed in one wave. The final review (Opus, over the whole milestone) found three Important issues (two step refusals of valid traces, overview labels outside their frames, a single-file title change from the wave); they and every remaining minor were fixed and re-reviewed.
 
 The milestone ledger is kept in `~/.gloss/ledgers/2026-12-06-compiler-m10b-multi-file-views/progress.md`.
+
+### Milestone 11a (the arm64 backend and the arm64 Linux target), finished 2026-12-07
+
+**What shipped:**
+- **Targets (D99, D100).** `--target x86-64-linux|arm64-linux|arm64-macos` on `build`, `test`, `trace` and `explain`; the default is the host's target (arm64 Linux on an arm64 Linux machine, x86-64 Linux everywhere else until M11b). `arm64-macos` is refused (`gloss cannot build for arm64 macOS yet`). `gloss test` and `gloss trace` run only programs for the machine they run on (`gloss test runs programs for this machine only (arm64 Linux)`), refused before anything is written; a Linux host that is neither x86-64 nor arm64 keeps the Linux-only refusals.
+- **arm64 backend (D101, D102).** `src/target/arm64/`: typed instructions printed as GNU objdump spells them, an encoder (with branch relaxation: a conditional branch beyond ±1 MiB becomes the inverted condition over a `b`), lowering from IR (16-byte pushes, `x0`/`x1`, `x29` frames, `x9`–`x17` scratch, never `x18`), number helpers (`arm64.multiply_number`, `arm64.divide_number` with a 128-by-64 restoring divide, `arm64.remainder_number`), Linux primitives as `svc #0` (`clone(SIGCHLD)` for `Fork`, arm64's `O_DIRECTORY`/`O_NOFOLLOW`, every open through `openat2` with `RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH`), and a static `EM_AARCH64` ELF aligned to 64 KiB. Both backends share one generic assembler (`target::assemble`), the globals' layout (`target::layout`), `Sym` and the ELF writer.
+- **Explain.** `gloss explain --target arm64-linux` lists arm64 code in the §10 format: header `Explain NAME for arm64 Linux`, slots `[x29, #-8]`, inputs `[x29, #16 + 16*(params - k)]`, `adrp`/`add :lo12:` with symbolic operands and the text comment on the `add`.
+- **Running (D107).** `tests/run_support::runners()` gives a runner per target: `GLOSS_RUNNER` / `orb -m gloss-amd64` for x86-64 Linux, `GLOSS_RUNNER_ARM64` / `orb -m gloss-arm64` (an OrbStack `--arch arm64` Alpine machine) / direct on an arm64 Linux host. Every suite that runs executables builds each case for every target with a runner against the same goldens; build-only checks run with no runner. CI gained a `test-arm64` job on `ubuntu-24.04-arm`.
+- **Tests.** An opt-in GNU objdump cross-check of every arm64 instruction form (`GLOSS_OBJDUMP=1 cargo test --test objdump_arm64`: 6853 instructions, 0 mismatches, refusals pinned per kind); a Rust model of the number helpers checked against `Number` on the 61-value edge set and 20 000 values; the irsim-vs-real difftest on both targets; four `.arm64-linux.explain` goldens. `#[test]` functions in `src/` grew from 1975 to 2130 and in `tests/` from 377 to 399. Every x86-64 executable, listing and golden from before M11a is unchanged (the final review rebuilt 180 programs at both commits: byte-identical).
+
+**Pull requests.** 86 commits, each made on its own branch of at most 200 changed lines and 10 files, landed as one PR rebase-merged so each commit reaches `main` on its own.
+
+**Deviations from D99 to D108, section 4.15 and the plan** (plan rulings P1–P16, ledger rulings R1–R6):
+1. **The runtime changed once (R4).** The runtime's `emit_byte` named a pushed byte as `StackPointer + 8`, assuming 8-byte pushes. A new IR instruction `PushedWord(Reg, k)` (the address of the k-th most recently pushed word) replaces it; x86-64 lowers it to exactly the old two instructions, so no x86-64 byte changed.
+2. **`Line(n)` lowers to a comment (R3)** that encodes to no word, as on x86-64, so Explain keeps its line markers.
+3. **The default target (R1).** It stayed x86-64 until the last tasks switched it to the host.
+4. **Symbolic operands (R2).** `adrp`, `add :lo12:` and branches print symbols and labels; the objdump cross-check compares them by mnemonic, registers and bytes.
+5. **Two design statements corrected.** D102: the stack-limit check is conservative, not exact (16-byte pushes put arguments further down than the check assumes). D107: the cross-check uses GNU `objdump`, not `llvm-objdump`.
+6. **The shared difftest stays under `src/target/x86_64/difftest/`**, parameterised by target.
+
+**Known limits:**
+- Only 4 KiB-page kernels were run; the 64 KiB segment alignment is meant for 16 KiB and 64 KiB pages but untested there.
+- A Mac still needs a Linux machine (`gloss-amd64` or `gloss-arm64`) for `gloss test` and `gloss trace` until M11b.
+- On an arm64 Linux host the default x86-64 target is refused by `test` and `trace` with the machine-only message; `--target` picks it explicitly for `build` and `explain`.
+
+**Reviews.** Every task had a review; the encoder (tasks 4, 5), the number helpers (8), the Linux primitives (9) and the program and ELF (10) had an Opus first review. Rulings R1–R6 are in the ledger. 18 deferred minors were fixed in one wave. The final review (Opus, whole milestone) found two Important issues (arm64 Explain input addresses used an 8-byte stride; this record) and eight Minors (far branches, non-x86/arm64 Linux hosts, an unrun `DefaultChildSignal`, design wording, listing duplication, stale docs, a panic text); all were fixed and re-reviewed. The full suite also ran natively on arm64 Linux (Rust 1.91 in the `gloss-arm64` machine) before the PR.
+
+The milestone ledger is kept in `~/.gloss/ledgers/2026-12-06-compiler-m11a-arm64-linux/progress.md`.
+
