@@ -64,5 +64,84 @@ pub fn layout(code_len: usize, rodata_len: usize, imports: usize, _data_size: us
     plan(code_len, rodata_len, imports).layout()
 }
 
+const MH_MAGIC_64: u32 = 0xfeed_facf;
+const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+const MH_EXECUTE: u32 = 2;
+/// `MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE`, as ld writes.
+const FLAGS: u32 = 0x0020_0085;
+const LC_SEGMENT_64: u32 = 0x19;
+
+struct Out(Vec<u8>);
+
+impl Out {
+    fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+
+    /// A name in a 16-byte field.
+    fn name(&mut self, s: &str) {
+        let mut field = [0u8; 16];
+        field[..s.len()].copy_from_slice(s.as_bytes());
+        self.0.extend_from_slice(&field);
+    }
+}
+
+struct Segment {
+    name: &'static str,
+    vm: (u64, u64),   // address, size
+    file: (u64, u64), // offset, size
+    prot: u32,
+    flags: u32,
+}
+
+impl Segment {
+    fn emit(&self, o: &mut Out) {
+        o.u32(LC_SEGMENT_64);
+        o.u32(72);
+        o.name(self.name);
+        for v in [self.vm.0, self.vm.1, self.file.0, self.file.1] {
+            o.u64(v);
+        }
+        o.u32(self.prot); // maxprot
+        o.u32(self.prot); // initprot
+        o.u32(0); // nsects
+        o.u32(self.flags);
+    }
+}
+
+/// Writes the executable, or says why the image cannot be written.
+pub fn write(img: &Image) -> Result<Vec<u8>, String> {
+    if img.entry >= img.code.len() {
+        return Err("the entry lies outside the code".into());
+    }
+    let segments = [Segment {
+        name: "__PAGEZERO",
+        vm: (0, BASE),
+        file: (0, 0),
+        prot: 0,
+        flags: 0,
+    }];
+    let mut cmds = Out(vec![]);
+    for s in &segments {
+        s.emit(&mut cmds);
+    }
+    let mut o = Out(vec![]);
+    o.u32(MH_MAGIC_64);
+    o.u32(CPU_TYPE_ARM64);
+    o.u32(0); // cpusubtype
+    o.u32(MH_EXECUTE);
+    o.u32(segments.len() as u32);
+    o.u32(cmds.0.len() as u32);
+    o.u32(FLAGS);
+    o.u32(0); // reserved
+    o.0.extend(cmds.0);
+    o.0.resize(PAGE as usize, 0);
+    Ok(o.0)
+}
+
 #[cfg(test)]
 mod tests;
