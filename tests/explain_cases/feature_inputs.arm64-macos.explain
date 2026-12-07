@@ -1,0 +1,139 @@
+Explain feature_inputs.gloss for arm64 macOS (calls libSystem)
+
+feature add_up (line 1)
+  a: number, input 1, at [x29, #32]
+  b: number, input 2, at [x29, #16]
+
+line 1: feature add_up
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #0x10
+    stur x1, [x29, #-8]
+line 3: give a + b
+    ldr x0, [x29, #32]              ; a
+    str x0, [sp, #-16]!
+    ldr x0, [x29, #16]              ; b
+    mov x1, x0
+    ldr x0, [sp], #16
+    adds x0, x0, x1
+    b.vs .L0                        ; failure 4: a number went out of range (a + b)
+    ldur x1, [x29, #-8]
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+line 1: feature add_up (continued)
+    bl flush
+    adrp x0, text_0
+    add x0, x0, :lo12:text_0        ; "internal error: feature add_up…"
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    bl fail_end
+failure 4, line 3
+  .L0:
+    mov x0, #0x3
+    str x0, [sp, #-16]!
+    mov x0, #0x4
+    str x0, [sp, #-16]!
+    bl fail_begin
+    add sp, sp, #0x20
+    adrp x0, text_1
+    add x0, x0, :lo12:text_1        ; "a number went out of range ("
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    adrp x0, text_2
+    add x0, x0, :lo12:text_2        ; "a + b"
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    adrp x0, text_3
+    add x0, x0, :lo12:text_3        ; ")"
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    bl fail_end
+
+feature start (line 5)
+
+line 5: feature start
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #0x10
+    stur x1, [x29, #-8]
+line 6: show (add_up with 1, 2)
+    mov x0, #0x2710
+    str x0, [sp, #-16]!
+    mov x0, #0x4e20
+    str x0, [sp, #-16]!
+    sub x9, sp, #0x58
+    adrp x10, stack_limit
+    add x10, x10, :lo12:stack_limit
+    ldr x10, [x10]
+    cmp x9, x10
+    b.cc .L0                        ; failure 10: calls nested too deep (add_up)
+    bl f_add_up
+    add sp, sp, #0x20
+    str x0, [sp, #-16]!
+    bl out_number
+    add sp, sp, #0x10
+    adrp x0, text_4
+    add x0, x0, :lo12:text_4        ; "\u{000A}"
+    str x0, [sp, #-16]!
+    bl out_text
+    add sp, sp, #0x10
+line 5: feature start (continued)
+    ldur x1, [x29, #-8]
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+failure 10, line 6
+  .L0:
+    mov x0, #0x6
+    str x0, [sp, #-16]!
+    mov x0, #0xa
+    str x0, [sp, #-16]!
+    bl fail_begin
+    add sp, sp, #0x20
+    adrp x0, text_5
+    add x0, x0, :lo12:text_5        ; "calls nested too deep ("
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    adrp x0, text_6
+    add x0, x0, :lo12:text_6        ; "add_up"
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    adrp x0, text_3
+    add x0, x0, :lo12:text_3        ; ")"
+    str x0, [sp, #-16]!
+    bl err_text
+    add sp, sp, #0x10
+    bl fail_end
+
+runtime
+
+permissions_text
+tables_init
+out_text
+out_bytes
+buf_bytes
+write_all
+write_loop
+flush
+out_number
+number_format
+fail_begin
+err_text
+err_int
+fail_end
+_start
+args_check
+stack_init
+stack_limit
+heap_init
+arm64.multiply_number
+arm64.divide_number
+arm64.remainder_number
+arm64.path_escapes

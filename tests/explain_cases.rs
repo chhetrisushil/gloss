@@ -83,10 +83,11 @@ fn an_arm64_golden_belongs_to_its_program() {
     std::fs::write(dir.0.join("a.gloss"), "").unwrap();
     std::fs::write(dir.0.join("a.out"), "").unwrap();
     std::fs::write(dir.0.join("a.arm64-linux.explain"), "").unwrap();
+    std::fs::write(dir.0.join("a.arm64-macos.explain"), "").unwrap();
     assert_eq!(explain_sweep(&dir.0, false).unwrap().len(), 1);
     for stray in [
         "x.arm64-linux.explain",
-        "a.arm64-macos.explain",
+        "x.arm64-macos.explain",
         "a.explain",
     ] {
         std::fs::write(dir.0.join(stray), "").unwrap();
@@ -182,6 +183,25 @@ fn every_arm64_explain_golden_matches() {
     for case in &found {
         let file = case.with_extension("arm64-linux.explain");
         let got = explained_on(case, gloss::TargetName::Arm64Linux);
+        if blessing() {
+            std::fs::write(&file, &got).unwrap();
+        }
+        let want = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(got, want, "{}", file.display());
+    }
+    assert!(!blessing(), "blessed, rerun without GLOSS_BLESS");
+}
+
+/// Every case with an `.arm64-macos.explain` beside it must explain to that file for arm64
+/// macOS; a bless run writes only the files that already exist (create them empty first).
+#[test]
+fn every_macos_explain_golden_matches() {
+    let mut found = cases();
+    found.retain(|c| c.with_extension("arm64-macos.explain").is_file());
+    assert!(found.len() >= MIN_MACOS_EXPLAIN, "too few macOS goldens");
+    for case in &found {
+        let file = case.with_extension("arm64-macos.explain");
+        let got = explained_on(case, gloss::TargetName::Arm64Macos);
         if blessing() {
             std::fs::write(&file, &got).unwrap();
         }

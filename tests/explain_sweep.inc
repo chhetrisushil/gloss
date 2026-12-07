@@ -7,9 +7,16 @@ const MIN_EXPLAIN_CASES: usize = 17;
 /// The cases with an `.arm64-linux.explain` golden; raised by every change that adds one.
 const MIN_ARM64_EXPLAIN: usize = 4;
 
-/// The program `<stem>.gloss` that the golden `<stem>.arm64-linux.explain` belongs to.
+/// The cases with an `.arm64-macos.explain` golden; raised by every change that adds one.
+const MIN_MACOS_EXPLAIN: usize = 1;
+
+/// The program `<stem>.gloss` that the golden `<stem>.arm64-linux.explain` (or
+/// `.arm64-macos.explain`) belongs to.
 fn arm64_program(path: &Path) -> Option<PathBuf> {
-    let stem = path.file_name()?.to_str()?.strip_suffix(".arm64-linux.explain")?;
+    let name = path.file_name()?.to_str()?;
+    let stem = name
+        .strip_suffix(".arm64-linux.explain")
+        .or_else(|| name.strip_suffix(".arm64-macos.explain"))?;
     Some(path.with_file_name(format!("{stem}.gloss")))
 }
 
