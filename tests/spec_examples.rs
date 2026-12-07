@@ -1292,8 +1292,8 @@ fn the_spec_quotes_the_target_messages() {
             cli,
         ),
         (
-            "`gloss cannot build for arm64 macOS yet`",
-            "gloss cannot build for arm64 macOS yet",
+            "`gloss cannot explain for arm64 macOS yet`",
+            "gloss cannot explain for arm64 macOS yet",
             target,
         ),
         (

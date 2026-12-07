@@ -285,13 +285,21 @@ fn an_unknown_target_is_refused() {
 }
 
 #[test]
-fn arm64_macos_is_refused_until_m11b() {
+fn arm64_macos_builds() {
     let p = temp_file("macos", "feature start\n  show 1\n");
-    let before = leftover_files(&p);
     let (code, out, err) = gloss(&["build", p.to_str().unwrap(), "--target", "arm64-macos"]);
-    assert_eq!((code, out.as_str()), (3, ""));
-    assert_eq!(err, "gloss cannot build for arm64 macOS yet\n");
-    assert_eq!(leftover_files(&p), before);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "Built macos\n", ""));
+    let exe = p.with_extension("");
+    let bytes = std::fs::read(&exe).unwrap();
+    assert_eq!(&bytes[..4], &0xfeed_facf_u32.to_le_bytes());
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let signed = Command::new("codesign")
+            .args(["-v", "--strict"])
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(signed.status.success(), "{signed:?}");
+    }
 }
 
 #[test]

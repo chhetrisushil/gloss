@@ -328,7 +328,7 @@ pub fn build_test_executable(text: &str) -> Result<Vec<u8>, Vec<Diagnostic>> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn executables_are_built_for_both_linux_targets_and_not_for_macos() {
+    fn executables_are_built_for_every_target() {
         use crate::target::TargetName::{Arm64Linux, Arm64Macos, X86_64Linux};
         let (_, checked) = super::check_program("feature start\n  show 1\n");
         let checked = checked.unwrap();
@@ -340,17 +340,21 @@ mod tests {
             )
         };
         assert_eq!((machine(X86_64Linux), machine(Arm64Linux)), (62, 183));
-        assert!(checked.executable_for(Arm64Macos).is_err());
+        let mac = checked.executable_for(Arm64Macos).unwrap();
+        assert_eq!(&mac[..4], &0xfeed_facf_u32.to_le_bytes());
     }
 
     #[test]
     fn a_refused_target_gives_a_program_diagnostic_with_one_full_stop() {
         use crate::target::TargetName::Arm64Macos;
         let (_, checked) = super::check_program("feature start\n  show 1\n");
-        let d = checked.unwrap().executable_for(Arm64Macos).unwrap_err();
+        let d = checked
+            .unwrap()
+            .explanation_for("x.gloss", Arm64Macos)
+            .unwrap_err();
         assert_eq!(d.line, None);
-        assert_eq!(d.problem, "gloss cannot build for arm64 macOS yet");
-        assert_eq!(d.render(), "gloss cannot build for arm64 macOS yet.");
+        assert_eq!(d.problem, "gloss cannot explain for arm64 macOS yet");
+        assert_eq!(d.render(), "gloss cannot explain for arm64 macOS yet.");
     }
 
     #[test]
