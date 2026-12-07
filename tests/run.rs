@@ -298,6 +298,10 @@ fn run_cases() -> Counted {
         // A case with a memory limit the runner does not enforce gives `None`.
         let Some(result) = result else {
             limit_skipped += 1;
+            let _ = writeln!(
+                std::io::stderr(),
+                "SKIP {name}: the runner ignores ulimit -v (QEMU, and macOS, which enforces neither RLIMIT_AS nor RLIMIT_DATA)"
+            );
             continue;
         };
         total += 1;
