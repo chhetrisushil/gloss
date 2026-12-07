@@ -36,6 +36,7 @@ pub mod macos;
 mod macos_entry_tests;
 #[cfg(test)]
 mod macos_file_tests;
+pub mod macos_path;
 #[cfg(test)]
 mod macos_process_tests;
 pub mod macos_program;
