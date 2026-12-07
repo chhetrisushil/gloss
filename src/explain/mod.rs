@@ -801,6 +801,22 @@ mod tests {
     }
 
     #[test]
+    fn the_macos_listing_has_every_routine_and_instruction_the_executable_encodes() {
+        use crate::target::arm64::inst::{A, text};
+        assert_the_listing_is_the_assembled_code(crate::target::TargetName::Arm64Macos, |m| {
+            let routines = crate::target::arm64::macos_program::assemble(m).expect("assembles");
+            routines
+                .routines
+                .into_iter()
+                .map(|r| {
+                    let keep = |x: &&A| !matches!(x, A::Label(_) | A::Comment(_));
+                    (r.name, r.code.iter().filter(keep).map(text).collect())
+                })
+                .collect()
+        });
+    }
+
+    #[test]
     fn a_comment_is_cut_at_its_semicolon_even_when_it_quotes_one() {
         let line = "    mov [rbp-8], rax                ; \"a; b\"";
         assert_eq!(without_comment(line), "    mov [rbp-8], rax");

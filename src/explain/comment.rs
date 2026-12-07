@@ -26,6 +26,7 @@ fn part(r: &Ref, notes: Option<&FunctionNotes>, texts: &[Vec<u8>]) -> Option<Str
             Some(format!("failure {}: {}", fail.code, fail.message))
         }
         Ref::System(name) => Some((*name).to_string()),
+        Ref::Import(name) => Some(format!("libSystem {name}")),
     }
 }
 
@@ -78,6 +79,7 @@ mod tests {
         assert_eq!(c(Ref::Jump(7)).as_deref(), Some("failure 4: boom"));
         assert_eq!(c(Ref::Jump(8)), None);
         assert_eq!(c(Ref::System("write")).as_deref(), Some("write"));
+        assert_eq!(c(Ref::Import("write")).as_deref(), Some("libSystem write"));
         assert_eq!(comment(&[Ref::Slot(2)], None, &[]), None);
     }
 

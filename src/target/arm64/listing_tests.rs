@@ -319,6 +319,24 @@ fn helper_labels_stay_as_they_are() {
 }
 
 #[test]
+fn a_libsystem_call_is_named_on_its_blr() {
+    let m = module("feature start\n  show 1\n");
+    let a = crate::target::arm64::macos_program::assemble(&m).unwrap();
+    let routines = listing(&a, &m).unwrap();
+    let calls: Vec<&Vec<Ref>> = routines
+        .iter()
+        .flat_map(|r| &r.items)
+        .filter_map(|i| match i {
+            Item::Inst { text, refs } if text == "blr x16" => Some(refs),
+            _ => None,
+        })
+        .collect();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|r| matches!(r[..], [Ref::Import(_)])));
+    assert!(calls.iter().any(|r| r[..] == [Ref::Import("write")]));
+}
+
+#[test]
 fn an_unknown_comment_is_an_error() {
     let a = Assembly {
         routines: vec![Assembled {

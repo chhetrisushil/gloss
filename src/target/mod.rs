@@ -183,9 +183,8 @@ impl Target for Arm64Macos {
         arm64::macos_program::executable(m)
     }
 
-    /// Task 15 lists the macOS code.
-    fn listing(&self, _: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
-        Err("gloss cannot explain for arm64 macOS yet".into())
+    fn listing(&self, m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
+        arm64::listing::listing(&arm64::macos_program::assemble(m)?, m)
     }
 }
 
@@ -286,10 +285,8 @@ mod tests {
         let module = crate::lower::lower(c.program(), &c.types, c.src()).unwrap();
         let bytes = mac.executable(&module).unwrap();
         assert_eq!(&bytes[..4], &0xfeed_facf_u32.to_le_bytes());
-        assert_eq!(
-            mac.listing(&module).err().as_deref(),
-            Some("gloss cannot explain for arm64 macOS yet")
-        );
+        let routines = mac.listing(&module).unwrap();
+        assert!(routines.iter().any(|r| r.name == "arm64.path_escapes"));
     }
 
     #[test]
