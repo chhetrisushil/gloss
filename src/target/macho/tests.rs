@@ -44,12 +44,11 @@ fn commands(b: &[u8]) -> Vec<(u32, usize)> {
 fn the_header_is_a_pie_arm64_executable() {
     let b = write(&image()).unwrap();
     let words: Vec<u32> = (0..8).map(|i| u32_at(&b, 4 * i)).collect();
-    // Five segment commands (72 + 152 + 232 + 152 + 72 bytes) and seven others (24 + 80 + 32 +
-    // 24 + 24 + 24 + 56). The fixups and the signature commands come in later tasks, which
-    // update these counts.
+    // Five segment commands (72 + 152 + 232 + 152 + 72 bytes) and eight others (16 + 24 + 80 +
+    // 32 + 24 + 24 + 24 + 56). The signature command comes in task 8, which updates these.
     assert_eq!(
         words,
-        [0xfeed_facf, 0x0100_000c, 0, 2, 12, 944, 0x0020_0085, 0]
+        [0xfeed_facf, 0x0100_000c, 0, 2, 13, 960, 0x0020_0085, 0]
     );
 }
 
@@ -113,7 +112,7 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
         ),
         (
             "__LINKEDIT",
-            [0x1_0001_0000, 0x4000, 0xc000, 0],
+            [0x1_0001_0000, 0x4000, 0xc000, BLOB],
             [1, 1, 0],
             vec![],
         ),
@@ -128,50 +127,66 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
                 .collect();
         assert_eq!(sections, w.3);
     }
-    // The code at 0x4000, zeros for the got, then the rodata, up to the LINKEDIT start.
-    assert_eq!(b.len(), 0xc000);
+    // The code at 0x4000, then the got's bind words (the last bind ends its chain), the
+    // rodata, and the fixups blob at the LINKEDIT start.
+    assert_eq!(b.len(), 0xc000 + BLOB as usize);
     assert_eq!(b[0x4000..0x4048], image().code[..]);
-    assert!(b[0x4048..0x8090].iter().all(|&c| c == 0));
+    assert!(b[0x4048..0x8000].iter().all(|&c| c == 0));
+    for i in 0..18u64 {
+        let next = if i == 17 { 0 } else { 2 };
+        assert_eq!(
+            u64_at(&b, 0x8000 + 8 * i as usize),
+            1 << 63 | next << 51 | i
+        );
+    }
     assert_eq!(b[0x8090..0x80c0], image().rodata[..]);
-    assert!(b[0x80c0..].iter().all(|&c| c == 0));
+    assert!(b[0x80c0..0xc000].iter().all(|&c| c == 0));
 }
+
+/// The size of the fixups blob of `image()`: a 32-byte header, 24 bytes of image starts, 24 of
+/// segment starts (one page), 18 imports of 4 bytes, the symbols (1 + 18 * 2 bytes), padded.
+const BLOB: u64 = 192;
 
 #[test]
 fn the_other_commands_follow_the_segments_in_b13s_order() {
     let b = write(&image()).unwrap();
     let cmds = commands(&b);
     let ids: Vec<u32> = cmds.iter().map(|c| c.0).collect();
-    assert_eq!(ids[5..], [0x2, 0xb, 0xe, 0x1b, 0x32, 0x8000_0028, 0xc]);
+    let want = [0x8000_0034, 0x2, 0xb, 0xe, 0x1b, 0x32, 0x8000_0028, 0xc];
+    assert_eq!(ids[5..], want);
     let at = |i: usize| cmds[i].1;
     let cstr = |from: usize| {
         let s = b[from..].iter().take_while(|&&c| c != 0);
         String::from_utf8(s.copied().collect()).unwrap()
     };
-    // LC_SYMTAB: empty tables at the start of __LINKEDIT (file offset 0xc000).
     let words =
         |from: usize, n: usize| (0..n).map(|k| u32_at(&b, from + 4 * k)).collect::<Vec<_>>();
-    assert_eq!(words(at(5), 6), [2, 24, 0xc000, 0, 0xc000, 0]);
-    assert_eq!(words(at(6), 20), [vec![0xb, 80], vec![0; 18]].concat());
+    // LC_DYLD_CHAINED_FIXUPS: the blob at the start of __LINKEDIT (file offset 0xc000).
+    assert_eq!(words(at(5), 4), [0x8000_0034, 16, 0xc000, BLOB as u32]);
+    // LC_SYMTAB: empty tables after the blob.
+    let after = 0xc000 + BLOB as u32;
+    assert_eq!(words(at(6), 6), [2, 24, after, 0, after, 0]);
+    assert_eq!(words(at(7), 20), [vec![0xb, 80], vec![0; 18]].concat());
     // LC_LOAD_DYLINKER: the name at offset 12, the command padded to 32.
-    assert_eq!(words(at(7), 2), [0xe, 32]);
-    assert_eq!(u32_at(&b, at(7) + 8), 12);
-    assert_eq!(cstr(at(7) + 12), "/usr/lib/dyld");
+    assert_eq!(words(at(8), 2), [0xe, 32]);
+    assert_eq!(u32_at(&b, at(8) + 8), 12);
+    assert_eq!(cstr(at(8) + 12), "/usr/lib/dyld");
     // LC_BUILD_VERSION: macOS, minos 12.0, sdk 12.0, no tools.
-    assert_eq!(words(at(9), 6), [0x32, 24, 1, 0xc0000, 0xc0000, 0]);
+    assert_eq!(words(at(10), 6), [0x32, 24, 1, 0xc0000, 0xc0000, 0]);
     // LC_MAIN: entryoff 0x4000 + 0x10, stacksize 0.
-    assert_eq!(words(at(10), 2), [0x8000_0028, 24]);
+    assert_eq!(words(at(11), 2), [0x8000_0028, 24]);
     assert_eq!(
-        (u64_at(&b, at(10) + 8), u64_at(&b, at(10) + 16)),
+        (u64_at(&b, at(11) + 8), u64_at(&b, at(11) + 16)),
         (0x4010, 0)
     );
     // LC_LOAD_DYLIB: the name at offset 24, padded to 56; timestamp 2, versions 1.0.0.
-    assert_eq!(words(at(11), 6), [0xc, 56, 24, 2, 0x10000, 0x10000]);
-    assert_eq!(cstr(at(11) + 24), "/usr/lib/libSystem.B.dylib");
+    assert_eq!(words(at(12), 6), [0xc, 56, 24, 2, 0x10000, 0x10000]);
+    assert_eq!(cstr(at(12) + 24), "/usr/lib/libSystem.B.dylib");
 }
 
 /// The 16 UUID bytes of an image, and the offset of the `LC_UUID` command.
 fn uuid(b: &[u8]) -> ([u8; 16], usize) {
-    let at = commands(b)[8].1;
+    let at = commands(b)[9].1;
     assert_eq!(u32_at(b, at), 0x1b);
     assert_eq!(u32_at(b, at + 4), 24);
     (b[at + 8..at + 24].try_into().unwrap(), at + 8)
@@ -217,7 +232,28 @@ fn an_image_with_no_data_has_an_empty_data_segment_before_linkedit() {
     let bss = ("__bss".to_string(), 0x1_0000_c000, 0, 0, 3, 1);
     assert_eq!(segs[3].1, [0x1_0000_c000, 0, 0, 0]);
     assert_eq!(segs[3].3, [bss]);
-    assert_eq!(segs[4].1, [0x1_0000_c000, 0x4000, 0xc000, 0]);
+    assert_eq!(segs[4].1, [0x1_0000_c000, 0x4000, 0xc000, BLOB]);
+}
+
+#[test]
+fn rodata_pointers_become_rebases_after_the_binds_in_one_chain() {
+    let mut img = image();
+    img.rodata[..8].copy_from_slice(&0x1_0000_80a0u64.to_le_bytes());
+    img.rodata[0x10..0x18].copy_from_slice(&0x1_0000_4010u64.to_le_bytes());
+    img.pointers = vec![0, 0x10];
+    let b = write(&img).unwrap();
+    // The last bind (slot 17, at 136) now chains to the rebase at 144 (8 bytes, 2 strides),
+    // which chains to the one at 160 (16 bytes, 4 strides); the targets are offsets from
+    // __TEXT (0x1_0000_0000), in the low 36 bits.
+    assert_eq!(u64_at(&b, 0x8000 + 8 * 17), 1 << 63 | 2 << 51 | 17);
+    assert_eq!(u64_at(&b, 0x8090), 4 << 51 | 0x80a0);
+    assert_eq!(u64_at(&b, 0x80a0), 0x4010);
+    assert_eq!(b[0x8098..0x80a0], img.rodata[8..0x10]);
+    let mut below = image();
+    below.pointers = vec![0];
+    assert!(write(&below).is_err(), "a zero word is below __TEXT");
+    below.pointers = vec![0x2c];
+    assert!(write(&below).is_err(), "a word past the rodata");
 }
 
 #[test]

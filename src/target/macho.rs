@@ -1,9 +1,10 @@
 //! A Mach-O executable for arm64 macOS: the header, five segments and the load commands.
-//! Chained fixups and the code signature are added by later tasks.
+//! The chained fixups are in `fixups`; the code signature is added by a later task.
 
 use super::sha256;
 
 pub mod fixups;
+use fixups::{Fixup, FixupKind};
 
 const PAGE: u64 = 0x4000;
 const BASE: u64 = 0x1_0000_0000;
@@ -22,7 +23,7 @@ pub struct Image {
     pub code: Vec<u8>,
     pub entry: usize,
     pub rodata: Vec<u8>,
-    /// Offsets in `rodata` of the words that hold addresses (task 7 turns them into fixups).
+    /// Offsets in `rodata` of the words that hold addresses (`write` turns them into rebases).
     pub pointers: Vec<usize>,
     pub imports: &'static [&'static str],
     pub data_size: usize,
@@ -83,6 +84,7 @@ const LC_LOAD_DYLINKER: u32 = 0xe;
 const LC_UUID: u32 = 0x1b;
 const LC_BUILD_VERSION: u32 = 0x32;
 const LC_MAIN: u32 = 0x8000_0028;
+const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
 const PLATFORM_MACOS: u32 = 1;
 /// `S_REGULAR`, not `S_NON_LAZY_SYMBOL_POINTERS` (6): dyld aborts with "section __got
 /// overflows indirect symbol table" on a pointer section without an indirect symbol table,
@@ -186,10 +188,20 @@ fn named(id: u32, name: &str, fields: &[u32]) -> Vec<u8> {
     })
 }
 
-/// The load commands after the segments, in B13's order: the symbol tables (empty, at the
-/// start of `__LINKEDIT`), dyld, the build version, the entry point and `libSystem`.
-fn other_commands(entry_off: u64, linkedit_off: u64, uuid: [u8; 16]) -> Vec<Vec<u8>> {
-    let off = linkedit_off as u32;
+/// The load commands after the segments, in B13's order: the chained fixups (`fixups_len`
+/// bytes at the start of `__LINKEDIT`), the symbol tables (empty, after them), dyld, the
+/// build version, the entry point and `libSystem`.
+fn other_commands(
+    entry_off: u64,
+    linkedit_off: u64,
+    fixups_len: u64,
+    uuid: [u8; 16],
+) -> Vec<Vec<u8>> {
+    let fixups = command(LC_DYLD_CHAINED_FIXUPS, |o| {
+        o.u32(linkedit_off as u32);
+        o.u32(fixups_len as u32);
+    });
+    let off = (linkedit_off + fixups_len) as u32;
     let symtab = command(LC_SYMTAB, |o| {
         [off, 0, off, 0].iter().for_each(|&v| o.u32(v))
     });
@@ -205,6 +217,7 @@ fn other_commands(entry_off: u64, linkedit_off: u64, uuid: [u8; 16]) -> Vec<Vec<
         o.u64(0); // stacksize
     });
     vec![
+        fixups,
         symtab,
         dysymtab,
         named(LC_LOAD_DYLINKER, "/usr/lib/dyld", &[]),
@@ -247,6 +260,31 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     let l = p.layout();
     let data_vm = align_up(img.data_size as u64, PAGE);
     let linkedit_off = p.text_size + p.const_seg_size;
+    // The fixups of `__DATA_CONST`: a bind for each `__got` slot, a rebase for each address
+    // in the rodata (its target is the word's value, as an offset from `__TEXT`).
+    let mut fixups: Vec<Fixup> = (0..img.imports.len())
+        .map(|i| Fixup {
+            at: 8 * i as u64,
+            kind: FixupKind::Bind(i as u32),
+        })
+        .collect();
+    for &at in &img.pointers {
+        let word = img
+            .rodata
+            .get(at..at + 8)
+            .ok_or("a pointer lies outside the rodata")?;
+        let target = u64::from_le_bytes(word.try_into().unwrap());
+        let target = target
+            .checked_sub(BASE)
+            .ok_or("a pointer lies below __TEXT")?;
+        fixups.push(Fixup {
+            at: p.got_size + at as u64,
+            kind: FixupKind::Rebase(target),
+        });
+    }
+    let chained = fixups::chains(&fixups, img.imports.len(), p.const_seg_size)?;
+    // `__DATA_CONST` is segment 2 of 5; the blob names it by its file offset.
+    let blob = fixups::encode(&chained, 5, 2, p.text_size, img.imports);
     let section = |name, addr, size: usize, offset, flags| Section {
         name,
         addr,
@@ -297,8 +335,8 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
         seg("__DATA", (l.data_address, data_vm), (0, 0), 3, vec![bss]),
         seg(
             "__LINKEDIT",
-            (l.data_address + data_vm, linkedit_vmsize(0)),
-            (linkedit_off, 0),
+            (l.data_address + data_vm, linkedit_vmsize(blob.len() as u64)),
+            (linkedit_off, blob.len() as u64),
             1,
             vec![],
         ),
@@ -307,7 +345,8 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     for s in &segments {
         s.emit(&mut cmds);
     }
-    let others = other_commands(PAGE + img.entry as u64, linkedit_off, uuid);
+    let entry_off = PAGE + img.entry as u64;
+    let others = other_commands(entry_off, linkedit_off, blob.len() as u64, uuid);
     for c in &others {
         cmds.0.extend_from_slice(c);
     }
@@ -325,7 +364,12 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     o.0.extend_from_slice(&img.code);
     o.0.resize(konst_off as usize, 0); // the code's padding, then the zeroed got
     o.0.extend_from_slice(&img.rodata);
+    for (at, word) in chained.words {
+        let at = const_off as usize + at as usize;
+        o.0[at..at + 8].copy_from_slice(&word.to_le_bytes());
+    }
     o.0.resize(linkedit_off as usize, 0);
+    o.0.extend_from_slice(&blob);
     Ok(o.0)
 }
 
