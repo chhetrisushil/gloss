@@ -1,6 +1,8 @@
 //! A Mach-O executable for arm64 macOS: the header, five segments and the load commands.
 //! Chained fixups and the code signature are added by later tasks.
 
+use super::sha256;
+
 const PAGE: u64 = 0x4000;
 const BASE: u64 = 0x1_0000_0000;
 
@@ -76,6 +78,7 @@ const LC_SYMTAB: u32 = 0x2;
 const LC_DYSYMTAB: u32 = 0xb;
 const LC_LOAD_DYLIB: u32 = 0xc;
 const LC_LOAD_DYLINKER: u32 = 0xe;
+const LC_UUID: u32 = 0x1b;
 const LC_BUILD_VERSION: u32 = 0x32;
 const LC_MAIN: u32 = 0x8000_0028;
 const PLATFORM_MACOS: u32 = 1;
@@ -174,7 +177,7 @@ fn named(id: u32, name: &str, fields: &[u32]) -> Vec<u8> {
 
 /// The load commands after the segments, in B13's order: the symbol tables (empty, at the
 /// start of `__LINKEDIT`), dyld, the build version, the entry point and `libSystem`.
-fn other_commands(entry_off: u64, linkedit_off: u64) -> Vec<Vec<u8>> {
+fn other_commands(entry_off: u64, linkedit_off: u64, uuid: [u8; 16]) -> Vec<Vec<u8>> {
     let off = linkedit_off as u32;
     let symtab = command(LC_SYMTAB, |o| {
         [off, 0, off, 0].iter().for_each(|&v| o.u32(v))
@@ -194,6 +197,7 @@ fn other_commands(entry_off: u64, linkedit_off: u64) -> Vec<Vec<u8>> {
         symtab,
         dysymtab,
         named(LC_LOAD_DYLINKER, "/usr/lib/dyld", &[]),
+        command(LC_UUID, |o| o.0.extend_from_slice(&uuid)),
         build,
         main,
         named(
@@ -204,8 +208,19 @@ fn other_commands(entry_off: u64, linkedit_off: u64) -> Vec<Vec<u8>> {
     ]
 }
 
-/// Writes the executable, or says why the image cannot be written.
+/// Writes the executable, or says why the image cannot be written. The UUID is the first 16
+/// bytes of the SHA-256 of the image with the UUID zeroed, marked as a version 4 variant 1
+/// UUID, so the same program always gives the same bytes.
 pub fn write(img: &Image) -> Result<Vec<u8>, String> {
+    let mut uuid: [u8; 16] = sha256::digest(&build(img, [0; 16])?)[..16]
+        .try_into()
+        .unwrap();
+    uuid[6] = uuid[6] & 0x0f | 0x40;
+    uuid[8] = uuid[8] & 0x3f | 0x80;
+    build(img, uuid)
+}
+
+fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     if img.entry >= img.code.len() {
         return Err("the entry lies outside the code".into());
     }
@@ -281,7 +296,7 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     for s in &segments {
         s.emit(&mut cmds);
     }
-    let others = other_commands(PAGE + img.entry as u64, linkedit_off);
+    let others = other_commands(PAGE + img.entry as u64, linkedit_off, uuid);
     for c in &others {
         cmds.0.extend_from_slice(c);
     }

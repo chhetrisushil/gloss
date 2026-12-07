@@ -44,11 +44,12 @@ fn commands(b: &[u8]) -> Vec<(u32, usize)> {
 fn the_header_is_a_pie_arm64_executable() {
     let b = write(&image()).unwrap();
     let words: Vec<u32> = (0..8).map(|i| u32_at(&b, 4 * i)).collect();
-    // Five segment commands (72 + 152 + 232 + 152 + 72 bytes) and six others (24 + 80 + 32 +
-    // 24 + 24 + 56). The UUID, the fixups and the signature come in later tasks.
+    // Five segment commands (72 + 152 + 232 + 152 + 72 bytes) and seven others (24 + 80 + 32 +
+    // 24 + 24 + 24 + 56). The fixups and the signature commands come in later tasks, which
+    // update these counts.
     assert_eq!(
         words,
-        [0xfeed_facf, 0x0100_000c, 0, 2, 11, 920, 0x0020_0085, 0]
+        [0xfeed_facf, 0x0100_000c, 0, 2, 12, 944, 0x0020_0085, 0]
     );
 }
 
@@ -137,7 +138,7 @@ fn the_other_commands_follow_the_segments_in_b13s_order() {
     let b = write(&image()).unwrap();
     let cmds = commands(&b);
     let ids: Vec<u32> = cmds.iter().map(|c| c.0).collect();
-    assert_eq!(ids[5..], [0x2, 0xb, 0xe, 0x32, 0x8000_0028, 0xc]);
+    assert_eq!(ids[5..], [0x2, 0xb, 0xe, 0x1b, 0x32, 0x8000_0028, 0xc]);
     let at = |i: usize| cmds[i].1;
     let cstr = |from: usize| {
         let s = b[from..].iter().take_while(|&&c| c != 0);
@@ -153,13 +154,47 @@ fn the_other_commands_follow_the_segments_in_b13s_order() {
     assert_eq!(u32_at(&b, at(7) + 8), 12);
     assert_eq!(cstr(at(7) + 12), "/usr/lib/dyld");
     // LC_BUILD_VERSION: macOS, minos 12.0, sdk 12.0, no tools.
-    assert_eq!(words(at(8), 6), [0x32, 24, 1, 0xc0000, 0xc0000, 0]);
+    assert_eq!(words(at(9), 6), [0x32, 24, 1, 0xc0000, 0xc0000, 0]);
     // LC_MAIN: entryoff 0x4000 + 0x10, stacksize 0.
-    assert_eq!(words(at(9), 2), [0x8000_0028, 24]);
-    assert_eq!((u64_at(&b, at(9) + 8), u64_at(&b, at(9) + 16)), (0x4010, 0));
+    assert_eq!(words(at(10), 2), [0x8000_0028, 24]);
+    assert_eq!(
+        (u64_at(&b, at(10) + 8), u64_at(&b, at(10) + 16)),
+        (0x4010, 0)
+    );
     // LC_LOAD_DYLIB: the name at offset 24, padded to 56; timestamp 2, versions 1.0.0.
-    assert_eq!(words(at(10), 6), [0xc, 56, 24, 2, 0x10000, 0x10000]);
-    assert_eq!(cstr(at(10) + 24), "/usr/lib/libSystem.B.dylib");
+    assert_eq!(words(at(11), 6), [0xc, 56, 24, 2, 0x10000, 0x10000]);
+    assert_eq!(cstr(at(11) + 24), "/usr/lib/libSystem.B.dylib");
+}
+
+/// The 16 UUID bytes of an image, and the offset of the `LC_UUID` command.
+fn uuid(b: &[u8]) -> ([u8; 16], usize) {
+    let at = commands(b)[8].1;
+    assert_eq!(u32_at(b, at), 0x1b);
+    assert_eq!(u32_at(b, at + 4), 24);
+    (b[at + 8..at + 24].try_into().unwrap(), at + 8)
+}
+
+#[test]
+fn the_uuid_hashes_the_image_with_the_uuid_zeroed() {
+    let mut b = write(&image()).unwrap();
+    let (id, at) = uuid(&b);
+    b[at..at + 16].fill(0);
+    let sha = sha256::digest(&b);
+    // The first 16 bytes of the hash, with the version nibble 4 and the variant bits 10.
+    let mut want: [u8; 16] = sha[..16].try_into().unwrap();
+    want[6] = want[6] & 0x0f | 0x40;
+    want[8] = want[8] & 0x3f | 0x80;
+    assert_eq!(id, want);
+    assert_eq!((id[6] >> 4, id[8] >> 6), (4, 2));
+}
+
+#[test]
+fn the_uuid_is_stable_and_changes_with_one_code_byte() {
+    let first = uuid(&write(&image()).unwrap()).0;
+    assert_eq!(first, uuid(&write(&image()).unwrap()).0);
+    let mut other = image();
+    other.code[0x20] ^= 1;
+    assert_ne!(first, uuid(&write(&other).unwrap()).0);
 }
 
 #[test]
