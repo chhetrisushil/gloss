@@ -231,6 +231,24 @@ fn least_cases(min: usize, limit_skipped: usize, root_skipped: usize) -> usize {
     min.saturating_sub(limit_skipped + root_skipped)
 }
 
+/// Why the runner of `target` ignores `ulimit -v`: macOS enforces neither limit; every other
+/// runner that ignores it is QEMU user emulation.
+fn limit_cause(target: gloss::target::TargetName) -> &'static str {
+    match target {
+        gloss::target::TargetName::Arm64Macos => "macOS enforces neither RLIMIT_AS nor RLIMIT_DATA",
+        _ => "QEMU user emulation",
+    }
+}
+
+#[test]
+fn the_limit_skip_names_the_runner_that_caused_it() {
+    assert!(limit_cause(gloss::target::TargetName::Arm64Macos).starts_with("macOS"));
+    assert_eq!(
+        limit_cause(gloss::target::TargetName::X86_64Linux),
+        "QEMU user emulation"
+    );
+}
+
 /// What a pass over the cases did on one target.
 struct Counted {
     ran: usize,
@@ -300,7 +318,8 @@ fn run_cases() -> Counted {
             limit_skipped += 1;
             let _ = writeln!(
                 std::io::stderr(),
-                "SKIP {name}: the runner ignores ulimit -v (QEMU, and macOS, which enforces neither RLIMIT_AS nor RLIMIT_DATA)"
+                "SKIP {name}: the runner ignores ulimit -v ({})",
+                limit_cause(current_target())
             );
             continue;
         };
