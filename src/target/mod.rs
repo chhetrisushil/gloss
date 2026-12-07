@@ -163,8 +163,7 @@ impl Target for Arm64Linux {
     }
 }
 
-/// The arm64 macOS target; `for_name` does not hand it out until it can build.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The arm64 macOS target.
 struct Arm64Macos;
 
 impl Target for Arm64Macos {
@@ -180,12 +179,13 @@ impl Target for Arm64Macos {
         arm64_input_place(k, params)
     }
 
-    fn executable(&self, _: &crate::ir::Module) -> Result<Vec<u8>, String> {
-        Err("gloss cannot build for arm64 macOS yet".into())
+    fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String> {
+        arm64::macos_program::executable(m)
     }
 
+    /// Task 15 lists the macOS code.
     fn listing(&self, _: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
-        Err("gloss cannot build for arm64 macOS yet".into())
+        Err("gloss cannot explain for arm64 macOS yet".into())
     }
 }
 
@@ -194,7 +194,7 @@ pub fn for_name(name: TargetName) -> Result<Box<dyn Target>, String> {
     match name {
         TargetName::X86_64Linux => Ok(x86_64_linux()),
         TargetName::Arm64Linux => Ok(Box::new(Arm64Linux)),
-        TargetName::Arm64Macos => Err("gloss cannot build for arm64 macOS yet".into()),
+        TargetName::Arm64Macos => Ok(Box::new(Arm64Macos)),
     }
 }
 
@@ -254,14 +254,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_linux_targets_build_for_now() {
-        assert!(super::for_name(TargetName::X86_64Linux).is_ok());
-        assert!(super::for_name(TargetName::Arm64Linux).is_ok());
-        let err = |n| super::for_name(n).err();
-        assert_eq!(
-            err(TargetName::Arm64Macos).as_deref(),
-            Some("gloss cannot build for arm64 macOS yet")
-        );
+    fn every_target_builds() {
+        for n in [
+            TargetName::X86_64Linux,
+            TargetName::Arm64Linux,
+            TargetName::Arm64Macos,
+        ] {
+            assert!(super::for_name(n).is_ok(), "{n:?}");
+        }
     }
 
     #[test]
@@ -281,10 +281,15 @@ mod tests {
             places(&*super::for_name(TargetName::Arm64Linux).unwrap())
         );
         assert_eq!(mac.input_place(1, 3), "[x29, #48]");
-        let err = "gloss cannot build for arm64 macOS yet";
-        let module = crate::ir::Module::default();
-        assert_eq!(mac.executable(&module), Err(err.to_string()));
-        assert_eq!(mac.listing(&module).err().as_deref(), Some(err));
+        let (_, checked) = crate::check_program("feature start\n  show 1\n");
+        let c = checked.unwrap();
+        let module = crate::lower::lower(c.program(), &c.types, c.src()).unwrap();
+        let bytes = mac.executable(&module).unwrap();
+        assert_eq!(&bytes[..4], &0xfeed_facf_u32.to_le_bytes());
+        assert_eq!(
+            mac.listing(&module).err().as_deref(),
+            Some("gloss cannot explain for arm64 macOS yet")
+        );
     }
 
     #[test]
