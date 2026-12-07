@@ -73,8 +73,12 @@ fn host_decision_is_the_hosts_own_target_on_linux() {
     assert!(host_runs("linux", "aarch64", Arm64Linux));
     assert!(!host_runs("linux", "aarch64", X86_64Linux));
     assert!(!host_runs("macos", "aarch64", X86_64Linux));
-    assert!(!host_runs("macos", "aarch64", Arm64Macos));
+    assert!(host_runs("macos", "aarch64", Arm64Macos));
+    assert!(!host_runs("macos", "x86_64", Arm64Macos));
+    assert!(!host_runs("linux", "aarch64", Arm64Macos));
+    assert!(!host_runs("linux", "x86_64", Arm64Macos));
     assert!(!host_runs("macos", "x86_64", X86_64Linux));
+    assert!(!host_runs("macos", "x86_64", Arm64Linux));
 }
 
 fn script(dir: &PrivateDir, body: &str) -> PathBuf {

@@ -119,6 +119,20 @@ pub fn x86_64_linux() -> Box<dyn Target> {
     Box::new(X86_64Linux)
 }
 
+/// How arm64 writes the stack slot at `offset` from the frame pointer (x29), on any OS.
+fn arm64_place(offset: i64) -> String {
+    if offset < 0 {
+        format!("[x29, #-{}]", -offset)
+    } else {
+        format!("[x29, #{offset}]")
+    }
+}
+
+/// How arm64 writes input `k` of a feature with `params` inputs (a push moves sp by 16).
+fn arm64_input_place(k: usize, params: usize) -> String {
+    arm64_place(16 + 16 * (params - k) as i64)
+}
+
 struct Arm64Linux;
 
 impl Target for Arm64Linux {
@@ -127,15 +141,11 @@ impl Target for Arm64Linux {
     }
 
     fn place(&self, offset: i64) -> String {
-        if offset < 0 {
-            format!("[x29, #-{}]", -offset)
-        } else {
-            format!("[x29, #{offset}]")
-        }
+        arm64_place(offset)
     }
 
     fn input_place(&self, k: usize, params: usize) -> String {
-        self.place(16 + 16 * (params - k) as i64)
+        arm64_input_place(k, params)
     }
 
     fn executable(&self, m: &crate::ir::Module) -> Result<Vec<u8>, String> {
@@ -144,6 +154,32 @@ impl Target for Arm64Linux {
 
     fn listing(&self, m: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
         arm64::listing::listing(&arm64::program::assemble(m)?, m)
+    }
+}
+
+/// The arm64 macOS target; `for_name` does not hand it out until it can build.
+#[cfg_attr(not(test), allow(dead_code))]
+struct Arm64Macos;
+
+impl Target for Arm64Macos {
+    fn name(&self) -> &'static str {
+        "arm64 macOS (calls libSystem)"
+    }
+
+    fn place(&self, offset: i64) -> String {
+        arm64_place(offset)
+    }
+
+    fn input_place(&self, k: usize, params: usize) -> String {
+        arm64_input_place(k, params)
+    }
+
+    fn executable(&self, _: &crate::ir::Module) -> Result<Vec<u8>, String> {
+        Err("gloss cannot build for arm64 macOS yet".into())
+    }
+
+    fn listing(&self, _: &crate::ir::Module) -> Result<Vec<listing::Routine>, String> {
+        Err("gloss cannot build for arm64 macOS yet".into())
     }
 }
 
@@ -158,7 +194,7 @@ pub fn for_name(name: TargetName) -> Result<Box<dyn Target>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TargetName, x86_64_linux};
+    use super::{Arm64Macos, TargetName, x86_64_linux};
 
     #[test]
     fn target_names_parse_and_print() {
@@ -220,6 +256,29 @@ mod tests {
             err(TargetName::Arm64Macos).as_deref(),
             Some("gloss cannot build for arm64 macOS yet")
         );
+    }
+
+    #[test]
+    fn the_arm64_macos_target_is_named_and_places_as_arm64_linux() {
+        use super::Target;
+        let mac = Arm64Macos;
+        assert_eq!(mac.name(), "arm64 macOS (calls libSystem)");
+        let places = |t: &dyn Target| {
+            (
+                t.place(-8),
+                t.place(16),
+                (1..=3).map(|k| t.input_place(k, 3)).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            places(&mac),
+            places(&*super::for_name(TargetName::Arm64Linux).unwrap())
+        );
+        assert_eq!(mac.input_place(1, 3), "[x29, #48]");
+        let err = "gloss cannot build for arm64 macOS yet";
+        let module = crate::ir::Module::default();
+        assert_eq!(mac.executable(&module), Err(err.to_string()));
+        assert_eq!(mac.listing(&module).err().as_deref(), Some(err));
     }
 
     #[test]

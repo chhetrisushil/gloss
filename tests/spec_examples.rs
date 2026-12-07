@@ -1307,8 +1307,8 @@ fn the_spec_quotes_the_target_messages() {
             cli,
         ),
         (
-            "`--target x86-64-linux|arm64-linux (build, test, trace, explain)`",
-            "--target x86-64-linux|arm64-linux (build, test, trace, explain)",
+            "`--target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)`",
+            "--target x86-64-linux|arm64-linux|arm64-macos (build, test, trace, explain)",
             cli,
         ),
     ] {
