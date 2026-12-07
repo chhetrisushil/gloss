@@ -74,6 +74,23 @@ fn executable_is_an_arm64_elf_that_starts_at_start() {
 }
 
 #[test]
+fn a_feature_of_thirty_thousand_lines_builds_with_its_far_branches_relaxed() {
+    // Every `add` can fail, and its failure code is at the end of the function.
+    let mut text = String::from("feature start\n  set n to 0\n");
+    for _ in 0..15_000 {
+        text.push_str("  show n\n  add 1 to n\n");
+    }
+    let (_, checked) = crate::check_program(&text);
+    let c = checked.unwrap();
+    let m = crate::lower::lower(c.program(), &c.types, c.src()).unwrap();
+    let far = |a: &&A| matches!(a, A::Label(l) if l.starts_with("Lf_start_far"));
+    let relaxed = assemble(&m).unwrap().code().iter().filter(far).count();
+    assert!(relaxed > 0, "some branch is out of reach of its label");
+    let bytes = executable(&m).expect("the executable builds");
+    assert_eq!(&bytes[..4], b"\x7fELF");
+}
+
+#[test]
 fn assembly_concatenated_is_what_executable_encodes() {
     let m = small_module();
     let xs = assemble(&m).unwrap().code();
