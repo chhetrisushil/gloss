@@ -68,6 +68,7 @@ pub(crate) fn target_address(img: &Image, sym: &Sym) -> Result<u64, String> {
             Ok(DATA_BASE + *off as u64)
         }
         Sym::Label(_) => Err(format!("label {sym:?} is still unresolved")),
+        Sym::Import(_) => Err(missing()),
     }
 }
 

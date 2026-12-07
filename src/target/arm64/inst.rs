@@ -77,6 +77,17 @@ pub enum A {
     /// `ldrb` when `scaled_byte_offset` holds, else `ldurb`.
     Ldrb(R, R, i32),
     Strb(R, R, i32),
+    /// `sxtw d, w(s)`: the low 32 bits sign-extended.
+    Sxtw(R, R),
+    /// A 32-bit load, zero-extended; the offset is a multiple of 4 in 0..=16380 (else `Err`).
+    LdrW(R, R, i32),
+    /// A 16-bit load, zero-extended; the offset is a multiple of 2 in 0..=8190 (else `Err`).
+    Ldrh(R, R, i32),
+    /// A 32-bit store, with the offsets of `LdrW`.
+    StrW(R, R, i32),
+    /// `ldr r, [r, #:lo12:sym]`: loads the 8-byte `__got` slot of `sym`, the base being the
+    /// destination. The offset is left zero for `RefKind::Lo12Scaled8`.
+    LdrGot(R, Sym),
     StrPre(R, R, i32),
     LdrPost(R, R, i32),
     StpPre(R, R, R, i32),
@@ -167,6 +178,11 @@ pub fn text(a: &A) -> String {
         A::Str(t, b, o) => mem_op("str", "stur", scaled_word_offset(*o), reg(*t), *b, *o),
         A::Ldrb(t, b, o) => mem_op("ldrb", "ldurb", scaled_byte_offset(*o), wreg(*t), *b, *o),
         A::Strb(t, b, o) => mem_op("strb", "sturb", scaled_byte_offset(*o), wreg(*t), *b, *o),
+        A::Sxtw(d, s) => format!("sxtw {}, {}", reg(*d), wreg(*s)),
+        A::LdrW(t, b, o) => mem_op("ldr", "ldr", true, wreg(*t), *b, *o),
+        A::Ldrh(t, b, o) => mem_op("ldrh", "ldrh", true, wreg(*t), *b, *o),
+        A::StrW(t, b, o) => mem_op("str", "str", true, wreg(*t), *b, *o),
+        A::LdrGot(t, s) => format!("ldr {}, [{}, {}]", reg(*t), reg(*t), sym(s)),
         A::StrPre(t, b, o) => format!("str {}, [{}, #{o}]!", reg(*t), reg(*b)),
         A::LdrPost(t, b, o) => format!("ldr {}, [{}], #{o}", reg(*t), reg(*b)),
         A::StpPre(t, u, b, o) => format!("stp {}, {}, [{}, #{o}]!", reg(*t), reg(*u), reg(*b)),

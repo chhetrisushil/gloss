@@ -95,6 +95,8 @@ fn norm_ours(a: &A, enc: &Encoded, addr: usize) -> String {
         (_, Some(&at)) => with_last(&t, &(at as i64 - addr as i64).to_string()),
         (A::Adrp(..), _) => with_last(&t, "0"),
         (A::AddLo(..), _) => with_last(&t, "#0x0"),
+        // objdump prints the zero offset away: `ldr x16, [x16]`
+        (A::LdrGot(..), _) => format!("{}]", t.rsplit_once(", ").map_or("", |p| p.0)),
         _ => t,
     };
     squash(&t)
@@ -148,6 +150,7 @@ fn ref_problems(real: &[&A], enc: &Encoded) -> Vec<String> {
         .filter_map(|(i, a)| match a {
             A::Adrp(_, s) => Some((i, RefKind::Page21, s)),
             A::AddLo(_, _, s) => Some((i, RefKind::Lo12, s)),
+            A::LdrGot(_, s) => Some((i, RefKind::Lo12Scaled8, s)),
             _ => None,
         })
         .map(|(i, kind, s)| DataRef {
@@ -217,11 +220,16 @@ pub fn index(a: &A) -> usize {
         A::Svc => 47,
         A::Label(..) => 48,
         A::Comment(..) => 49,
+        A::Sxtw(..) => 50,
+        A::LdrW(..) => 51,
+        A::Ldrh(..) => 52,
+        A::StrW(..) => 53,
+        A::LdrGot(..) => 54,
     }
 }
 
 /// How many variants `A` has.
-pub const VARIANTS: usize = 50;
+pub const VARIANTS: usize = 55;
 
 #[cfg(test)]
 mod tests {

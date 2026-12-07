@@ -344,3 +344,54 @@ fn registers_a_wide_move_cannot_name_are_refused() {
     assert!(refuses(A::MovZ(R::X(31), 1, 0)).contains("x31"));
     assert!(refuses(A::MovK(R::X(32), 1, 0)).contains("x32"));
 }
+
+#[test]
+fn sign_extend_and_the_word_and_halfword_forms() {
+    // Words from `as` and `objdump -d` in gloss-arm64.
+    check(A::Sxtw(X0, X0), "sxtw x0, w0", 0x93407c00);
+    check(A::Sxtw(X17, X9), "sxtw x17, w9", 0x93407d31);
+    check(A::LdrW(X0, X9, 0), "ldr w0, [x9]", 0xb9400120);
+    check(A::LdrW(X0, X9, 4), "ldr w0, [x9, #4]", 0xb9400520);
+    check(A::LdrW(X17, SP, 0), "ldr w17, [sp]", 0xb94003f1);
+    check(A::LdrW(X17, SP, 16380), "ldr w17, [sp, #16380]", 0xb97ffff1);
+    check(A::Ldrh(X0, X9, 0), "ldrh w0, [x9]", 0x79400120);
+    check(A::Ldrh(X0, X9, 4), "ldrh w0, [x9, #4]", 0x79400920);
+    check(A::Ldrh(X17, SP, 0), "ldrh w17, [sp]", 0x794003f1);
+    check(A::Ldrh(X17, SP, 8190), "ldrh w17, [sp, #8190]", 0x797ffff1);
+    check(A::StrW(X0, X9, 0), "str w0, [x9]", 0xb9000120);
+    check(A::StrW(X0, X9, 4), "str w0, [x9, #4]", 0xb9000520);
+    check(A::StrW(X17, SP, 0), "str w17, [sp]", 0xb90003f1);
+    check(A::StrW(X17, SP, 16380), "str w17, [sp, #16380]", 0xb93ffff1);
+}
+
+#[test]
+fn a_word_or_halfword_offset_that_is_not_scaled_is_refused() {
+    for o in [1, 2, 3, 6, -4, 16384, 16388] {
+        assert!(refuses(A::LdrW(X0, X9, o)).contains("offset"), "{o}");
+        assert!(refuses(A::StrW(X0, X9, o)).contains("offset"), "{o}");
+    }
+    for o in [1, 3, -2, 8192, 8194] {
+        assert!(refuses(A::Ldrh(X0, X9, o)).contains("offset"), "{o}");
+    }
+    assert!(encode(&[A::Ldrh(X0, X9, 2)]).is_ok());
+}
+
+#[test]
+fn a_got_load_leaves_its_offset_zero_and_asks_for_the_scaled_low_bits() {
+    let s = Sym::Import("write");
+    let a = A::LdrGot(X16, s.clone());
+    assert_eq!(text(&a), "ldr x16, [x16, got_write]");
+    let e = encode(&[A::MovR(X0, X1), a]).unwrap();
+    // `ldr x16, [x16]`
+    assert_eq!(e.words[1], 0xf9400210);
+    assert_eq!(
+        e.refs,
+        vec![super::encode::DataRef {
+            at: 4,
+            kind: super::encode::RefKind::Lo12Scaled8,
+            sym: s
+        }]
+    );
+    assert!(refuses(A::LdrGot(SP, Sym::Import("read"))).contains("sp"));
+    assert!(refuses(A::LdrGot(ZR, Sym::Import("read"))).contains("xzr"));
+}
