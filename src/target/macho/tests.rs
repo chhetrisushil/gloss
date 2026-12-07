@@ -44,10 +44,10 @@ fn commands(b: &[u8]) -> Vec<(u32, usize)> {
 fn the_header_is_a_pie_arm64_executable() {
     let b = write(&image()).unwrap();
     let words: Vec<u32> = (0..8).map(|i| u32_at(&b, 4 * i)).collect();
-    // Two commands: the 72-byte PAGEZERO and the 152-byte TEXT segment (the others come later).
+    // Five segment commands: 72 + 152 + 232 + 152 + 72 bytes (the others come later).
     assert_eq!(
         words,
-        [0xfeed_facf, 0x0100_000c, 0, 2, 2, 224, 0x0020_0085, 0]
+        [0xfeed_facf, 0x0100_000c, 0, 2, 5, 680, 0x0020_0085, 0]
     );
 }
 
@@ -80,9 +80,12 @@ fn segments(b: &[u8]) -> Vec<Seg> {
 }
 
 #[test]
-fn the_page_zero_and_text_segments_hold_the_code_at_0x4000() {
+fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
     let b = write(&image()).unwrap();
     let text = ("__text", 0x1_0000_4000, 0x48, 0x4000, 2, 0x8000_0400);
+    let got = ("__got", 0x1_0000_8000, 144, 0x8000, 3, 6);
+    let konst = ("__const", 0x1_0000_8090, 0x30, 0x8090, 3, 0);
+    let bss = ("__bss", 0x1_0000_c000, 0x100, 0, 3, 1);
     let want = [
         ("__PAGEZERO", [0, 0x1_0000_0000, 0, 0], [0, 0, 0], vec![]),
         (
@@ -91,9 +94,27 @@ fn the_page_zero_and_text_segments_hold_the_code_at_0x4000() {
             [5, 5, 0],
             vec![text],
         ),
+        (
+            "__DATA_CONST",
+            [0x1_0000_8000, 0x4000, 0x8000, 0x4000],
+            [3, 3, 0x10],
+            vec![got, konst],
+        ),
+        (
+            "__DATA",
+            [0x1_0000_c000, 0x4000, 0, 0],
+            [3, 3, 0],
+            vec![bss],
+        ),
+        (
+            "__LINKEDIT",
+            [0x1_0001_0000, 0x4000, 0xc000, 0],
+            [1, 1, 0],
+            vec![],
+        ),
     ];
     let got = segments(&b);
-    assert_eq!(got.len(), 2);
+    assert_eq!(got.len(), 5);
     for (g, w) in got.iter().zip(want) {
         assert_eq!((g.0.as_str(), g.1, g.2), (w.0, w.1, w.2));
         let sections: Vec<_> =
@@ -102,9 +123,12 @@ fn the_page_zero_and_text_segments_hold_the_code_at_0x4000() {
                 .collect();
         assert_eq!(sections, w.3);
     }
-    assert_eq!(b.len(), 0x8000);
+    // The code at 0x4000, zeros for the got, then the rodata, up to the LINKEDIT start.
+    assert_eq!(b.len(), 0xc000);
     assert_eq!(b[0x4000..0x4048], image().code[..]);
-    assert!(b[0x4048..].iter().all(|&c| c == 0));
+    assert!(b[0x4048..0x8090].iter().all(|&c| c == 0));
+    assert_eq!(b[0x8090..0x80c0], image().rodata[..]);
+    assert!(b[0x80c0..].iter().all(|&c| c == 0));
 }
 
 #[test]

@@ -72,6 +72,9 @@ const FLAGS: u32 = 0x0020_0085;
 const LC_SEGMENT_64: u32 = 0x19;
 /// `S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS`, as ld writes for `__text`.
 const TEXT_FLAGS: u32 = 0x8000_0400;
+const GOT_FLAGS: u32 = 6; // S_NON_LAZY_SYMBOL_POINTERS
+const S_ZEROFILL: u32 = 1;
+const SG_READ_ONLY: u32 = 0x10;
 
 struct Out(Vec<u8>);
 
@@ -153,9 +156,31 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
         flags: 0,
         sections,
     };
+    let l = p.layout();
+    let data_vm = align_up(img.data_size as u64, PAGE);
+    let linkedit_off = p.text_size + p.const_seg_size;
+    let section = |name, addr, size: usize, offset, flags| Section {
+        name,
+        addr,
+        size: size as u64,
+        offset,
+        align: 3,
+        flags,
+    };
+    let const_off = p.text_size as u32;
+    let got = section(
+        "__got",
+        l.got_address,
+        p.got_size as usize,
+        const_off,
+        GOT_FLAGS,
+    );
+    let konst_off = const_off + p.got_size as u32;
+    let konst = section("__const", l.rodata_address, img.rodata.len(), konst_off, 0);
+    let bss = section("__bss", l.data_address, img.data_size, 0, S_ZEROFILL);
     let text = Section {
         name: "__text",
-        addr: p.layout().code_address,
+        addr: l.code_address,
         size: img.code.len() as u64,
         offset: PAGE as u32,
         align: 2,
@@ -169,6 +194,25 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
             (0, p.text_size),
             5,
             vec![text],
+        ),
+        Segment {
+            flags: SG_READ_ONLY,
+            ..seg(
+                "__DATA_CONST",
+                (l.got_address, p.const_seg_size),
+                (p.text_size, p.const_seg_size),
+                3,
+                vec![got, konst],
+            )
+        },
+        // `__bss` has no bytes in the file, so the segment takes none either.
+        seg("__DATA", (l.data_address, data_vm), (0, 0), 3, vec![bss]),
+        seg(
+            "__LINKEDIT",
+            (l.data_address + data_vm, PAGE),
+            (linkedit_off, 0),
+            1,
+            vec![],
         ),
     ];
     let mut cmds = Out(vec![]);
@@ -187,7 +231,9 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     o.0.extend(cmds.0);
     o.0.resize(PAGE as usize, 0);
     o.0.extend_from_slice(&img.code);
-    o.0.resize(p.text_size as usize, 0);
+    o.0.resize(konst_off as usize, 0); // the code's padding, then the zeroed got
+    o.0.extend_from_slice(&img.rodata);
+    o.0.resize(linkedit_off as usize, 0);
     Ok(o.0)
 }
 
