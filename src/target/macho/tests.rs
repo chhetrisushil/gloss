@@ -44,10 +44,11 @@ fn commands(b: &[u8]) -> Vec<(u32, usize)> {
 fn the_header_is_a_pie_arm64_executable() {
     let b = write(&image()).unwrap();
     let words: Vec<u32> = (0..8).map(|i| u32_at(&b, 4 * i)).collect();
-    // Five segment commands: 72 + 152 + 232 + 152 + 72 bytes (the others come later).
+    // Five segment commands (72 + 152 + 232 + 152 + 72 bytes) and six others (24 + 80 + 32 +
+    // 24 + 24 + 56). The UUID, the fixups and the signature come in later tasks.
     assert_eq!(
         words,
-        [0xfeed_facf, 0x0100_000c, 0, 2, 5, 680, 0x0020_0085, 0]
+        [0xfeed_facf, 0x0100_000c, 0, 2, 11, 920, 0x0020_0085, 0]
     );
 }
 
@@ -129,6 +130,36 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
     assert!(b[0x4048..0x8090].iter().all(|&c| c == 0));
     assert_eq!(b[0x8090..0x80c0], image().rodata[..]);
     assert!(b[0x80c0..].iter().all(|&c| c == 0));
+}
+
+#[test]
+fn the_other_commands_follow_the_segments_in_b13s_order() {
+    let b = write(&image()).unwrap();
+    let cmds = commands(&b);
+    let ids: Vec<u32> = cmds.iter().map(|c| c.0).collect();
+    assert_eq!(ids[5..], [0x2, 0xb, 0xe, 0x32, 0x8000_0028, 0xc]);
+    let at = |i: usize| cmds[i].1;
+    let cstr = |from: usize| {
+        let s = b[from..].iter().take_while(|&&c| c != 0);
+        String::from_utf8(s.copied().collect()).unwrap()
+    };
+    // LC_SYMTAB: empty tables at the start of __LINKEDIT (file offset 0xc000).
+    let words =
+        |from: usize, n: usize| (0..n).map(|k| u32_at(&b, from + 4 * k)).collect::<Vec<_>>();
+    assert_eq!(words(at(5), 6), [2, 24, 0xc000, 0, 0xc000, 0]);
+    assert_eq!(words(at(6), 20), [vec![0xb, 80], vec![0; 18]].concat());
+    // LC_LOAD_DYLINKER: the name at offset 12, the command padded to 32.
+    assert_eq!(words(at(7), 2), [0xe, 32]);
+    assert_eq!(u32_at(&b, at(7) + 8), 12);
+    assert_eq!(cstr(at(7) + 12), "/usr/lib/dyld");
+    // LC_BUILD_VERSION: macOS, minos 12.0, sdk 12.0, no tools.
+    assert_eq!(words(at(8), 6), [0x32, 24, 1, 0xc0000, 0xc0000, 0]);
+    // LC_MAIN: entryoff 0x4000 + 0x10, stacksize 0.
+    assert_eq!(words(at(9), 2), [0x8000_0028, 24]);
+    assert_eq!((u64_at(&b, at(9) + 8), u64_at(&b, at(9) + 16)), (0x4010, 0));
+    // LC_LOAD_DYLIB: the name at offset 24, padded to 56; timestamp 2, versions 1.0.0.
+    assert_eq!(words(at(10), 6), [0xc, 56, 24, 2, 0x10000, 0x10000]);
+    assert_eq!(cstr(at(10) + 24), "/usr/lib/libSystem.B.dylib");
 }
 
 #[test]
