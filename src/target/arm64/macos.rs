@@ -4,7 +4,7 @@
 
 use super::inst::{A, Cc, R};
 use super::linux::imm;
-use crate::ir::Prim;
+use crate::ir::{OpenMode, Prim};
 use crate::target::Sym;
 
 /// The `libSystem` functions every executable binds, in the order of the `__got` slots. The
@@ -39,6 +39,15 @@ const MAP_PRIVATE_ANON: i64 = 0x1002;
 /// macOS's `ELOOP`, and Linux's, which is what `ir::LINK` names.
 const ELOOP_MACOS: u16 = 62;
 const ELOOP_LINUX: u16 = 40;
+
+const O_WRONLY: i64 = 1;
+const O_CREAT: i64 = 0x200;
+const O_TRUNC: i64 = 0x400;
+const O_DIRECTORY: i64 = 0x10_0000;
+const O_CLOEXEC: i64 = 0x100_0000;
+const O_NOFOLLOW_ANY: i64 = 0x2000_0000;
+/// `ir::CWD` is -100; it becomes `AT_FDCWD` (-2), `movn x0, #1` (B8).
+const CWD: u16 = 100;
 
 fn x(n: u8) -> R {
     R::X(n)
@@ -95,9 +104,51 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
             call("pthread_get_stackaddr_np", out);
             out.push(A::MovR(x(1), x(19)));
         }
+        Prim::Open(mode) if mode != OpenMode::Probe => open(mode, unique, out),
         _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
     }
     Ok(())
+}
+
+/// B8: `x0` equal to `ir::CWD` (-100) becomes `AT_FDCWD` (-2).
+fn folder(unique: &str, out: &mut Vec<A>) {
+    let skip = format!("{unique}_cwd");
+    out.extend([
+        A::AddsI(R::Xzr, x(0), CWD),
+        A::Bcc(Cc::Ne, skip.clone()),
+        A::MovN(x(0), 1, 0),
+        A::Label(skip),
+    ]);
+}
+
+/// `openat(folder, path, flags[, mode])`. `Create`'s mode is variadic, so on Apple arm64 it is
+/// a stack word (B6).
+fn open(mode: OpenMode, unique: &str, out: &mut Vec<A>) {
+    let flags = O_NOFOLLOW_ANY | O_CLOEXEC;
+    let flags = match mode {
+        OpenMode::Folder => flags | O_DIRECTORY,
+        OpenMode::Create => flags | O_WRONLY | O_CREAT | O_TRUNC,
+        _ => flags,
+    };
+    let create = mode == OpenMode::Create;
+    out.push(A::MovR(x(19), x(1)));
+    if create {
+        pop(9, out);
+    }
+    pop(1, out);
+    pop(0, out);
+    folder(unique, out);
+    imm(2, flags, out);
+    if create {
+        out.extend([A::SubI(R::Sp, R::Sp, 16), A::Str(x(9), R::Sp, 0)]);
+    }
+    call("openat", out);
+    if create {
+        out.push(A::AddI(R::Sp, R::Sp, 16));
+    }
+    out.push(A::Sxtw(x(0), x(0)));
+    errno(unique, out);
+    out.push(A::MovR(x(1), x(19)));
 }
 
 /// `mmap(0, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0)`; `MAP_FAILED` gives 0.
