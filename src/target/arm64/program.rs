@@ -54,6 +54,16 @@ pub(super) fn patch(
     refs: &[DataRef],
     resolve: impl Fn(&Sym) -> Result<u64, String>,
 ) -> Result<(), String> {
+    patch_at(words, refs, code_address(), resolve)
+}
+
+/// As `patch`, for code that starts at `code_start`.
+pub(super) fn patch_at(
+    words: &mut [u32],
+    refs: &[DataRef],
+    code_start: u64,
+    resolve: impl Fn(&Sym) -> Result<u64, String>,
+) -> Result<(), String> {
     for r in refs {
         let addr = resolve(&r.sym)?;
         let word = words
@@ -61,7 +71,7 @@ pub(super) fn patch(
             .ok_or_else(|| format!("data reference at {} is outside the code", r.at))?;
         match r.kind {
             RefKind::Page21 => {
-                let pc = code_address() + r.at as u64;
+                let pc = code_start + r.at as u64;
                 let pages = ((addr & !0xfff) as i64 - (pc & !0xfff) as i64) >> 12;
                 if !(-(1 << 20)..(1 << 20)).contains(&pages) {
                     return Err(format!("{:?} is out of adrp reach", r.sym));

@@ -38,6 +38,9 @@ mod macos_entry_tests;
 mod macos_file_tests;
 #[cfg(test)]
 mod macos_process_tests;
+pub mod macos_program;
+#[cfg(test)]
+mod macos_program_tests;
 #[cfg(test)]
 mod macos_tests;
 pub mod program;
