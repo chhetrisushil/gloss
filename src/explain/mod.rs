@@ -29,7 +29,6 @@ pub(crate) fn listing(
     routines: &[Routine],
     texts: &[Vec<u8>],
 ) -> String {
-    let place = |offset: i64| target.place(offset);
     let mut out = format!("Explain {name} for {}\n\n", target.name());
     for routine in routines {
         let Some(fnotes) = notes.functions.get(&routine.name) else {
@@ -51,7 +50,7 @@ pub(crate) fn listing(
                 here: file,
                 main: &loaded.main_name,
             };
-            names(&mut out, info, fnotes, view, &place);
+            names(&mut out, info, fnotes, view, target);
         }
         out.push('\n');
         items(&mut out, src, routine, Some(fnotes), texts);
@@ -88,8 +87,10 @@ fn names(
     info: &FeatureInfo,
     notes: &FunctionNotes,
     view: View,
-    place: &dyn Fn(i64) -> String,
+    target: &dyn Target,
 ) {
+    let place = |offset: i64| target.place(offset);
+    let place = &place;
     let count = info.inputs.len();
     let mut seen: Vec<&str> = Vec::new();
     for (k, (name, ty)) in info.inputs.iter().enumerate() {
@@ -98,7 +99,7 @@ fn names(
             "  {name}: {}, input {}, at {}\n",
             ty.describe(view),
             k + 1,
-            place(16 + 8 * (count - k - 1) as i64)
+            target.input_place(k + 1, count)
         ));
     }
     for (name, ty, line) in &info.vars {
@@ -232,11 +233,15 @@ mod tests {
          feature start\n  show (total_of with (list of 1, 2, 3))\n";
 
     fn explain(text: &str) -> String {
+        explain_on(crate::target::TargetName::X86_64Linux, text)
+    }
+
+    fn explain_on(name: crate::target::TargetName, text: &str) -> String {
         let src = Source::new(text);
         let program = crate::parse_source(&src).expect("parses");
         let types = check(&program, &src).types.expect("checks clean");
         let (module, notes) = lower_explained(&program, &types, &src).expect("lowers");
-        let target = crate::target::x86_64_linux();
+        let target = crate::target::for_name(name).expect("a target");
         let routines = target.listing(&module).expect("lists");
         let loaded = crate::program::load::Loaded {
             main_name: "main.gloss".into(),
@@ -300,6 +305,28 @@ mod tests {
             let line = out
                 .lines()
                 .find(|l| l.starts_with(&format!("    mov rax, {at}")));
+            assert!(
+                line.is_some_and(|l| l.ends_with(&format!("; {name}"))),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn arm64_inputs_are_addressed_with_the_sixteen_byte_push_stride() {
+        let out = explain_on(
+            crate::target::TargetName::Arm64Linux,
+            "feature sum3\n  needs a as number, b as number, c as number\n  \
+             give a + b + c\n\nfeature start\n  show (sum3 with 1, 2, 3)\n",
+        );
+        let want = "feature sum3 (line 1)\n  a: number, input 1, at [x29, #48]\n  \
+                    b: number, input 2, at [x29, #32]\n  c: number, input 3, at [x29, #16]\n\n";
+        assert!(out.contains(want), "{out}");
+        // The instructions use the same addresses.
+        for (at, name) in [("#48", "a"), ("#32", "b"), ("#16", "c")] {
+            let line = out
+                .lines()
+                .find(|l| l.starts_with(&format!("    ldr x0, [x29, {at}]")));
             assert!(
                 line.is_some_and(|l| l.ends_with(&format!("; {name}"))),
                 "{out}"
