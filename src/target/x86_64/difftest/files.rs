@@ -208,8 +208,10 @@ fn snapshot(dir: &Path) -> Files {
 /// `ENOSYS`: what Rosetta, which runs the Linux machine on a Mac, gives for `openat2`.
 const ENOSYS: i64 = -38;
 
-/// Whether the machine that runs the programs knows `openat2`.
-fn has_openat2(target: TargetName) -> Option<bool> {
+/// Whether the machine that runs the programs knows the call behind `Open`: on Linux
+/// `openat2` (Rosetta answers `ENOSYS`); macOS has no such call and always knows its own
+/// `fstatat`, so it is true there.
+fn has_path_open(target: TargetName) -> Option<bool> {
     let steps = [open(OpenMode::Probe, ".")];
     let dir = TempDir::new();
     let ran = run_in(target, &module(&steps), b"", DEADLINE, &dir)?;
@@ -295,13 +297,33 @@ pub fn escapes(target: TargetName) {
     super::ran_note(target, "file rename escapes");
     let real = snapshot(&dir.0);
     assert_eq!(real.files.keys().collect::<Vec<_>>(), ["a.txt"]);
+    // R20: the macOS check is stricter than Linux, so these too are asked of the real run
+    // only. Any `..` component is refused, even one that stays beneath the folder; a name that
+    // only looks like it (`..a`, `a..`, `...`) is not refused and is just missing.
+    let steps = [
+        open(OpenMode::Folder, "sub/.."),
+        open(OpenMode::Read, "sub/../a.txt"),
+        open(OpenMode::Read, "..a"),
+        open(OpenMode::Read, "a.."),
+        open(OpenMode::Read, "..."),
+    ];
+    let dir = TempDir::new();
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    std::fs::write(dir.0.join("a.txt"), "hello").unwrap();
+    let Some(ran) = run_in(target, &module(&steps), b"", DEADLINE, &dir) else {
+        return;
+    };
+    let got = results(&ran.expect("the program ends").1, &steps);
+    let wants = [ESCAPES, ESCAPES, NOT_FOUND, NOT_FOUND, NOT_FOUND];
+    assert_eq!(got, wants, "interior dotdot");
+    super::ran_note(target, "file interior dotdot");
 }
 
 /// Runs every file program. Under `orb` on Rosetta, which lacks `openat2`, the real runs are
 /// skipped, visibly, and only `irsim` is checked against the expected results; ENOSYS on any
 /// other runner is a failure. The real runs are on `target`.
 pub fn programs(target: TargetName) {
-    let real = match has_openat2(target) {
+    let real = match has_path_open(target) {
         Some(true) => Some(target),
         // Rosetta, which `orb` may use on a Mac for x86-64, has no openat2: skip, visibly.
         Some(false) if target == TargetName::X86_64Linux && under_orb(target) => None,
@@ -467,8 +489,10 @@ fn folder_cases(real: Option<TargetName>) {
         open_in(OpenMode::Create, FD, "y"),
         open(OpenMode::Read, "/a.txt"),
         open(OpenMode::Probe, "sub"),
+        probed_step(Prim::Mode),
     ];
-    let wants = [FD, FD + 1, ESCAPES, FD + 2, ESCAPES, 0];
+    // The probe is recorded by its sign; `Mode` on it shows a wrong positive value.
+    let wants = [FD, FD + 1, ESCAPES, FD + 2, ESCAPES, 0, 0o755];
     check("beneath a folder", &setup, &steps, &wants, real);
     let steps = [
         open(OpenMode::Folder, "sub"),
