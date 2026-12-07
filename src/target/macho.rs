@@ -3,6 +3,8 @@
 
 use super::sha256;
 
+pub mod fixups;
+
 const PAGE: u64 = 0x4000;
 const BASE: u64 = 0x1_0000_0000;
 
