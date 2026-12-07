@@ -293,7 +293,10 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     }
     let chained = fixups::chains(&fixups, img.imports.len(), p.const_seg_size)?;
     // `__DATA_CONST` is segment 2 of 5; the blob names it by its memory offset from the image.
-    let blob = fixups::encode(&chained, 5, 2, l.got_address - BASE, img.imports);
+    // dyld looks up the C symbol names, which carry a leading underscore.
+    let symbols: Vec<String> = img.imports.iter().map(|n| format!("_{n}")).collect();
+    let names: Vec<&str> = symbols.iter().map(String::as_str).collect();
+    let blob = fixups::encode(&chained, 5, 2, l.got_address - BASE, &names);
     // The signature starts 16-aligned after the blob; `__LINKEDIT` runs to its end.
     let sig_off = (linkedit_off + blob.len() as u64).next_multiple_of(16);
     let sig_size = sign::size(sig_off as usize) as u64;

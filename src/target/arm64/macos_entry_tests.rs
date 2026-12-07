@@ -32,6 +32,8 @@ fn the_entry_code_builds_the_block_and_stores_it_in_entry_sp() {
         lines,
         [
             "_start:",
+            "lsl x0, x0, #32",
+            "lsr x0, x0, #32",
             "add x9, x0, #0x4",
             "lsl x9, x9, #3",
             "add x9, x9, #0xf",
@@ -93,6 +95,11 @@ const ENTRY_SP: u64 = 0xe000;
 
 /// Runs the entry code for `argc` arguments at `argv`; returns the model.
 fn run(argc: u64) -> Model {
+    run_with_x0(argc, argc)
+}
+
+/// As `run`, with `x0` holding `x0` (argc plus whatever sits in its upper half).
+fn run_with_x0(argc: u64, x0: u64) -> Model {
     let code = entry();
     let labels: HashMap<&str, usize> = code
         .iter()
@@ -108,7 +115,7 @@ fn run(argc: u64) -> Model {
         sp: top,
         mem: HashMap::new(),
     };
-    m.x[0] = argc;
+    m.x[0] = x0;
     m.x[1] = argv;
     for i in 0..argc {
         m.mem.insert(argv + 8 * i, 0x2000 + 0x10 * i);
@@ -124,6 +131,7 @@ fn run(argc: u64) -> Model {
             A::Add(d, a, b) => m.set(d, m.get(a) + m.get(b)),
             A::Sub(d, a, b) => m.set(d, m.get(a) - m.get(b)),
             A::Lsl(d, a, n) => m.set(d, m.get(a) << n),
+            A::Lsr(d, a, n) => m.set(d, m.get(a) >> n),
             A::And(d, a, b) => m.set(d, m.get(a) & m.get(b)),
             A::MovN(d, v, 0) => m.set(d, !u64::from(*v)),
             A::MovR(d, s) | A::MovSp(d, s) => m.set(d, m.get(s)),
@@ -148,6 +156,14 @@ fn run(argc: u64) -> Model {
         pc = next;
     }
     m
+}
+
+#[test]
+fn argc_is_the_low_word_of_x0() {
+    // `main`'s argc is an `int`: the upper half of `x0` is not defined.
+    let m = run_with_x0(2, 0xdead_beef_0000_0002);
+    assert_eq!(0x7000_0000_0000 - m.sp, 48);
+    assert_eq!(m.mem[&m.sp], 2);
 }
 
 #[test]
