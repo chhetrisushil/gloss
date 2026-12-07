@@ -1,7 +1,8 @@
 //! A Mach-O executable for arm64 macOS: the header, five segments and the load commands.
-//! The chained fixups are in `fixups`; the code signature is added by a later task.
+//! The chained fixups are in `fixups`; the ad-hoc code signature, which ends the file, is in
+//! `sign`.
 
-use super::sha256;
+use super::{sha256, sign};
 
 pub mod fixups;
 use fixups::{Fixup, FixupKind};
@@ -84,6 +85,7 @@ const LC_LOAD_DYLINKER: u32 = 0xe;
 const LC_UUID: u32 = 0x1b;
 const LC_BUILD_VERSION: u32 = 0x32;
 const LC_MAIN: u32 = 0x8000_0028;
+const LC_CODE_SIGNATURE: u32 = 0x1d;
 const LC_DYLD_CHAINED_FIXUPS: u32 = 0x8000_0034;
 const PLATFORM_MACOS: u32 = 1;
 /// `S_REGULAR`, not `S_NON_LAZY_SYMBOL_POINTERS` (6): dyld aborts with "section __got
@@ -196,6 +198,7 @@ fn other_commands(
     linkedit_off: u64,
     fixups_len: u64,
     uuid: [u8; 16],
+    signature: (u64, u64),
 ) -> Vec<Vec<u8>> {
     let fixups = command(LC_DYLD_CHAINED_FIXUPS, |o| {
         o.u32(linkedit_off as u32);
@@ -229,6 +232,11 @@ fn other_commands(
             "/usr/lib/libSystem.B.dylib",
             &[2, 0x10000, 0x10000],
         ),
+        // The last command, as ld places it: the signature at the end of `__LINKEDIT`.
+        command(LC_CODE_SIGNATURE, |o| {
+            o.u32(signature.0 as u32);
+            o.u32(signature.1 as u32);
+        }),
     ]
 }
 
@@ -286,6 +294,10 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     let chained = fixups::chains(&fixups, img.imports.len(), p.const_seg_size)?;
     // `__DATA_CONST` is segment 2 of 5; the blob names it by its memory offset from the image.
     let blob = fixups::encode(&chained, 5, 2, l.got_address - BASE, img.imports);
+    // The signature starts 16-aligned after the blob; `__LINKEDIT` runs to its end.
+    let sig_off = (linkedit_off + blob.len() as u64).next_multiple_of(16);
+    let sig_size = sign::size(sig_off as usize) as u64;
+    let linkedit_size = sig_off + sig_size - linkedit_off;
     let section = |name, addr, size: usize, offset, flags| Section {
         name,
         addr,
@@ -336,8 +348,8 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
         seg("__DATA", (l.data_address, data_vm), (0, 0), 3, vec![bss]),
         seg(
             "__LINKEDIT",
-            (l.data_address + data_vm, linkedit_vmsize(blob.len() as u64)),
-            (linkedit_off, blob.len() as u64),
+            (l.data_address + data_vm, linkedit_vmsize(linkedit_size)),
+            (linkedit_off, linkedit_size),
             1,
             vec![],
         ),
@@ -347,7 +359,13 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
         s.emit(&mut cmds);
     }
     let entry_off = PAGE + img.entry as u64;
-    let others = other_commands(entry_off, linkedit_off, blob.len() as u64, uuid);
+    let others = other_commands(
+        entry_off,
+        linkedit_off,
+        blob.len() as u64,
+        uuid,
+        (sig_off, sig_size),
+    );
     for c in &others {
         cmds.0.extend_from_slice(c);
     }
@@ -371,6 +389,9 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
     }
     o.0.resize(linkedit_off as usize, 0);
     o.0.extend_from_slice(&blob);
+    o.0.resize(sig_off as usize, 0);
+    let signature = sign::signature(&o.0, p.text_size);
+    o.0.extend_from_slice(&signature);
     Ok(o.0)
 }
 

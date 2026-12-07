@@ -48,7 +48,7 @@ fn the_header_is_a_pie_arm64_executable() {
     // 32 + 24 + 24 + 24 + 56). The signature command comes in task 8, which updates these.
     assert_eq!(
         words,
-        [0xfeed_facf, 0x0100_000c, 0, 2, 13, 960, 0x0020_0085, 0]
+        [0xfeed_facf, 0x0100_000c, 0, 2, 14, 976, 0x0020_0085, 0]
     );
 }
 
@@ -112,7 +112,7 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
         ),
         (
             "__LINKEDIT",
-            [0x1_0001_0000, 0x4000, 0xc000, BLOB],
+            [0x1_0001_0000, 0x4000, 0xc000, LINKEDIT],
             [1, 1, 0],
             vec![],
         ),
@@ -129,7 +129,7 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
     }
     // The code at 0x4000, then the got's bind words (the last bind ends its chain), the
     // rodata, and the fixups blob at the LINKEDIT start.
-    assert_eq!(b.len(), 0xc000 + BLOB as usize);
+    assert_eq!(b.len(), 0xc000 + LINKEDIT as usize);
     assert_eq!(b[0x4000..0x4048], image().code[..]);
     assert!(b[0x4048..0x8000].iter().all(|&c| c == 0));
     for i in 0..18u64 {
@@ -147,12 +147,27 @@ fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
 /// segment starts (one page), 18 imports of 4 bytes, the symbols (1 + 18 * 2 bytes), padded.
 const BLOB: u64 = 192;
 
+/// `__LINKEDIT`'s file size: the blob (already 16-aligned), then the signature of the 13 pages
+/// before it: 20 + 88 + 14 + 13 * 32 = 538 bytes, padded to 544.
+const LINKEDIT: u64 = BLOB + 544;
+
 #[test]
 fn the_other_commands_follow_the_segments_in_b13s_order() {
     let b = write(&image()).unwrap();
     let cmds = commands(&b);
     let ids: Vec<u32> = cmds.iter().map(|c| c.0).collect();
-    let want = [0x8000_0034, 0x2, 0xb, 0xe, 0x1b, 0x32, 0x8000_0028, 0xc];
+    // The signature is last, as ld places it.
+    let want = [
+        0x8000_0034,
+        0x2,
+        0xb,
+        0xe,
+        0x1b,
+        0x32,
+        0x8000_0028,
+        0xc,
+        0x1d,
+    ];
     assert_eq!(ids[5..], want);
     let at = |i: usize| cmds[i].1;
     let cstr = |from: usize| {
@@ -197,6 +212,11 @@ fn the_uuid_hashes_the_image_with_the_uuid_zeroed() {
     let mut b = write(&image()).unwrap();
     let (id, at) = uuid(&b);
     b[at..at + 16].fill(0);
+    // The image the UUID hashed was signed with the zeroed UUID: sign it again that way.
+    let off = u32_at(&b, commands(&b).last().unwrap().1 + 8) as usize;
+    b.truncate(off);
+    let signature = sign::signature(&b, 0x8000);
+    b.extend_from_slice(&signature);
     let sha = sha256::digest(&b);
     // The first 16 bytes of the hash, with the version nibble 4 and the variant bits 10.
     let mut want: [u8; 16] = sha[..16].try_into().unwrap();
@@ -232,7 +252,7 @@ fn an_image_with_no_data_has_an_empty_data_segment_before_linkedit() {
     let bss = ("__bss".to_string(), 0x1_0000_c000, 0, 0, 3, 1);
     assert_eq!(segs[3].1, [0x1_0000_c000, 0, 0, 0]);
     assert_eq!(segs[3].3, [bss]);
-    assert_eq!(segs[4].1, [0x1_0000_c000, 0x4000, 0xc000, BLOB]);
+    assert_eq!(segs[4].1, [0x1_0000_c000, 0x4000, 0xc000, LINKEDIT]);
 }
 
 #[test]
