@@ -71,6 +71,20 @@ fn call_accepts_every_import() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "nope is not in IMPORTS")]
+fn call_refuses_a_name_that_is_not_an_import() {
+    call("nope", &mut Vec::new());
+}
+
+#[test]
+fn fstatat_is_the_last_import_so_no_slot_moves() {
+    assert_eq!(IMPORTS.len(), 19);
+    assert_eq!(IMPORTS[17], "pthread_get_stackaddr_np");
+    assert_eq!(IMPORTS[18], "fstatat");
+}
+
+#[test]
 fn errno_maps_eloop_to_link_and_negates() {
     let mut out = Vec::new();
     errno(U, &mut out);
@@ -174,9 +188,12 @@ fn stack_size_reads_rlim_cur_from_a_16_byte_block_and_maps_infinity_to_minus_one
             ],
             call_text("getrlimit"),
             one("sxtw x0, w0"),
+            // The raw result decides: only 0 reaches the load, so errno 0 cannot.
+            one(&format!("cbz x0, {U}_ok")),
             errno_text(),
             vec![
-                format!("cbnz x0, {U}_fin"),
+                format!("b {U}_fin"),
+                format!("{U}_ok:"),
                 "ldr x0, [sp]".to_string(),
                 "mov x9, #0xffffffffffffffff".to_string(),
                 "lsr x9, x9, #1".to_string(),

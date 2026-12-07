@@ -1,5 +1,6 @@
-//! The arm64 macOS lowering of the system primitives: calls into `libSystem`. Only the
-//! import list is here so far; the primitives come with the shims (tasks 6 to 10).
+//! The arm64 macOS lowering of the system primitives: calls into `libSystem`. It holds the
+//! import list (the `__got` slots), the call sequence (`call`), the shared `-1` to `-errno` tail
+//! (`errno`) and the shims built on them (`system`); not every primitive is lowered yet.
 
 use super::inst::{A, Cc, R};
 use super::linux::imm;
@@ -8,7 +9,7 @@ use crate::target::Sym;
 
 /// The `libSystem` functions every executable binds, in the order of the `__got` slots. The
 /// Mach-O writer adds the leading `_` to each name (`_exit` becomes `__exit`).
-pub const IMPORTS: [&str; 18] = [
+pub const IMPORTS: [&str; 19] = [
     "write",
     "read",
     "mmap",
@@ -27,6 +28,8 @@ pub const IMPORTS: [&str; 18] = [
     "__error",
     "pthread_self",
     "pthread_get_stackaddr_np",
+    // Last, so no earlier slot moves: `Open(Probe)` is an `fstatat` (R1).
+    "fstatat",
 ];
 
 const RLIMIT_STACK: i64 = 3;
@@ -124,16 +127,17 @@ fn map(unique: &str, out: &mut Vec<A>) {
 /// `getrlimit(RLIMIT_STACK, &block)` into 16 bytes of stack: `rlim_cur`, with `RLIM_INFINITY`
 /// (`0x7fffffffffffffff`) as -1 and a failure as `-errno`.
 fn stack_size(unique: &str, out: &mut Vec<A>) {
-    let fin = format!("{unique}_fin");
+    let (ok, fin) = (format!("{unique}_ok"), format!("{unique}_fin"));
     out.extend([A::MovR(x(19), x(1)), A::SubI(R::Sp, R::Sp, 16)]);
     imm(0, RLIMIT_STACK, out);
     out.push(A::MovSp(x(1), R::Sp));
     call("getrlimit", out);
-    out.push(A::Sxtw(x(0), x(0)));
+    // The raw result decides: 0 reads `rlim_cur`, anything else is the errno path.
+    out.extend([A::Sxtw(x(0), x(0)), A::Cbz(x(0), ok.clone())]);
     errno(unique, out);
     out.extend([
-        // 0 is success; a failure is `-errno`, never 0.
-        A::Cbnz(x(0), fin.clone()),
+        A::B(fin.clone()),
+        A::Label(ok),
         A::Ldr(x(0), R::Sp, 0),
         // `~0 >> 1`: the 64-bit value `imm` cannot build.
         A::MovN(x(9), 0, 0),
