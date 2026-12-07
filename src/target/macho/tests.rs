@@ -70,6 +70,8 @@ fn segments(b: &[u8]) -> Vec<Seg> {
         let sections = (0..nsects).map(|i| {
             let s = at + 72 + 80 * i;
             assert_eq!(name_at(b, s + 16), name_at(b, at + 8));
+            // reloff, nreloc, reserved1, reserved2, reserved3
+            assert_eq!([56, 60, 68, 72, 76].map(|k| u32_at(b, s + k)), [0; 5]);
             let (a, z) = (u64_at(b, s + 32), u64_at(b, s + 40));
             let (o, n, f) = (u32_at(b, s + 48), u32_at(b, s + 52), u32_at(b, s + 64));
             (name_at(b, s), a, z, o, n, f)
@@ -85,7 +87,8 @@ fn segments(b: &[u8]) -> Vec<Seg> {
 fn the_five_segments_sit_on_16_kib_pages_as_b13_says() {
     let b = write(&image()).unwrap();
     let text = ("__text", 0x1_0000_4000, 0x48, 0x4000, 2, 0x8000_0400);
-    let got = ("__got", 0x1_0000_8000, 144, 0x8000, 3, 6);
+    // Flags 0 (S_REGULAR): dyld refuses type 6 without an indirect symbol table.
+    let got = ("__got", 0x1_0000_8000, 144, 0x8000, 3, 0);
     let konst = ("__const", 0x1_0000_8090, 0x30, 0x8090, 3, 0);
     let bss = ("__bss", 0x1_0000_c000, 0x100, 0, 3, 1);
     let want = [
@@ -195,6 +198,26 @@ fn the_uuid_is_stable_and_changes_with_one_code_byte() {
     let mut other = image();
     other.code[0x20] ^= 1;
     assert_ne!(first, uuid(&write(&other).unwrap()).0);
+}
+
+#[test]
+fn linkedit_takes_whole_pages_and_at_least_one() {
+    let sizes = [0, 1, 0x4000, 0x4001, 0x2_0000].map(linkedit_vmsize);
+    assert_eq!(sizes, [0x4000, 0x4000, 0x4000, 0x8000, 0x2_0000]);
+}
+
+#[test]
+fn an_image_with_no_data_has_an_empty_data_segment_before_linkedit() {
+    let img = Image {
+        data_size: 0,
+        ..image()
+    };
+    assert_eq!(layout(0x48, 0x30, 18, 0).data_address, 0x1_0000_c000);
+    let segs = segments(&write(&img).unwrap());
+    let bss = ("__bss".to_string(), 0x1_0000_c000, 0, 0, 3, 1);
+    assert_eq!(segs[3].1, [0x1_0000_c000, 0, 0, 0]);
+    assert_eq!(segs[3].3, [bss]);
+    assert_eq!(segs[4].1, [0x1_0000_c000, 0x4000, 0xc000, 0]);
 }
 
 #[test]

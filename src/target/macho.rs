@@ -82,7 +82,10 @@ const LC_UUID: u32 = 0x1b;
 const LC_BUILD_VERSION: u32 = 0x32;
 const LC_MAIN: u32 = 0x8000_0028;
 const PLATFORM_MACOS: u32 = 1;
-const GOT_FLAGS: u32 = 6; // S_NON_LAZY_SYMBOL_POINTERS
+/// `S_REGULAR`, not `S_NON_LAZY_SYMBOL_POINTERS` (6): dyld aborts with "section __got
+/// overflows indirect symbol table" on a pointer section without an indirect symbol table,
+/// and the chained fixups fill the slots anyway (ruling R8).
+const GOT_FLAGS: u32 = 0;
 const S_ZEROFILL: u32 = 1;
 const SG_READ_ONLY: u32 = 0x10;
 
@@ -150,6 +153,12 @@ impl Segment {
             o.u32(0);
         }
     }
+}
+
+/// The memory size of `__LINKEDIT`: its file size in whole pages, at least one page, so the
+/// file size never exceeds it (dyld and the kernel refuse that).
+fn linkedit_vmsize(filesize: u64) -> u64 {
+    align_up(filesize, PAGE).max(PAGE)
 }
 
 /// A load command: its number, its size (filled in), then what `body` writes, padded to 8.
@@ -286,7 +295,7 @@ fn build(img: &Image, uuid: [u8; 16]) -> Result<Vec<u8>, String> {
         seg("__DATA", (l.data_address, data_vm), (0, 0), 3, vec![bss]),
         seg(
             "__LINKEDIT",
-            (l.data_address + data_vm, PAGE),
+            (l.data_address + data_vm, linkedit_vmsize(0)),
             (linkedit_off, 0),
             1,
             vec![],
