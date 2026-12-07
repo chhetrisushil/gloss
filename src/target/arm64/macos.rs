@@ -53,9 +53,18 @@ const STAT_SIZE: u16 = 144;
 /// `struct stat`'s `st_mode`, a `u16`.
 const ST_MODE: i32 = 4;
 const PERMISSION_BITS: i64 = 0o777;
-/// What `Open(Probe)` gives (R1): a pseudo-descriptor above every real one, plus the
-/// permission bits. `Mode` and `Close` recognise it with no call.
-const PROBE_FD_SHIFT: u8 = 32;
+/// What `Open(Probe)` gives (R1, R12): a pseudo-descriptor above every real one, plus the
+/// permission bits. `Mode` and `Close` recognise any value at or above it with no call. Its low
+/// 32 bits are a negative `int`, so a stray use in a real call gives EBADF, not a real descriptor.
+const PROBE_FD: u64 = 0x1_8000_0000;
+
+/// `r = PROBE_FD`: `movz r, #1, lsl #32` then `movk r, #0x8000, lsl #16`.
+fn probe_fd(r: u8, out: &mut Vec<A>) {
+    out.extend([
+        A::MovZ(x(r), (PROBE_FD >> 32) as u16, 32),
+        A::MovK(x(r), (PROBE_FD >> 16) as u16, 16),
+    ]);
+}
 /// `ir::CWD` is -100; it becomes `AT_FDCWD` (-2), `movn x0, #1` (B8).
 const CWD: u16 = 100;
 
@@ -218,9 +227,9 @@ fn probe(unique: &str, out: &mut Vec<A>) {
         A::Label(notlink),
     ]);
     imm(10, PERMISSION_BITS, out);
+    out.push(A::And(x(9), x(9), x(10)));
+    probe_fd(10, out);
     out.extend([
-        A::And(x(9), x(9), x(10)),
-        A::MovZ(x(10), 1, PROBE_FD_SHIFT),
         A::Add(x(0), x(9), x(10)),
         A::Label(fin),
         A::AddI(R::Sp, R::Sp, STAT_SIZE),
@@ -228,13 +237,13 @@ fn probe(unique: &str, out: &mut Vec<A>) {
     ]);
 }
 
-/// `close(fd)`; a `PROBE_FD` has nothing to close (R1).
+/// `close(fd)`; any `fd` at or above `PROBE_FD` is a probe result and has nothing to close (R1).
 fn close(unique: &str, out: &mut Vec<A>) {
     let (real, fin) = (format!("{unique}_real"), format!("{unique}_fin"));
     out.push(A::MovR(x(19), x(1)));
     pop(0, out);
+    probe_fd(9, out);
     out.extend([
-        A::MovZ(x(9), 1, PROBE_FD_SHIFT),
         A::Cmp(x(0), x(9)),
         A::Bcc(Cc::Lt, real.clone()),
         A::MovZ(x(0), 0, 0),
@@ -247,8 +256,8 @@ fn close(unique: &str, out: &mut Vec<A>) {
     out.extend([A::Label(fin), A::MovR(x(1), x(19))]);
 }
 
-/// The permission bits of `fd`: a `PROBE_FD` carries them (R1, no call); else `fstat` into a
-/// 144-byte block and `st_mode & 0o777`, or `-errno`.
+/// The permission bits of `fd`: any `fd` at or above `PROBE_FD` is a probe result that carries
+/// them (R1, no call); else `fstat` into a 144-byte block and `st_mode & 0o777`, or `-errno`.
 fn mode(unique: &str, out: &mut Vec<A>) {
     let (stat, ok, end, fin) = (
         format!("{unique}_stat"),
@@ -258,8 +267,8 @@ fn mode(unique: &str, out: &mut Vec<A>) {
     );
     out.push(A::MovR(x(19), x(1)));
     pop(0, out);
+    probe_fd(9, out);
     out.extend([
-        A::MovZ(x(9), 1, PROBE_FD_SHIFT),
         A::Cmp(x(0), x(9)),
         A::Bcc(Cc::Lt, stat.clone()),
         A::Sub(x(0), x(0), x(9)),
