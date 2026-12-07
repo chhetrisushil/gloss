@@ -8,6 +8,7 @@ pub mod listing;
 pub mod macho;
 pub mod runners;
 pub mod sha256;
+pub mod sign;
 pub mod x86_64;
 
 use crate::ir::Global;
