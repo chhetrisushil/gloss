@@ -45,6 +45,12 @@ pub fn required() -> Vec<A> {
     vec![
         A::AddLo(x0, x0, Sym::Text(3)),
         A::Adrp(x0, Sym::Text(3)),
+        // The macOS forms (rulings B4 to B6).
+        A::LdrGot(R::X(16), Sym::Import("write")),
+        A::Sxtw(x0, x0),
+        A::LdrW(x0, x0, 0),
+        A::Ldrh(x0, R::X(9), 4),
+        A::StrW(x0, sp, 0),
         A::MovSp(fp, sp),
         A::MovSp(sp, fp),
         A::StrPre(x0, sp, -16),
@@ -160,6 +166,9 @@ fn candidates() -> Vec<A> {
         xs.extend(CCS.iter().map(|&c| A::Cset(d, c)));
         xs.push(A::Adrp(d, Sym::Text(3)));
         xs.push(A::Adrp(d, Sym::Global(Global::OutBuf)));
+        for &s in &REGS {
+            xs.push(A::Sxtw(d, s));
+        }
         for &b in &WITH_SP {
             xs.push(A::AddLo(d, b, Sym::Text(3)));
             xs.push(A::AddLo(d, b, Sym::Desc(1)));
@@ -172,6 +181,12 @@ fn candidates() -> Vec<A> {
             for o in BYTE_OFFS {
                 xs.extend([A::Ldrb(d, b, o), A::Strb(d, b, o)]);
             }
+            for o in [0, 4, 16380] {
+                xs.extend([A::LdrW(d, b, o), A::StrW(d, b, o)]);
+            }
+            for o in [0, 2, 8190] {
+                xs.push(A::Ldrh(d, b, o));
+            }
             for o in [-256, -16, 0, 8, 255] {
                 xs.extend([A::StrPre(d, b, o), A::LdrPost(d, b, o)]);
             }
@@ -181,6 +196,8 @@ fn candidates() -> Vec<A> {
         }
     }
     for &d in &PLAIN {
+        xs.push(A::LdrGot(d, Sym::Import("write")));
+        xs.push(A::LdrGot(d, Sym::Import("__error")));
         for n in IMM12 {
             xs.extend([
                 A::AddI(R::Sp, d, n),
