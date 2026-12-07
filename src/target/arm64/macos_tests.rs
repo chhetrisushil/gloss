@@ -136,15 +136,84 @@ fn stack_top_is_pthread_get_stackaddr_np_of_pthread_self() {
 }
 
 #[test]
-fn no_sxtw_after_the_64_bit_and_pointer_functions() {
-    for p in [Prim::Write, Prim::Read, Prim::StackTop, Prim::Exit] {
+fn map_is_an_anonymous_private_mmap_and_failure_gives_zero() {
+    assert_eq!(
+        lines(Prim::Map),
+        join(&[
+            one("mov x19, x1"),
+            one(&pop("x1")),
+            vec![
+                "mov x0, #0x0".to_string(),
+                "mov x2, #0x3".to_string(),
+                "mov x3, #0x1002".to_string(),
+                "mov x4, #0xffffffffffffffff".to_string(),
+                "mov x5, #0x0".to_string(),
+            ],
+            call_text("mmap"),
+            vec![
+                "cmn x0, #0x1".to_string(),
+                format!("b.ne {U}_mapped"),
+                "mov x0, #0x0".to_string(),
+                format!("{U}_mapped:"),
+                "mov x1, x19".to_string(),
+            ],
+        ])
+    );
+}
+
+#[test]
+fn stack_size_reads_rlim_cur_from_a_16_byte_block_and_maps_infinity_to_minus_one() {
+    assert_eq!(
+        lines(Prim::StackSize),
+        join(&[
+            one("mov x19, x1"),
+            vec![
+                "sub sp, sp, #0x10".to_string(),
+                "mov x0, #0x3".to_string(),
+                "mov x1, sp".to_string(),
+            ],
+            call_text("getrlimit"),
+            one("sxtw x0, w0"),
+            errno_text(),
+            vec![
+                format!("cbnz x0, {U}_fin"),
+                "ldr x0, [sp]".to_string(),
+                "mov x9, #0xffffffffffffffff".to_string(),
+                "lsr x9, x9, #1".to_string(),
+                "cmp x0, x9".to_string(),
+                format!("b.ne {U}_fin"),
+                "mov x0, #0xffffffffffffffff".to_string(),
+                format!("{U}_fin:"),
+                "add sp, sp, #0x10".to_string(),
+                "mov x1, x19".to_string(),
+            ],
+        ])
+    );
+}
+
+#[test]
+fn sxtw_only_after_the_int_function() {
+    for p in [
+        Prim::Write,
+        Prim::Read,
+        Prim::Map,
+        Prim::StackTop,
+        Prim::Exit,
+    ] {
         assert!(!lines(p).iter().any(|l| l.starts_with("sxtw")), "{p:?}");
     }
+    assert!(lines(Prim::StackSize).contains(&"sxtw x0, w0".to_string()));
 }
 
 #[test]
 fn x19_is_only_the_save_and_the_restore() {
-    for p in [Prim::Write, Prim::Read, Prim::StackTop] {
+    for p in [
+        Prim::Write,
+        Prim::Read,
+        Prim::Map,
+        Prim::StackSize,
+        Prim::StackTop,
+    ] {
         let l = lines(p);
         let touching: Vec<&String> = l.iter().filter(|t| t.contains("x19")).collect();
         assert_eq!(touching, ["mov x19, x1", "mov x1, x19"], "{p:?}");
@@ -155,7 +224,14 @@ fn x19_is_only_the_save_and_the_restore() {
 
 #[test]
 fn every_name_the_shims_call_is_an_import() {
-    for p in [Prim::Write, Prim::Read, Prim::Exit, Prim::StackTop] {
+    for p in [
+        Prim::Write,
+        Prim::Read,
+        Prim::Map,
+        Prim::Exit,
+        Prim::StackSize,
+        Prim::StackTop,
+    ] {
         for l in lines(p) {
             if let Some(name) = l.strip_prefix("adrp x16, got_") {
                 assert!(IMPORTS.contains(&name), "{name} is not in IMPORTS");

@@ -2,6 +2,7 @@
 //! import list is here so far; the primitives come with the shims (tasks 6 to 10).
 
 use super::inst::{A, Cc, R};
+use super::linux::imm;
 use crate::ir::Prim;
 use crate::target::Sym;
 
@@ -28,6 +29,10 @@ pub const IMPORTS: [&str; 18] = [
     "pthread_get_stackaddr_np",
 ];
 
+const RLIMIT_STACK: i64 = 3;
+const PROT_READ_WRITE: i64 = 3;
+/// `MAP_PRIVATE | MAP_ANON`.
+const MAP_PRIVATE_ANON: i64 = 0x1002;
 /// macOS's `ELOOP`, and Linux's, which is what `ir::LINK` names.
 const ELOOP_MACOS: u16 = 62;
 const ELOOP_LINUX: u16 = 40;
@@ -79,6 +84,8 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
             pop(0, out);
             call("_exit", out);
         }
+        Prim::Map => map(unique, out),
+        Prim::StackSize => stack_size(unique, out),
         Prim::StackTop => {
             out.push(A::MovR(x(19), x(1)));
             call("pthread_self", out);
@@ -88,6 +95,56 @@ pub fn system(prim: Prim, unique: &str, out: &mut Vec<A>) -> Result<(), String> 
         _ => return Err(format!("{prim:?} is not yet lowered for arm64 macOS")),
     }
     Ok(())
+}
+
+/// `mmap(0, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0)`; `MAP_FAILED` gives 0.
+fn map(unique: &str, out: &mut Vec<A>) {
+    let mapped = format!("{unique}_mapped");
+    out.push(A::MovR(x(19), x(1)));
+    pop(1, out);
+    for (r, v) in [
+        (0, 0),
+        (2, PROT_READ_WRITE),
+        (3, MAP_PRIVATE_ANON),
+        (4, -1),
+        (5, 0),
+    ] {
+        imm(r, v, out);
+    }
+    call("mmap", out);
+    out.extend([
+        A::AddsI(R::Xzr, x(0), 1),
+        A::Bcc(Cc::Ne, mapped.clone()),
+        A::MovZ(x(0), 0, 0),
+        A::Label(mapped),
+        A::MovR(x(1), x(19)),
+    ]);
+}
+
+/// `getrlimit(RLIMIT_STACK, &block)` into 16 bytes of stack: `rlim_cur`, with `RLIM_INFINITY`
+/// (`0x7fffffffffffffff`) as -1 and a failure as `-errno`.
+fn stack_size(unique: &str, out: &mut Vec<A>) {
+    let fin = format!("{unique}_fin");
+    out.extend([A::MovR(x(19), x(1)), A::SubI(R::Sp, R::Sp, 16)]);
+    imm(0, RLIMIT_STACK, out);
+    out.push(A::MovSp(x(1), R::Sp));
+    call("getrlimit", out);
+    out.push(A::Sxtw(x(0), x(0)));
+    errno(unique, out);
+    out.extend([
+        // 0 is success; a failure is `-errno`, never 0.
+        A::Cbnz(x(0), fin.clone()),
+        A::Ldr(x(0), R::Sp, 0),
+        // `~0 >> 1`: the 64-bit value `imm` cannot build.
+        A::MovN(x(9), 0, 0),
+        A::Lsr(x(9), x(9), 1),
+        A::Cmp(x(0), x(9)),
+        A::Bcc(Cc::Ne, fin.clone()),
+        A::MovN(x(0), 0, 0),
+        A::Label(fin),
+        A::AddI(R::Sp, R::Sp, 16),
+        A::MovR(x(1), x(19)),
+    ]);
 }
 
 /// `write` or `read` (fd, buffer, length), which return `ssize_t`.
