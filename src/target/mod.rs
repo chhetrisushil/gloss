@@ -5,6 +5,7 @@ pub mod assemble;
 pub mod elf;
 pub(crate) mod layout;
 pub mod listing;
+pub mod macho;
 pub mod runners;
 pub mod sha256;
 pub mod x86_64;
