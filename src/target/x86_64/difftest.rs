@@ -247,8 +247,8 @@ fn wait_decodes_a_signal() {
 
 #[test]
 fn file_programs_agree() {
-    // The macOS shims do not yet refuse a path that leaves the folder (R17 lands next), so the
-    // files module leaves arm64 macOS out for now.
+    // The macOS probe is a pseudo-descriptor (R1, R12), which the module's cases do not model:
+    // arm64 macOS gets the path-escape cases only.
     let visited: Vec<TargetName> = targets()
         .into_iter()
         .filter(|t| *t != TargetName::Arm64Macos)
@@ -257,6 +257,10 @@ fn file_programs_agree() {
         files::programs(target);
     }
     assert_ran_on("files", &visited);
+    if targets().contains(&TargetName::Arm64Macos) {
+        files::escapes(TargetName::Arm64Macos);
+    }
+    assert_ran_everywhere("files");
 }
 
 #[test]

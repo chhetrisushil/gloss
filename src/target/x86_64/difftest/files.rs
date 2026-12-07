@@ -215,6 +215,53 @@ fn check(name: &str, setup: &Setup, steps: &[Step], wants: &[i64], real: Option<
     );
 }
 
+/// Every primitive that takes a path refuses one that leaves the folder with `ESCAPES`, and
+/// leaves the files as they were (R17: on macOS the shims check the bytes themselves).
+pub fn escapes(target: TargetName) {
+    let a = Setup {
+        files: vec![("a.txt", "hello")],
+        ..Setup::default()
+    };
+    let rename = |old, new| {
+        step(
+            Prim::Rename,
+            vec![Arg::Int(FD), Arg::Text(old), Arg::Text(new)],
+        )
+    };
+    let steps = [
+        open(OpenMode::Read, "../x"),
+        open(OpenMode::Read, "/a.txt"),
+        open(OpenMode::Probe, "../a.txt"),
+        open(OpenMode::Probe, "/a.txt"),
+        open(OpenMode::Create, "../y"),
+        open(OpenMode::Folder, ".."),
+    ];
+    check("path escapes", &a, &steps, &[ESCAPES; 6], Some(target));
+    // `irsim` takes single names for `Rename` and answers `EINVAL` or `EBUSY` for these, so
+    // only the real run is asked: each name is refused and nothing moves.
+    let steps = [
+        open(OpenMode::Folder, "."),
+        rename("a.txt", "../z"),
+        rename("../a.txt", "z"),
+        rename("a.txt", "/z"),
+        rename("..", "z"),
+    ];
+    let dir = TempDir::new();
+    std::fs::write(dir.0.join("a.txt"), "hello").unwrap();
+    let Some(ran) = run_in(target, &module(&steps), b"", DEADLINE, &dir) else {
+        return;
+    };
+    let got = results(&ran.expect("the program ends").1, &steps);
+    assert_eq!(
+        got,
+        [FD, ESCAPES, ESCAPES, ESCAPES, ESCAPES],
+        "rename escapes"
+    );
+    super::ran_note(target, "file rename escapes");
+    let real = snapshot(&dir.0);
+    assert_eq!(real.files.keys().collect::<Vec<_>>(), ["a.txt"]);
+}
+
 /// Runs every file program. Under `orb` on Rosetta, which lacks `openat2`, the real runs are
 /// skipped, visibly, and only `irsim` is checked against the expected results; ENOSYS on any
 /// other runner is a failure. The real runs are on `target`.
