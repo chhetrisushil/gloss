@@ -13,6 +13,7 @@ mod count;
 mod count_tests;
 #[cfg(test)]
 mod unique_tests;
+pub(crate) use self::core::stack_init_from_top;
 pub use self::core::{HEADER, IMMORTAL};
 mod csv_cells;
 mod csv_header;
