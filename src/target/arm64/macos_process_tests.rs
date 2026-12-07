@@ -1,17 +1,22 @@
-//! The macOS process shims: exact text for `Fork` and `DefaultChildSignal` (B10).
+//! The macOS process shims: exact text for `Fork`, `Wait` and `DefaultChildSignal` (B10, R5), and
+//! the `Wait` status decode run on real statuses by a small model of the instructions it uses.
 
 use super::encode::encode;
-use super::inst::text;
+use super::inst::{A, Cc, R, text};
 use super::macos::{errno, system};
 use crate::ir::Prim;
 
 const U: &str = "arm64.f_s0";
 
-fn lines(p: Prim) -> Vec<String> {
+fn build(p: Prim) -> Vec<A> {
     let mut out = Vec::new();
     system(p, U, &mut out).unwrap();
     encode(&out).unwrap_or_else(|e| panic!("{p:?} must encode: {e}"));
-    out.iter().map(text).collect()
+    out
+}
+
+fn lines(p: Prim) -> Vec<String> {
+    build(p).iter().map(text).collect()
 }
 
 fn s(parts: &[&str]) -> Vec<String> {
@@ -103,6 +108,75 @@ fn wait_is_waitpid_with_a_zeroed_status_block_and_a_decode() {
         ]
         .concat()
     );
+}
+
+fn at_label(code: &[A], l: &str) -> usize {
+    code.iter()
+        .position(|a| *a == A::Label(l.to_string()))
+        .unwrap_or_else(|| panic!("no label {l}"))
+}
+
+/// Runs the decode of `Wait` (from `{U}_decode:` to `{U}_fin:`) on `status`.
+fn decode(status: u32) -> u64 {
+    let code = build(Prim::Wait);
+    let (start, end) = (
+        at_label(&code, &format!("{U}_decode")),
+        at_label(&code, &format!("{U}_fin")),
+    );
+    let mut regs = [0u64; 32];
+    let mut z = false;
+    let mut pc = start;
+    let reg = |r: &R| match r {
+        R::X(n) => *n as usize,
+        other => panic!("unmodelled register {other:?}"),
+    };
+    while pc < end {
+        let mut next = pc + 1;
+        match &code[pc] {
+            A::Label(_) => {}
+            A::LdrW(d, R::Sp, 0) => regs[reg(d)] = u64::from(status),
+            A::MovZ(d, v, 0) => regs[reg(d)] = u64::from(*v),
+            A::And(d, a, b) => regs[reg(d)] = regs[reg(a)] & regs[reg(b)],
+            A::Lsr(d, a, n) => regs[reg(d)] = regs[reg(a)] >> n,
+            A::AddI(d, a, v) => regs[reg(d)] = regs[reg(a)] + u64::from(*v),
+            A::CmpI(a, v) => z = regs[reg(a)] == u64::from(*v),
+            A::Bcc(cc, l) => {
+                assert_eq!(*cc, Cc::Ne);
+                if !z {
+                    next = at_label(&code, l);
+                }
+            }
+            A::Cbnz(a, l) => {
+                if regs[reg(a)] != 0 {
+                    next = at_label(&code, l);
+                }
+            }
+            A::B(l) => next = at_label(&code, l),
+            other => panic!("unmodelled {}", text(other)),
+        }
+        pc = next;
+    }
+    regs[0]
+}
+
+#[test]
+fn wait_decodes_exits_and_maps_macos_signals_to_linuxs() {
+    // Exit 7 is 0x700; SIGKILL 9 passes through; SIGBUS 10 is 7; SIGSYS 12 is 31; SIGUSR1 30
+    // is 10; SIGUSR2 31 is 12 (R5).
+    for (status, want) in [
+        (0x700, 7),
+        (0x0, 0),
+        (0xff00, 255),
+        (0x9, 256 + 9),
+        (0xa, 256 + 7),
+        (0xc, 256 + 31),
+        (0x1e, 256 + 10),
+        (0x1f, 256 + 12),
+        // A core dump flag (0x80) leaves the signal in the low 7 bits.
+        (0x8b, 256 + 11),
+    ] {
+        assert_eq!(decode(status), want, "status {status:#x}");
+    }
 }
 
 #[test]
