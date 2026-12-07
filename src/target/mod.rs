@@ -69,11 +69,12 @@ impl TargetName {
         }
     }
 
-    /// The target of a machine: arm64 Linux on arm64 Linux, else x86-64 Linux (arm64 macOS
-    /// joins in M11b).
+    /// The target of a machine: arm64 Linux on arm64 Linux, arm64 macOS on an arm64 Mac, else
+    /// x86-64 Linux.
     pub fn host_for(os: &str, arch: &str) -> TargetName {
         match (os, arch) {
             ("linux", "aarch64") => Self::Arm64Linux,
+            ("macos", "aarch64") => Self::Arm64Macos,
             _ => Self::X86_64Linux,
         }
     }
@@ -217,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_target_is_arm64_linux_only_on_arm64_linux() {
+    fn the_host_target_follows_the_machine() {
         assert_eq!(
             TargetName::host_for("linux", "aarch64"),
             TargetName::Arm64Linux
@@ -228,6 +229,10 @@ mod tests {
         );
         assert_eq!(
             TargetName::host_for("macos", "aarch64"),
+            TargetName::Arm64Macos
+        );
+        assert_eq!(
+            TargetName::host_for("macos", "x86_64"),
             TargetName::X86_64Linux
         );
     }

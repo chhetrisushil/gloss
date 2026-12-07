@@ -79,7 +79,13 @@ fn build_writes_an_executable_beside_the_source() {
     let mode =
         std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&exe).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o755);
-    assert_eq!(&std::fs::read(&exe).unwrap()[..4], b"\x7fELF");
+    // the default target is the host's own: Mach-O on an arm64 Mac, else ELF
+    let magic: &[u8] = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        &0xfeed_facf_u32.to_le_bytes()
+    } else {
+        b"\x7fELF"
+    };
+    assert_eq!(&std::fs::read(&exe).unwrap()[..4], magic);
 }
 
 #[test]
@@ -385,13 +391,16 @@ fn explain_names_the_target() {
     let p = temp_file("named", "feature start\n  show 1\n");
     let (code, default, _) = gloss(&["explain", p.to_str().unwrap()]);
     assert_eq!(code, 0);
-    // an arm64 Linux host defaults to arm64 (P1); every other host to x86-64 Linux
+    // an arm64 Linux host defaults to arm64 (P1), an arm64 Mac to arm64 macOS (its header
+    // adds what it calls); every other host to x86-64 Linux
     let host = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
         "arm64 Linux"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "arm64 macOS"
     } else {
         "x86-64 Linux"
     };
-    assert!(default.starts_with(&format!("Explain named.gloss for {host}\n")));
+    assert!(default.starts_with(&format!("Explain named.gloss for {host}")));
     let (_, explicit, _) = gloss(&["explain", p.to_str().unwrap(), "--target", "x86-64-linux"]);
     assert!(explicit.starts_with("Explain named.gloss for x86-64 Linux\n"));
     // the target's flag decides the header and how the slots are written, on every host
@@ -701,18 +710,18 @@ fn test_never_touches_allow_or_beside_the_source() {
     assert_eq!(std::fs::read(&allow).unwrap(), b"note keep me\n");
 }
 
-/// What `gloss COMMAND` says on this machine when it is not Linux. An arm64 Mac runs arm64
-/// macOS programs, but the default target stays x86-64 Linux until the Mac builds (M11b), so
-/// it refuses that target; any other host runs nothing.
-fn refusal_off_linux(command: &str, what: &str) -> String {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        format!("gloss {command} runs programs for this machine only (x86-64 Linux)\n")
-    } else {
-        format!("gloss {command} runs {what} on Linux or arm64 macOS only\n")
-    }
+/// Whether this machine runs its own default target's programs: Linux, or an arm64 Mac.
+const HOST_RUNS: bool = cfg!(any(
+    target_os = "linux",
+    all(target_os = "macos", target_arch = "aarch64")
+));
+
+/// What `gloss COMMAND` says on a machine that runs nothing (neither Linux nor an arm64 Mac).
+fn refusal_of_a_host_that_runs_nothing(command: &str, what: &str) -> String {
+    format!("gloss {command} runs {what} on Linux or arm64 macOS only\n")
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 #[test]
 fn test_refuses_off_linux() {
     let p = temp_file(
@@ -721,7 +730,24 @@ fn test_refuses_off_linux() {
     );
     let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
     assert_eq!((code, out.as_str()), (3, ""));
-    assert_eq!(err, refusal_off_linux("test", "tests"));
+    assert_eq!(err, refusal_of_a_host_that_runs_nothing("test", "tests"));
+}
+
+/// An arm64 Mac runs its default target, arm64 macOS, with no `--target`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn an_arm64_mac_tests_and_traces_by_default() {
+    let tested = "feature start\n  show 1\n\ntest \"t\"\n  expect 1 is 1\n";
+    let p = temp_file("macdefault", tested);
+    let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (0, "pass  t\n\n1 passed, 0 failed\n", "")
+    );
+    let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.ends_with("1\n"), "{out}");
+    assert!(p.with_extension("trace").exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -822,18 +848,21 @@ fn trace_with_allow_runs() {
     assert!(p.with_extension("trace").exists());
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 #[test]
 fn trace_refuses_off_linux() {
     let p = temp_file("traceoff", "feature start\n  show 1\n");
     let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
     assert_eq!((code, out.as_str()), (3, ""));
-    assert_eq!(err, refusal_off_linux("trace", "programs"));
+    assert_eq!(
+        err,
+        refusal_of_a_host_that_runs_nothing("trace", "programs")
+    );
     assert!(!p.with_extension("trace").exists());
 }
 
-/// Off Linux the refusal comes first: no approval is asked for or recorded.
-#[cfg(not(target_os = "linux"))]
+/// Where nothing runs the refusal comes first: no approval is asked for or recorded.
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 #[test]
 fn trace_refuses_off_linux_before_recording_an_approval() {
     let p = tabled("traceoffallow", "feature start\n  load es\n");
@@ -1612,10 +1641,13 @@ fn step_refuses_a_trace_older_than_a_used_file() {
 fn trace_writes_a_trace_for_several_files() {
     let p = two_files("multitrace", USING, USED);
     let (code, out, err) = gloss(&["trace", p.to_str().unwrap()]);
-    if !cfg!(target_os = "linux") {
-        eprintln!("skipped the run of the trace: this host does not run Linux programs");
+    if !HOST_RUNS {
+        eprintln!("skipped the run of the trace: this host runs no programs");
         assert_eq!((code, out.as_str()), (3, ""));
-        assert_eq!(err, refusal_off_linux("trace", "programs"));
+        assert_eq!(
+            err,
+            refusal_of_a_host_that_runs_nothing("trace", "programs")
+        );
         return;
     }
     let narration = "line 3: calling f of r.gloss\n1\nline 3: f of r.gloss ends\n";
@@ -1657,29 +1689,29 @@ fn no_tests_only_when_no_file_has_one() {
     let p = two_files("multinotests2", USING, &used);
     let (code, out, err) = gloss(&["test", p.to_str().unwrap()]);
     assert!(!out.contains("No tests in"), "{out}");
-    let linux = cfg!(target_os = "linux");
-    if !linux {
-        eprintln!("skipped the run of r.gloss's test: tests run on Linux only");
+    if !HOST_RUNS {
+        eprintln!("skipped the run of r.gloss's test: this host runs no programs");
     }
-    assert_used_file_test_run(linux, code, &out, &err);
+    assert_used_file_test_run(HOST_RUNS, code, &out, &err);
 }
 
-/// What `gloss test` gives for a program whose used file has one passing test: the run on
-/// Linux, the refusal elsewhere. `linux` says which of the two to expect.
-fn assert_used_file_test_run(linux: bool, code: i32, out: &str, err: &str) {
-    if linux {
+/// What `gloss test` gives for a program whose used file has one passing test: the run on a
+/// host that runs programs, the refusal elsewhere. `runs` says which of the two to expect.
+fn assert_used_file_test_run(runs: bool, code: i32, out: &str, err: &str) {
+    if runs {
         assert_eq!(code, 0, "{err}");
         assert_eq!(out, "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n", "{err}");
     } else {
         assert_eq!(code, 3, "{err}");
-        assert!(err.ends_with(&refusal_off_linux("test", "tests")), "{err}");
+        let refusal = refusal_of_a_host_that_runs_nothing("test", "tests");
+        assert!(err.ends_with(&refusal), "{err}");
     }
 }
 
 #[test]
 fn the_used_file_test_check_accepts_each_hosts_output_and_refuses_the_other() {
     let run = "\nr.gloss:\npass  a\n\n1 passed, 0 failed\n";
-    let refusal = refusal_off_linux("test", "tests");
+    let refusal = refusal_of_a_host_that_runs_nothing("test", "tests");
     assert_used_file_test_run(true, 0, run, "");
     assert_used_file_test_run(false, 3, "", &refusal);
     let wrong = |linux, code, out, err| {
@@ -1899,16 +1931,17 @@ fn the_default_target_is_the_hosts() {
         header(&machine(("linux", "aarch64"), &[])),
         "Explain hostdefault.gloss for arm64 Linux"
     );
-    for host in [
-        ("linux", "x86_64"),
-        ("macos", "aarch64"),
-        ("macos", "x86_64"),
-    ] {
+    for host in [("linux", "x86_64"), ("macos", "x86_64")] {
         assert_eq!(
             header(&machine(host, &[])),
             "Explain hostdefault.gloss for x86-64 Linux"
         );
     }
+    // an arm64 Mac defaults to arm64 macOS; its listing header adds what it calls
+    assert!(
+        header(&machine(("macos", "aarch64"), &[]))
+            .starts_with("Explain hostdefault.gloss for arm64 macOS"),
+    );
     let flagged = machine(("linux", "aarch64"), &["--target", "x86-64-linux"]);
     assert_eq!(
         header(&flagged),
@@ -1941,9 +1974,12 @@ fn test_and_trace_refuse_by_host_and_default() {
             let err = gloss_on(host, &[command, path]).2;
             assert_eq!(err, nothing(command, what), "{host:?}");
         }
-        // an arm64 Mac runs arm64 macOS programs, but its default target is still x86-64 Linux
-        let mac = gloss_on(("macos", "aarch64"), &[command, path]).2;
-        assert_eq!(mac, only("x86-64 Linux", command));
+        // an arm64 Mac runs its default target, arm64 macOS, and refuses a Linux one
+        let mac = gloss_on(
+            ("macos", "aarch64"),
+            &[command, path, "--target", "x86-64-linux"],
+        );
+        assert_eq!(mac.2, only("arm64 macOS", command));
         // a Linux host refuses the other machine's target, before anything is written
         let arm = gloss_on(
             ("linux", "aarch64"),
