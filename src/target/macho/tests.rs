@@ -266,7 +266,7 @@ fn an_image_with_no_data_has_an_empty_data_segment_before_linkedit() {
         data_size: 0,
         ..image()
     };
-    assert_eq!(layout(0x48, 0x30, 18, 0).data_address, 0x1_0000_c000);
+    assert_eq!(layout(0x48, 0x30, 18).data_address, 0x1_0000_c000);
     let segs = segments(&write(&img).unwrap());
     let bss = ("__bss".to_string(), 0x1_0000_c000, 0, 0, 3, 1);
     assert_eq!(segs[3].1, [0x1_0000_c000, 0, 0, 0]);
@@ -387,15 +387,29 @@ fn an_entry_outside_the_code_is_refused() {
 }
 
 #[test]
+fn load_commands_that_do_not_fit_the_first_page_are_an_error_not_cut_short() {
+    let mut full = vec![7u8; PAGE as usize];
+    assert!(pad_header(&mut full).is_ok());
+    assert_eq!(full.len(), PAGE as usize);
+    let mut over = vec![7u8; PAGE as usize + 1];
+    let err = pad_header(&mut over).unwrap_err();
+    assert!(err.contains("16385 bytes"), "{err}");
+    assert_eq!(over.len(), PAGE as usize + 1);
+    let mut short = vec![7u8; 100];
+    pad_header(&mut short).unwrap();
+    assert_eq!((short.len(), short[99], short[100]), (PAGE as usize, 7, 0));
+}
+
+#[test]
 fn layout_puts_each_piece_on_the_page_after_the_last() {
     // 0x48 bytes of code, 0x30 of rodata, 18 imports, 0x100 of data: B13 by hand.
-    let l = layout(0x48, 0x30, 18, 0x100);
+    let l = layout(0x48, 0x30, 18);
     assert_eq!(l.code_address, 0x1_0000_4000);
     assert_eq!(l.got_address, 0x1_0000_8000);
     assert_eq!(l.rodata_address, 0x1_0000_8090);
     assert_eq!(l.data_address, 0x1_0000_c000);
     // A larger code and rodata move everything after them.
-    let l = layout(0x4001, 0x4000, 18, 0x4001);
+    let l = layout(0x4001, 0x4000, 18);
     assert_eq!(l.got_address, 0x1_0000_c000);
     assert_eq!(l.rodata_address, 0x1_0000_c090);
     assert_eq!(l.data_address, 0x1_0001_4000);
