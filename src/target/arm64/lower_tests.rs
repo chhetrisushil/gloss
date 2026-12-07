@@ -568,9 +568,9 @@ fn every_lowered_instruction_encodes() {
 
 #[test]
 fn the_macos_switch_lowers_a_system_primitive_with_the_macos_stub() {
-    let f = func(0, 0, vec![Inst::System(Prim::Close)]);
+    let f = func(0, 0, vec![Inst::System(Prim::Fork)]);
     let err = lower_function_for(Os::Macos, &f, &known()).unwrap_err();
-    assert_eq!(err, "Close is not yet lowered for arm64 macOS");
+    assert_eq!(err, "Fork is not yet lowered for arm64 macOS");
     // Linux is unchanged: `lower_function` is `lower_function_for(Os::Linux, ..)`.
     assert_eq!(
         lower_function(&f, &known()).unwrap(),
