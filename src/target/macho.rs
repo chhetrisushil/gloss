@@ -72,6 +72,13 @@ const FLAGS: u32 = 0x0020_0085;
 const LC_SEGMENT_64: u32 = 0x19;
 /// `S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS`, as ld writes for `__text`.
 const TEXT_FLAGS: u32 = 0x8000_0400;
+const LC_SYMTAB: u32 = 0x2;
+const LC_DYSYMTAB: u32 = 0xb;
+const LC_LOAD_DYLIB: u32 = 0xc;
+const LC_LOAD_DYLINKER: u32 = 0xe;
+const LC_BUILD_VERSION: u32 = 0x32;
+const LC_MAIN: u32 = 0x8000_0028;
+const PLATFORM_MACOS: u32 = 1;
 const GOT_FLAGS: u32 = 6; // S_NON_LAZY_SYMBOL_POINTERS
 const S_ZEROFILL: u32 = 1;
 const SG_READ_ONLY: u32 = 0x10;
@@ -140,6 +147,61 @@ impl Segment {
             o.u32(0);
         }
     }
+}
+
+/// A load command: its number, its size (filled in), then what `body` writes, padded to 8.
+fn command(id: u32, body: impl FnOnce(&mut Out)) -> Vec<u8> {
+    let mut o = Out(vec![]);
+    o.u32(id);
+    o.u32(0);
+    body(&mut o);
+    o.0.resize(o.0.len().next_multiple_of(8), 0);
+    let size = (o.0.len() as u32).to_le_bytes();
+    o.0[4..8].copy_from_slice(&size);
+    o.0
+}
+
+/// A load command that is a name after some `fields`, as `LC_LOAD_DYLINKER` (none) and
+/// `LC_LOAD_DYLIB` (a timestamp and two versions) are.
+fn named(id: u32, name: &str, fields: &[u32]) -> Vec<u8> {
+    command(id, |o| {
+        o.u32(12 + 4 * fields.len() as u32); // the name's offset
+        fields.iter().for_each(|&f| o.u32(f));
+        o.0.extend_from_slice(name.as_bytes());
+        o.0.push(0);
+    })
+}
+
+/// The load commands after the segments, in B13's order: the symbol tables (empty, at the
+/// start of `__LINKEDIT`), dyld, the build version, the entry point and `libSystem`.
+fn other_commands(entry_off: u64, linkedit_off: u64) -> Vec<Vec<u8>> {
+    let off = linkedit_off as u32;
+    let symtab = command(LC_SYMTAB, |o| {
+        [off, 0, off, 0].iter().for_each(|&v| o.u32(v))
+    });
+    let dysymtab = command(LC_DYSYMTAB, |o| (0..18).for_each(|_| o.u32(0)));
+    let version = 0x000c_0000; // 12.0
+    let build = command(LC_BUILD_VERSION, |o| {
+        [PLATFORM_MACOS, version, version, 0]
+            .iter()
+            .for_each(|&v| o.u32(v));
+    });
+    let main = command(LC_MAIN, |o| {
+        o.u64(entry_off);
+        o.u64(0); // stacksize
+    });
+    vec![
+        symtab,
+        dysymtab,
+        named(LC_LOAD_DYLINKER, "/usr/lib/dyld", &[]),
+        build,
+        main,
+        named(
+            LC_LOAD_DYLIB,
+            "/usr/lib/libSystem.B.dylib",
+            &[2, 0x10000, 0x10000],
+        ),
+    ]
 }
 
 /// Writes the executable, or says why the image cannot be written.
@@ -219,12 +281,16 @@ pub fn write(img: &Image) -> Result<Vec<u8>, String> {
     for s in &segments {
         s.emit(&mut cmds);
     }
+    let others = other_commands(PAGE + img.entry as u64, linkedit_off);
+    for c in &others {
+        cmds.0.extend_from_slice(c);
+    }
     let mut o = Out(vec![]);
     o.u32(MH_MAGIC_64);
     o.u32(CPU_TYPE_ARM64);
     o.u32(0); // cpusubtype
     o.u32(MH_EXECUTE);
-    o.u32(segments.len() as u32);
+    o.u32((segments.len() + others.len()) as u32);
     o.u32(cmds.0.len() as u32);
     o.u32(FLAGS);
     o.u32(0); // reserved
