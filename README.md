@@ -65,11 +65,11 @@ Milestones 1 to 11b are built: all of v0, and v0.1's nested values (spec §17). 
 
 ### Download
 
-Each [release](https://github.com/chhetrisushil/gloss/releases) has a ready-built `gloss` for x86-64 Linux (static, any distribution), macOS on Apple Silicon and macOS on Intel, with a `SHA256SUMS` file to check them:
+Each [release](https://github.com/chhetrisushil/gloss/releases) has a ready-built `gloss` for x86-64 Linux and arm64 Linux (static, any distribution), macOS on Apple Silicon and macOS on Intel, with a `SHA256SUMS` file to check them:
 
 ```sh
-tar -xzf gloss-v0.1.0-x86_64-unknown-linux-musl.tar.gz
-./gloss-v0.1.0-x86_64-unknown-linux-musl/gloss build hello.gloss
+tar -xzf gloss-v1.0.0-x86_64-unknown-linux-musl.tar.gz
+./gloss-v1.0.0-x86_64-unknown-linux-musl/gloss build hello.gloss
 ```
 
 - `gloss` writes executables for three targets, whatever machine the compiler runs on: `x86-64-linux`, `arm64-linux` and `arm64-macos` (`--target NAME` on `build`, `test`, `trace` and `explain`; once, anywhere after the file). Without `--target` the target is the host's own: arm64 macOS on an arm64 Mac, arm64 Linux on arm64 Linux, x86-64 Linux everywhere else. Any other name gives `unknown target "NAME"; use x86-64-linux, arm64-linux or arm64-macos`. The macOS executable calls `libSystem` (declared as borrowed code, spec §12), is ad-hoc signed and needs macOS 12 or later; `explain` lists its arm64 code with each libSystem call named. **No Linux machine is needed on an arm64 Mac:** `build`, `test`, `trace`, `explain`, `flowchart` and `step` all work there, and `gloss test` and `gloss trace` run the program natively. A Linux machine (see [OrbStack setup](#orbstack-setup-macos)) is needed only to run the Linux executables. `gloss test` and `gloss trace` run only the host's own target, and asked for another they print `gloss test runs programs for this machine only (arm64 Linux)` (or `gloss trace ...`, with the host's name) and exit 3.

@@ -7,8 +7,10 @@
 # ten times Linux ones.
 #
 # A release fails loud: the tag must equal `version` in Cargo.toml, and each archive's compiler
-# must build and run `examples/fizzbuzz.gloss` (natively on Linux; on macOS it builds the program,
-# whose x86-64 Linux output cannot run there).
+# must build `examples/fizzbuzz.gloss` and, where the program can run, run it and match
+# `fizzbuzz.out`: natively on x86-64 and arm64 Linux, and on the arm64 Mac, whose compiler
+# writes an arm64 macOS executable by default. The x86-64 macOS compiler is cross-compiled and
+# cannot run on the arm64 runner.
 name: release
 on:
   push:
@@ -27,6 +29,8 @@ jobs:
         include:
           - os: ubuntu-latest
             targets: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-musl
           - os: macos-latest
             targets: aarch64-apple-darwin x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
@@ -54,11 +58,11 @@ jobs:
             bin="target/$target/release/gloss"
             work="$(mktemp -d)"
             cp examples/fizzbuzz.gloss "$work/"
-            if [ "$(uname -s)" = Linux ]; then
+            if [ "$(uname -s)" = Linux ] || [ "$target" = aarch64-apple-darwin ]; then
               "$bin" build "$work/fizzbuzz.gloss"
               "$work/fizzbuzz" > "$work/got.out"
               diff examples/fizzbuzz.out "$work/got.out"
-            elif [ "$target" = aarch64-apple-darwin ] || [ "$(uname -m)" = x86_64 ]; then
+            elif [ "$(uname -m)" = x86_64 ]; then
               "$bin" build "$work/fizzbuzz.gloss"
               test -s "$work/fizzbuzz"
             fi
